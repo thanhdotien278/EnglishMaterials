@@ -1,0 +1,52 @@
+# Roadmap
+
+This roadmap outlines the 3–6 month development plan for **EnglishMaterials**, evolving from the unified app foundation (`v0.1.0`) into a complete self-hosted English LMS, assessment portal, and AI-assisted writing studio.
+
+## Phase 1 — Foundation, Unified Results & Teacher Portal
+
+### Epic 1: App Shell, Authentication, RBAC & Course Hub *(v0.1.0 — Completed / Ongoing Polish)*
+- Unified role-aware App Shell with instant `VI / EN` switching and persistent `Light / Dark` themes
+- Personal accounts via Google OAuth, Email + Password, and Username + Password (Better Auth)
+- Server-side RBAC guards (`guest`, `student`, `teacher`, `admin`)
+- Searchable Course Hub (`/courses`) and idempotent PostgreSQL seeding
+- Open starter improvements:
+  - [#2](https://github.com/thanhdotien278/EnglishMaterials/issues/2) — Add demo accounts option to database seed script (`good first issue`)
+  - [#3](https://github.com/thanhdotien278/EnglishMaterials/issues/3) — Add i18n dictionary parity test for Vietnamese and English keys (`good first issue`)
+
+### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(Planned)*
+- Admin class management, Join Code rotation, and per-class `class_teachers` assignments
+- Student self-enrollment with Join Code + student code from `/profile`
+- Bulk CSV student roster import with initial credential sheet export
+
+### Epic 3: Student Results Portal & Revision Loop *(Planned)*
+- Unified `/my-results` listing filterable by class, assignment, and status
+- Criterion-level rubric breakdown, `AnnotatedEssayViewer` inline error highlights, and model rewrites (strictly gated by `is_released = true`)
+- Multi-attempt revision loop (`Attempt 2+`) with score progression comparison
+- Idempotent import utility for historical static marking reports
+- Open starter task:
+  - [#4](https://github.com/thanhdotien278/EnglishMaterials/issues/4) — Add print stylesheet (`@media print`) for student results view (`good first issue`)
+
+### Epic 4: Teacher Grading Workspace & Class Reports *(Planned)*
+- Centralized `/teacher/grading` queue with status and integrity flag filters
+- Two-column split-view grading workspace (`InlineAnnotator`, rubric scoring, draft save, single/batch release)
+- Class analytics at `/teacher/reports` (score distribution, completion rate, common mistakes, UTF-8 CSV export)
+
+---
+
+## Phase 2 — Writing Studio & Server-Side AI Pre-Grading *(Planned)*
+
+### Epic 5: Unified Writing Guides, Timed Practice & Pluggable AI Grading
+- Interactive writing guides (`/writing/guides`) with toggleable clause color-coding
+- JSON-driven timed writing workspace (`/writing/practice`) with autosave, timeout auto-submit, and configurable `strict_mode` integrity telemetry
+- Server-side multi-provider AI grading adapter (`Gemini`, `OpenAI`, `Anthropic`) producing structured rubric scores and inline annotations with per-class daily student quotas
+
+---
+
+## Phase 3+ — Packaging & Extended Learning Modules *(Future)*
+
+- Self-hosted Docker packaging and automated GHCR image publishing ([#1](https://github.com/thanhdotien278/EnglishMaterials/issues/1) — `help wanted`)
+- Interactive lesson modules and 4-skill mock test engine
+
+---
+
+Have ideas or priorities you want to discuss? Join us in [GitHub Discussions](https://github.com/thanhdotien278/EnglishMaterials/discussions) or check open [`good first issue`](https://github.com/thanhdotien278/EnglishMaterials/labels/good%20first%20issue) tasks.

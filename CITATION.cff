@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use EnglishMaterials in teaching, research, or a derivative project, please cite it using these metadata."
+type: software
+title: "EnglishMaterials"
+abstract: "Self-hosted English Learning, Assessment, and AI Writing Platform built with Next.js, PostgreSQL, Drizzle ORM, and Better Auth."
+authors:
+  - family-names: "Do"
+    given-names: "Tien"
+repository-code: "https://github.com/thanhdotien278/EnglishMaterials"
+url: "https://github.com/thanhdotien278/EnglishMaterials"
+license: MIT
+version: "0.1.0"
+date-released: "2026-11-30"
+keywords:
+  - english-learning
+  - lms
+  - education
+  - writing-assessment
+  - nextjs
+  - postgresql
+  - open-source
