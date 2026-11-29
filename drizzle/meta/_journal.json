@@ -8,6 +8,13 @@
       "when": 1795959754885,
       "tag": "0000_bouncy_morlocks",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795969601657,
+      "tag": "0001_wide_zarda",
+      "breakpoints": true
     }
   ]
 }
