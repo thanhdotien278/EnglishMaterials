@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import PortalHomePage from '@/app/(portal)/page';
 import { AppProviders } from '@/components/providers/app-providers';
+import { useLanguage } from '@/components/providers/language-provider';
 import { AppShell } from '@/components/shell/app-shell';
+import { Button } from '@/components/ui/button';
+import { StateFeedback } from '@/components/ui/state-feedback';
 import { LOCALE_STORAGE_KEY } from '@/lib/i18n/messages';
 import type { UserRole } from '@/lib/navigation';
 
@@ -29,11 +31,56 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-function renderShellWithHome(role: UserRole = 'guest') {
+function ShellTestHarness() {
+  const { t } = useLanguage();
+  const [bookmarks, setBookmarks] = useState(0);
+  const [note, setNote] = useState('');
+  const [previewState, setPreviewState] = useState<'empty' | 'loading' | 'error'>(
+    'empty',
+  );
+
+  return (
+    <div className="space-y-4">
+      <h1 lang="en">IELTS Academic Writing Task 2 — Argumentative Essays</h1>
+      <p>{t('home.heroTitle')}</p>
+      <span data-testid="sandbox-counter">{bookmarks}</span>
+      <button
+        type="button"
+        data-testid="sandbox-increment"
+        onClick={() => setBookmarks((count) => count + 1)}
+      >
+        +1
+      </button>
+      <input
+        type="text"
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        data-testid="sandbox-note-input"
+      />
+      <Button
+        type="button"
+        data-testid="state-preview-error"
+        onClick={() => setPreviewState('error')}
+      >
+        {t('state.errorTitle')}
+      </Button>
+      <StateFeedback
+        kind={previewState}
+        onRetry={
+          previewState === 'error'
+            ? () => setPreviewState('loading')
+            : undefined
+        }
+      />
+    </div>
+  );
+}
+
+function renderShellWithHarness(role: UserRole = 'guest') {
   return render(
     <AppProviders>
       <AppShell role={role}>
-        <PortalHomePage />
+        <ShellTestHarness />
       </AppShell>
     </AppProviders>,
   );
@@ -45,7 +92,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
   });
 
   it('defaults to Vietnamese, switches VI <-> EN instantly, syncs html lang, and preserves local state', async () => {
-    renderShellWithHome();
+    renderShellWithHarness();
 
     expect(document.documentElement.lang).toBe('vi');
     expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Trang chủ');
@@ -83,7 +130,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
   it('hydrates persisted en locale on mount and falls back to vi on unknown locale', async () => {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en');
-    const { unmount } = renderShellWithHome();
+    const { unmount } = renderShellWithHarness();
 
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('en');
@@ -92,7 +139,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     unmount();
 
     window.localStorage.setItem(LOCALE_STORAGE_KEY, 'ja');
-    renderShellWithHome();
+    renderShellWithHarness();
 
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('vi');
@@ -101,7 +148,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
   });
 
   it('toggles light -> dark -> light and persists dark theme across remount', async () => {
-    const { unmount } = renderShellWithHome();
+    const { unmount } = renderShellWithHarness();
 
     const toggle = screen.getByTestId('theme-toggle');
     await waitFor(() => {
@@ -119,7 +166,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
     // Remount with persisted dark theme
     unmount();
-    renderShellWithHome();
+    renderShellWithHarness();
     await waitFor(() => {
       expect(document.documentElement.classList.contains('dark')).toBe(true);
       expect(screen.getByTestId('theme-toggle')).toHaveTextContent('Tối');
@@ -136,7 +183,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
   it('displays role-specific badge in topbar and highlights active nav link with segment boundaries', () => {
     mockPathname = '/courses/ielts';
-    const { unmount } = renderShellWithHome('student');
+    const { unmount } = renderShellWithHarness('student');
 
     expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent('Học viên');
     expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Kho khóa học');
@@ -149,7 +196,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     unmount();
 
     mockPathname = '/courses-faq';
-    renderShellWithHome('teacher');
+    renderShellWithHarness('teacher');
     expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent('Giảng viên');
     const sidebarTeacher = screen.getByTestId('desktop-sidebar');
     const coursesLinkOnFaq = within(sidebarTeacher).getByRole('link', {
@@ -159,7 +206,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
   });
 
   it('toggles desktop sidebar collapse and closes mobile drawer via backdrop, Escape, close button, and nav link', () => {
-    renderShellWithHome();
+    renderShellWithHarness();
 
     const desktopSidebar = screen.getByTestId('desktop-sidebar');
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
@@ -198,7 +245,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
   });
 
   it('defaults interactive state preview to empty without firing role="alert", and switches error retry to loading', () => {
-    renderShellWithHome();
+    renderShellWithHarness();
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Chưa có dữ liệu');
@@ -209,5 +256,85 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Đang tải dữ liệu');
+  });
+
+  it('shows and hides sidebar navigation groups accurately by role (guest, student, teacher, admin)', () => {
+    const expectations: Array<{
+      role: UserRole;
+      visible: string[];
+      hidden: string[];
+    }> = [
+      {
+        role: 'guest',
+        visible: ['Trang chủ', 'Kho khóa học'],
+        hidden: [
+          'Kết quả của tôi',
+          'Phòng luyện viết',
+          'Quản lý lớp học',
+          'Chấm bài',
+          'Báo cáo lớp',
+          'Quản trị hệ thống',
+          'Hồ sơ cá nhân',
+        ],
+      },
+      {
+        role: 'student',
+        visible: [
+          'Trang chủ',
+          'Kho khóa học',
+          'Kết quả của tôi',
+          'Phòng luyện viết',
+          'Hồ sơ cá nhân',
+        ],
+        hidden: [
+          'Quản lý lớp học',
+          'Chấm bài',
+          'Báo cáo lớp',
+          'Quản trị hệ thống',
+        ],
+      },
+      {
+        role: 'teacher',
+        visible: [
+          'Trang chủ',
+          'Kho khóa học',
+          'Quản lý lớp học',
+          'Chấm bài',
+          'Báo cáo lớp',
+          'Hồ sơ cá nhân',
+        ],
+        hidden: ['Kết quả của tôi', 'Phòng luyện viết', 'Quản trị hệ thống'],
+      },
+      {
+        role: 'admin',
+        visible: [
+          'Trang chủ',
+          'Kho khóa học',
+          'Quản lý lớp học',
+          'Chấm bài',
+          'Báo cáo lớp',
+          'Quản trị hệ thống',
+          'Hồ sơ cá nhân',
+        ],
+        hidden: ['Kết quả của tôi', 'Phòng luyện viết'],
+      },
+    ];
+
+    for (const entry of expectations) {
+      const { unmount } = renderShellWithHarness(entry.role);
+      const sidebar = screen.getByTestId('desktop-sidebar');
+
+      for (const label of entry.visible) {
+        expect(
+          within(sidebar).getByRole('link', { name: label }),
+        ).toBeInTheDocument();
+      }
+      for (const label of entry.hidden) {
+        expect(
+          within(sidebar).queryByRole('link', { name: label }),
+        ).not.toBeInTheDocument();
+      }
+      unmount();
+    }
   });
 });

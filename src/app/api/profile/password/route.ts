@@ -2,10 +2,14 @@ import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { getDb } from '@/db';
 import { user } from '@/db/schema';
-import { getAuth, getServerSession } from '@/lib/auth';
+import { getAuth } from '@/lib/auth';
 import { changePasswordSchema } from '@/lib/auth-helpers';
-
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+import {
+  isAuthError,
+  NO_STORE_HEADERS,
+  requireSession,
+  toAuthErrorResponse,
+} from '@/lib/rbac';
 
 function extractErrorCode(error: unknown): string {
   if (typeof error === 'object' && error !== null) {
@@ -24,12 +28,14 @@ function extractErrorCode(error: unknown): string {
 }
 
 export async function POST(request: Request) {
-  const sessionResult = await getServerSession();
-  if (!sessionResult) {
-    return NextResponse.json(
-      { error: 'UNAUTHORIZED' },
-      { status: 401, headers: NO_STORE_HEADERS },
-    );
+  let sessionResult;
+  try {
+    sessionResult = await requireSession();
+  } catch (error) {
+    if (isAuthError(error)) {
+      return toAuthErrorResponse(error);
+    }
+    throw error;
   }
 
   let rawBody: unknown;
