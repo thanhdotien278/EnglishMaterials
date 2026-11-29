@@ -1,30 +1,46 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
-export const user = pgTable('user', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  emailVerified: boolean('email_verified').notNull().default(false),
-  image: text('image'),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  username: text('username').unique(),
-  displayUsername: text('display_username'),
-  role: text('role').notNull().default('student'),
-  studentCode: text('student_code'),
-  preferredLang: text('preferred_lang').notNull().default('vi'),
-  mustChangePassword: boolean('must_change_password').notNull().default(false),
-});
+export const user = pgTable(
+  'user',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    emailVerified: boolean('email_verified').notNull().default(false),
+    image: text('image'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    username: text('username').unique(),
+    displayUsername: text('display_username'),
+    role: text('role').notNull().default('student'),
+    studentCode: text('student_code'),
+    preferredLang: text('preferred_lang').notNull().default('vi'),
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
+  },
+  (table) => [
+    check(
+      'user_role_check',
+      sql`${table.role} IN ('student', 'teacher', 'admin')`,
+    ),
+    check(
+      'user_preferred_lang_check',
+      sql`${table.preferredLang} IN ('vi', 'en')`,
+    ),
+  ],
+);
 
 export const session = pgTable(
   'session',
@@ -74,7 +90,13 @@ export const account = pgTable(
       .notNull()
       .defaultNow(),
   },
-  (table) => [index('account_user_id_idx').on(table.userId)],
+  (table) => [
+    index('account_user_id_idx').on(table.userId),
+    uniqueIndex('account_provider_account_uidx').on(
+      table.providerId,
+      table.accountId,
+    ),
+  ],
 );
 
 export const verification = pgTable(

@@ -3,7 +3,7 @@
 import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,9 +19,14 @@ import type { MessageKey } from '@/lib/i18n/messages';
 interface RegisterFormProps {
   callbackUrl: string;
   googleEnabled: boolean;
+  initialErrorKey?: MessageKey | null;
 }
 
-export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) {
+export function RegisterForm({
+  callbackUrl,
+  googleEnabled,
+  initialErrorKey = null,
+}: RegisterFormProps) {
   const router = useRouter();
   const { t } = useLanguage();
   const safeCallbackUrl = sanitizeCallbackUrl(callbackUrl);
@@ -31,8 +36,21 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [errorKey, setErrorKey] = useState<MessageKey | null>(null);
+  const [errorKey, setErrorKey] = useState<MessageKey | null>(initialErrorKey);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    const handlePageShow = () => {
+      setIsSubmitting(false);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  const oauthErrorCallback =
+    safeCallbackUrl !== '/'
+      ? `/register?error=oauth_failed&callbackUrl=${encodeURIComponent(safeCallbackUrl)}`
+      : '/register?error=oauth_failed';
 
   async function handleGoogleSignIn() {
     setErrorKey(null);
@@ -46,9 +64,15 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
       const result = await authClient.signIn.social({
         provider: 'google',
         callbackURL: safeCallbackUrl,
+        errorCallbackURL: oauthErrorCallback,
       });
       if (result?.error) {
         setErrorKey('auth.error.generic');
+        setIsSubmitting(false);
+        return;
+      }
+      const redirectUrl = (result?.data as { url?: string } | undefined)?.url;
+      if (!redirectUrl) {
         setIsSubmitting(false);
       }
     } catch {
@@ -75,8 +99,14 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
         setErrorKey('auth.error.passwordMismatch');
       } else if (firstIssue?.message === 'INVALID_USERNAME') {
         setErrorKey('auth.error.invalidUsername');
+      } else if (firstIssue?.message === 'PASSWORD_TOO_LONG') {
+        setErrorKey('auth.error.passwordTooLong');
       } else if (firstIssue?.path[0] === 'password') {
         setErrorKey('auth.error.passwordTooShort');
+      } else if (firstIssue?.path[0] === 'email') {
+        setErrorKey('auth.error.invalidEmail');
+      } else if (firstIssue?.path[0] === 'name') {
+        setErrorKey('auth.error.invalidName');
       } else {
         setErrorKey('auth.error.requiredField');
       }
@@ -94,6 +124,7 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
 
       if (response?.error) {
         setErrorKey(mapAuthErrorToMessageKey(response.error, 'register'));
+        setIsSubmitting(false);
         return;
       }
 
@@ -101,7 +132,6 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
       router.refresh();
     } catch {
       setErrorKey('auth.error.generic');
-    } finally {
       setIsSubmitting(false);
     }
   }
@@ -153,6 +183,7 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
 
         {errorMsg && (
           <div
+            id="register-form-error"
             role="alert"
             data-testid="auth-error"
             className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive-text"
@@ -173,6 +204,7 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder={t('auth.namePlaceholder')}
+              aria-invalid={errorKey === 'auth.error.invalidName' ? true : undefined}
               disabled={isSubmitting}
               required
             />
@@ -188,6 +220,12 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder={t('auth.emailPlaceholder')}
+              aria-invalid={
+                errorKey === 'auth.error.invalidEmail' ||
+                errorKey === 'auth.error.emailTaken'
+                  ? true
+                  : undefined
+              }
               disabled={isSubmitting}
               required
             />
@@ -205,9 +243,21 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               placeholder={t('auth.usernamePlaceholder')}
+              aria-describedby="register-username-hint"
+              aria-invalid={
+                errorKey === 'auth.error.invalidUsername' ||
+                errorKey === 'auth.error.usernameTaken'
+                  ? true
+                  : undefined
+              }
               disabled={isSubmitting}
             />
-            <p className="text-xs text-muted-foreground">{t('auth.usernameHint')}</p>
+            <p
+              id="register-username-hint"
+              className="text-xs text-muted-foreground"
+            >
+              {t('auth.usernameHint')}
+            </p>
           </div>
 
           <div className="space-y-1.5">
@@ -220,6 +270,12 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder={t('auth.passwordPlaceholder')}
+              aria-invalid={
+                errorKey === 'auth.error.passwordTooShort' ||
+                errorKey === 'auth.error.passwordTooLong'
+                  ? true
+                  : undefined
+              }
               disabled={isSubmitting}
               required
             />
@@ -237,6 +293,9 @@ export function RegisterForm({ callbackUrl, googleEnabled }: RegisterFormProps) 
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               placeholder={t('auth.passwordPlaceholder')}
+              aria-invalid={
+                errorKey === 'auth.error.passwordMismatch' ? true : undefined
+              }
               disabled={isSubmitting}
               required
             />

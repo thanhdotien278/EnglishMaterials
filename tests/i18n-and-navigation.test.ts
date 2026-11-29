@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_LOCALE,
   getMessage,
+  LOCALE_STORAGE_KEY,
   messages,
   normalizeLocale,
   type MessageKey,
@@ -35,6 +36,14 @@ describe('i18n dictionary and locale helpers', () => {
     expect(normalizeLocale(undefined)).toBe('vi');
     expect(getMessage('en', 'nav.home')).toBe('Home');
     expect(getMessage('vi', 'nav.home')).toBe('Trang chủ');
+  });
+
+  it('uses neutral EnglishMaterials branding and storage key across locales', () => {
+    expect(LOCALE_STORAGE_KEY).toBe('em_locale');
+    expect(messages.vi['brand.name']).toBe('EnglishMaterials');
+    expect(messages.en['brand.name']).toBe('EnglishMaterials');
+    expect(messages.vi['home.eyebrow']).toContain('EnglishMaterials');
+    expect(messages.en['home.eyebrow']).toContain('EnglishMaterials');
   });
 });
 

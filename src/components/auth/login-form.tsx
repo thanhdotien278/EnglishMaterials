@@ -3,7 +3,7 @@
 import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,17 +20,35 @@ import type { MessageKey } from '@/lib/i18n/messages';
 interface LoginFormProps {
   callbackUrl: string;
   googleEnabled: boolean;
+  initialErrorKey?: MessageKey | null;
 }
 
-export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
+export function LoginForm({
+  callbackUrl,
+  googleEnabled,
+  initialErrorKey = null,
+}: LoginFormProps) {
   const router = useRouter();
   const { t } = useLanguage();
   const safeCallbackUrl = sanitizeCallbackUrl(callbackUrl);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [errorKey, setErrorKey] = useState<MessageKey | null>(null);
+  const [errorKey, setErrorKey] = useState<MessageKey | null>(initialErrorKey);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    const handlePageShow = () => {
+      setIsSubmitting(false);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  const oauthErrorCallback =
+    safeCallbackUrl !== '/'
+      ? `/login?error=oauth_failed&callbackUrl=${encodeURIComponent(safeCallbackUrl)}`
+      : '/login?error=oauth_failed';
 
   async function handleGoogleSignIn() {
     setErrorKey(null);
@@ -44,9 +62,15 @@ export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
       const result = await authClient.signIn.social({
         provider: 'google',
         callbackURL: safeCallbackUrl,
+        errorCallbackURL: oauthErrorCallback,
       });
       if (result?.error) {
         setErrorKey('auth.error.generic');
+        setIsSubmitting(false);
+        return;
+      }
+      const redirectUrl = (result?.data as { url?: string } | undefined)?.url;
+      if (!redirectUrl) {
         setIsSubmitting(false);
       }
     } catch {
@@ -82,15 +106,24 @@ export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
             });
 
       if (response?.error) {
-        setErrorKey(mapAuthErrorToMessageKey(response.error, 'login'));
+        setErrorKey(
+          mapAuthErrorToMessageKey(
+            response.error as { code?: string; message?: string; status?: number },
+            'login',
+          ),
+        );
+        setIsSubmitting(false);
         return;
       }
 
-      router.push(safeCallbackUrl);
+      const mustChange = Boolean(
+        (response?.data?.user as { mustChangePassword?: boolean } | undefined)
+          ?.mustChangePassword,
+      );
+      router.push(mustChange ? '/profile' : safeCallbackUrl);
       router.refresh();
     } catch {
-      setErrorKey('auth.error.invalidCredentials');
-    } finally {
+      setErrorKey('auth.error.generic');
       setIsSubmitting(false);
     }
   }
@@ -140,6 +173,7 @@ export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
 
         {errorMsg && (
           <div
+            id="login-form-error"
             role="alert"
             data-testid="auth-error"
             className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive-text"
@@ -160,6 +194,8 @@ export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
               placeholder={t('auth.identifierPlaceholder')}
+              aria-invalid={errorMsg ? true : undefined}
+              aria-describedby={errorMsg ? 'login-form-error' : undefined}
               disabled={isSubmitting}
               required
             />
@@ -175,6 +211,8 @@ export function LoginForm({ callbackUrl, googleEnabled }: LoginFormProps) {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder={t('auth.passwordPlaceholder')}
+              aria-invalid={errorMsg ? true : undefined}
+              aria-describedby={errorMsg ? 'login-form-error' : undefined}
               disabled={isSubmitting}
               required
             />
