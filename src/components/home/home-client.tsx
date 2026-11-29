@@ -1,0 +1,480 @@
+'use client';
+
+import {
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  CheckSquare,
+  ClipboardList,
+  ExternalLink,
+  Globe,
+  Lock,
+  PenTool,
+  Shield,
+  Sparkles,
+  User,
+  Users,
+} from 'lucide-react';
+import Link from 'next/link';
+import type { ComponentType } from 'react';
+import { useLanguage } from '@/components/providers/language-provider';
+import type { ShellUser } from '@/components/shell/app-topbar';
+import { Badge } from '@/components/ui/badge';
+import {
+  COURSE_DESCRIPTIONS,
+  type CourseHubResource,
+  type CourseRecord,
+} from '@/lib/courses/catalog';
+import type { MessageKey } from '@/lib/i18n/messages';
+import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
+
+interface QuickAction {
+  id: string;
+  href: string;
+  titleKey: MessageKey;
+  descKey: MessageKey;
+  icon: ComponentType<{ className?: string }>;
+}
+
+const ROLE_QUICK_ACTIONS: Record<Exclude<UserRole, 'guest'>, QuickAction[]> = {
+  student: [
+    {
+      id: 'courses',
+      href: '/courses',
+      titleKey: 'home.quickAction.coursesTitle',
+      descKey: 'home.quickAction.coursesDesc',
+      icon: BookOpen,
+    },
+    {
+      id: 'my-results',
+      href: '/my-results',
+      titleKey: 'home.quickAction.myResultsTitle',
+      descKey: 'home.quickAction.myResultsDesc',
+      icon: ClipboardList,
+    },
+    {
+      id: 'writing-practice',
+      href: '/writing/practice',
+      titleKey: 'home.quickAction.writingTitle',
+      descKey: 'home.quickAction.writingDesc',
+      icon: PenTool,
+    },
+    {
+      id: 'profile',
+      href: '/profile',
+      titleKey: 'home.quickAction.profileTitle',
+      descKey: 'home.quickAction.profileDesc',
+      icon: User,
+    },
+  ],
+  teacher: [
+    {
+      id: 'teacher-grading',
+      href: '/teacher/grading',
+      titleKey: 'home.quickAction.teacherGradingTitle',
+      descKey: 'home.quickAction.teacherGradingDesc',
+      icon: CheckSquare,
+    },
+    {
+      id: 'teacher-classes',
+      href: '/teacher/classes',
+      titleKey: 'home.quickAction.teacherClassesTitle',
+      descKey: 'home.quickAction.teacherClassesDesc',
+      icon: Users,
+    },
+    {
+      id: 'teacher-reports',
+      href: '/teacher/reports',
+      titleKey: 'home.quickAction.teacherReportsTitle',
+      descKey: 'home.quickAction.teacherReportsDesc',
+      icon: BarChart3,
+    },
+    {
+      id: 'courses',
+      href: '/courses',
+      titleKey: 'home.quickAction.coursesTitle',
+      descKey: 'home.quickAction.coursesDesc',
+      icon: BookOpen,
+    },
+  ],
+  admin: [
+    {
+      id: 'teacher-classes',
+      href: '/teacher/classes',
+      titleKey: 'home.quickAction.teacherClassesTitle',
+      descKey: 'home.quickAction.teacherClassesDesc',
+      icon: Users,
+    },
+    {
+      id: 'teacher-grading',
+      href: '/teacher/grading',
+      titleKey: 'home.quickAction.teacherGradingTitle',
+      descKey: 'home.quickAction.teacherGradingDesc',
+      icon: CheckSquare,
+    },
+    {
+      id: 'teacher-reports',
+      href: '/teacher/reports',
+      titleKey: 'home.quickAction.teacherReportsTitle',
+      descKey: 'home.quickAction.teacherReportsDesc',
+      icon: BarChart3,
+    },
+    {
+      id: 'courses',
+      href: '/courses',
+      titleKey: 'home.quickAction.coursesTitle',
+      descKey: 'home.quickAction.coursesDesc',
+      icon: BookOpen,
+    },
+    {
+      id: 'admin',
+      href: '/admin',
+      titleKey: 'home.quickAction.adminTitle',
+      descKey: 'home.quickAction.adminDesc',
+      icon: Shield,
+    },
+  ],
+};
+
+function getRoleDashboardDescKey(role: Exclude<UserRole, 'guest'>): MessageKey {
+  if (role === 'teacher') {
+    return 'home.dashboardTeacherDesc';
+  }
+  if (role === 'admin') {
+    return 'home.dashboardAdminDesc';
+  }
+  return 'home.dashboardStudentDesc';
+}
+
+interface HomeClientProps {
+  user: ShellUser | null;
+  courses: CourseRecord[];
+  featuredPublicResources: CourseHubResource[];
+  stats: {
+    totalCourses: number;
+    publicResourcesCount: number;
+    totalResourcesCount: number;
+  };
+}
+
+export function HomeClient({
+  user,
+  courses,
+  featuredPublicResources,
+  stats,
+}: HomeClientProps) {
+  const { locale, t } = useLanguage();
+
+  const authenticatedRole: Exclude<UserRole, 'guest'> | null =
+    user && user.role !== 'guest' ? user.role : null;
+
+  return (
+    <div className="space-y-8">
+      {/* Guest Overview vs Role-Aware Authenticated Dashboard */}
+      {!authenticatedRole || !user ? (
+        <section
+          data-testid="guest-hero"
+          className="rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="gold">
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              {t('home.eyebrow')}
+            </Badge>
+          </div>
+
+          <h1 className="mt-4 max-w-3xl text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+            {t('home.heroTitle')}
+          </h1>
+
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+            {t('home.heroDesc')}
+          </p>
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
+            <Link
+              href="/courses"
+              data-testid="guest-cta-courses"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
+            >
+              <span>{t('home.ctaExploreCourses')}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/login"
+              data-testid="guest-cta-login"
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-surface-subtle"
+            >
+              {t('home.ctaSignIn')}
+            </Link>
+            <Link
+              href="/register"
+              data-testid="guest-cta-register"
+              className="inline-flex h-10 items-center justify-center rounded-lg px-3 text-sm font-medium text-primary transition-colors hover:bg-surface-subtle"
+            >
+              {t('home.ctaRegister')}
+            </Link>
+          </div>
+
+          <div className="mt-6 grid gap-3 border-t border-border pt-5 sm:grid-cols-3">
+            <div className="rounded-xl bg-surface-subtle px-4 py-3">
+              <div className="text-lg font-bold text-foreground">
+                {stats.totalCourses}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('home.statsCoursesLabel')}
+              </div>
+            </div>
+            <div className="rounded-xl bg-surface-subtle px-4 py-3">
+              <div className="text-lg font-bold text-primary">
+                {stats.publicResourcesCount}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('home.statsPublicLabel')}
+              </div>
+            </div>
+            <div className="rounded-xl bg-surface-subtle px-4 py-3">
+              <div className="text-lg font-bold text-foreground">
+                {stats.totalResourcesCount}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t('home.statsTotalLabel')}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section
+          data-testid="role-dashboard"
+          className="space-y-5 rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="gold">{t('home.dashboardEyebrow')}</Badge>
+                <Badge variant="secondary" data-testid="dashboard-role-badge">
+                  {t(ROLE_LABEL_KEYS[authenticatedRole])}
+                </Badge>
+                {user.username && (
+                  <Badge variant="outline">@{user.username}</Badge>
+                )}
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+                {t('home.dashboardGreeting')}, {user.name}
+              </h1>
+              <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                {t(getRoleDashboardDescKey(authenticatedRole))}
+              </p>
+            </div>
+
+            <Link
+              href="/courses"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
+            >
+              <span>{t('home.ctaExploreCourses')}</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
+
+          {user.mustChangePassword && (
+            <div
+              data-testid="home-must-change-password-banner"
+              className="flex flex-col justify-between gap-3 rounded-xl border border-accent-gold/30 bg-accent-gold-bg/60 p-4 sm:flex-row sm:items-center"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-accent-gold-text"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5">
+                  <p className="text-sm font-semibold text-accent-gold-text">
+                    {t('home.mustChangePasswordTitle')}
+                  </p>
+                  <p className="text-xs text-foreground/85">
+                    {t('home.mustChangePasswordDesc')}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/profile"
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+              >
+                {t('home.mustChangePasswordCta')}
+              </Link>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+              {t('home.quickActionsTitle')}
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {ROLE_QUICK_ACTIONS[authenticatedRole].map((action) => {
+                const Icon = action.icon;
+                return (
+                  <Link
+                    key={action.id}
+                    href={action.href}
+                    data-testid={`quick-action-${action.id}`}
+                    className="group flex flex-col justify-between rounded-xl border border-border bg-background p-4 transition-colors hover:border-primary/50 hover:bg-surface-subtle"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-primary">
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                      <h3 className="text-sm font-semibold text-foreground">
+                        {t(action.titleKey)}
+                      </h3>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {t(action.descKey)}
+                      </p>
+                    </div>
+                    <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary">
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 6 Core Courses Directory */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-foreground sm:text-xl">
+              {t('home.programsTitle')}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {t('home.programsSubtitle')}
+            </p>
+          </div>
+          <Link
+            href="/courses"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          >
+            <span>{t('home.featuredViewAll')}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {courses.map((course) => {
+            const title = locale === 'en' ? course.titleEn : course.titleVi;
+            const desc =
+              locale === 'en'
+                ? COURSE_DESCRIPTIONS[course.slug].en
+                : COURSE_DESCRIPTIONS[course.slug].vi;
+
+            return (
+              <article
+                key={course.id}
+                data-testid={`home-course-${course.slug}`}
+                className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-primary/40"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge variant="secondary">
+                      {t('home.programLevelLabel')}: {course.level}
+                    </Badge>
+                    <Badge variant={course.isPublic ? 'success' : 'gold'}>
+                      {course.isPublic ? (
+                        <>
+                          <Globe className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgePublic')}
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeLoginRequired')}
+                        </>
+                      )}
+                    </Badge>
+                  </div>
+                  <h3 className="mt-3 text-base font-bold text-foreground">
+                    {title}
+                  </h3>
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    {desc}
+                  </p>
+                </div>
+
+                <div className="mt-4 border-t border-border pt-3">
+                  <Link
+                    href={`/courses?course=${course.slug}`}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                  >
+                    <span>{t('home.programViewResources')}</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Featured Public English Materials */}
+      <section className="space-y-4">
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-foreground sm:text-xl">
+            {t('home.featuredTitle')}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {t('home.featuredSubtitle')}
+          </p>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-3">
+          {featuredPublicResources.map((item) => (
+            <article
+              key={item.id}
+              data-testid={`featured-resource-${item.id}`}
+              className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 transition-colors hover:border-primary/40"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant="secondary">
+                    {item.courseSlug.toUpperCase()}
+                  </Badge>
+                  <Badge variant="success">
+                    <Globe className="h-3 w-3" aria-hidden="true" />
+                    {t('courses.badgePublic')}
+                  </Badge>
+                </div>
+                <h3
+                  lang="en"
+                  className="mt-3 text-base font-semibold leading-snug text-foreground"
+                >
+                  {item.title}
+                </h3>
+                <p
+                  lang="en"
+                  className="mt-2 text-xs leading-relaxed text-muted-foreground"
+                >
+                  {item.description}
+                </p>
+              </div>
+              {item.externalUrl && (
+                <div className="mt-4 border-t border-border pt-3">
+                  <a
+                    href={item.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                  >
+                    <span>{t('courses.openNewTab')}</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+            </article>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -40,7 +40,7 @@ development_status:
   1-1-khởi-tạo-dự-án-next-js-postgresql-local-app-shell-song-ngữ-t: review
   1-2-xác-thực-tài-khoản-cá-nhân-google-email-username-và-hồ-sơ-ng: review
   1-3-kiểm-soát-truy-cập-phía-server-hybrid-public-private-rbac-gu: review
-  1-4-trang-chủ-theo-vai-trò-course-hub-courses-kết-nối-tài-nguyên: backlog
+  1-4-trang-chủ-theo-vai-trò-course-hub-courses-kết-nối-tài-nguyên: review
   epic-1-retrospective: optional
 
   epic-2: backlog
