@@ -25,6 +25,8 @@ describe('Course catalog and idempotent seed', () => {
   });
 
   it('builds valid legacy GitHub Pages URLs and hides private URLs from unauthenticated guests', () => {
+    expect(LEGACY_BASE_URL.endsWith('/')).toBe(false);
+    expect(LEGACY_BASE_URL).toBe('https://resources.example.com');
     expect(buildLegacyResourceUrl('/vstep-writing-en/')).toBe(
       `${LEGACY_BASE_URL}/vstep-writing-en/`,
     );

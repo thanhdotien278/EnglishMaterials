@@ -1,6 +1,6 @@
 # Architecture & Workflow Diagrams
 
-Companion to `SPEC.md` (`SPEC-levienlanhuong-lms`).
+Companion to `SPEC.md` (`SPEC-english-materials-lms`).
 
 ## System Architecture (Phases 1–2)
 

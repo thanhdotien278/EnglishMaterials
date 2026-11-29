@@ -1,6 +1,6 @@
 # Data Model & Contracts
 
-Companion to `SPEC.md` (`SPEC-levienlanhuong-lms`). All tables use standard PostgreSQL types via Drizzle ORM (`src/db/schema/`).
+Companion to `SPEC.md` (`SPEC-english-materials-lms`). All tables use standard PostgreSQL types via Drizzle ORM (`src/db/schema/`).
 
 ## Core Tables
 

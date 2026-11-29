@@ -1,4 +1,4 @@
-# Kế hoạch Triển khai Web-App: LEVIENLANHUONG.COM (Đã đồng bộ `decisions.md`)
+# Kế hoạch Triển khai Web-App: EnglishMaterials (Đã đồng bộ `decisions.md`)
 
 > [!IMPORTANT]
 > Kế hoạch này đã được cập nhật đồng bộ **100% với 16 quyết định (`D01–D16`)** đã chốt trong `decisions.md`:
@@ -95,7 +95,7 @@ erDiagram
 ### Bước 1.1 — Hạ tầng Local, Design System & App Shell
 - Khởi tạo dự án Next.js App Router + TypeScript + Tailwind CSS + `shadcn/ui` + `Vitest`.
 - Tạo `docker-compose.yml` chạy PostgreSQL 16 cục bộ, cấu hình `Drizzle ORM` + migrations + `db:seed`.
-- Thiết kế **Design System tím-vàng học thuật (`LEVIENLANHUONG.COM`)**:
+- Thiết kế **Design System tím-vàng học thuật (`EnglishMaterials`)**:
   - **Light mode mặc định** + nút chuyển **Dark mode** (`D15`).
   - **Tiếng Việt mặc định** + nút chuyển **VI / EN** tức thì lưu theo phiên/hồ sơ (`D15`).
   - App Shell responsive: Sidebar thu gọn theo vai trò (`Khách` / `Học viên` / `Giảng viên` / `Admin`) + Topbar thống nhất.

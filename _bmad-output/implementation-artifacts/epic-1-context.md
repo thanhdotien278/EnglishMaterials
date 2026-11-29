@@ -4,7 +4,7 @@
 
 ## Goal
 
-Xây dựng nền tảng ứng dụng web thống nhất cho `LEVIENLANHUONG.COM` nhằm hợp nhất hệ sinh thái học liệu hiện đang phân mảnh, cung cấp khung giao diện Tím–Vàng học thuật nhất quán (song ngữ `vi`/`en`, `light`/`dark`), hệ thống xác thực tài khoản cá nhân đa phương thức, kiểm soát truy cập phía server theo vai trò (Hybrid Public/Private + RBAC) và Course Hub `/courses` kết nối mượt mà các tài nguyên cũ trong giai đoạn chuyển đổi.
+Xây dựng nền tảng ứng dụng web thống nhất cho `EnglishMaterials` nhằm hợp nhất hệ sinh thái học liệu hiện đang phân mảnh, cung cấp khung giao diện Tím–Vàng học thuật nhất quán (song ngữ `vi`/`en`, `light`/`dark`), hệ thống xác thực tài khoản cá nhân đa phương thức, kiểm soát truy cập phía server theo vai trò (Hybrid Public/Private + RBAC) và Course Hub `/courses` kết nối mượt mà các tài nguyên cũ trong giai đoạn chuyển đổi.
 
 ## Stories
 
@@ -31,7 +31,7 @@ Xây dựng nền tảng ứng dụng web thống nhất cho `LEVIENLANHUONG.COM
 
 ## UX & Interaction Patterns
 
-- **Brand Tokens:** Bảng màu Tím–Vàng học thuật (`LEVIENLANHUONG.COM`) đạt độ tương phản WCAG AA trên cả Light mode (mặc định) và Dark mode.
+- **Brand Tokens:** Bảng màu Tím–Vàng học thuật (`EnglishMaterials`) đạt độ tương phản WCAG AA trên cả Light mode (mặc định) và Dark mode.
 - **Navigation Shell:** Sticky Topbar chứa ngữ cảnh trang/breadcrumb, nút chuyển `VI / EN`, nút chuyển `Light / Dark` và menu người dùng; Sidebar nhóm điều hướng theo vai trò.
 - **States:** Thống nhất skeleton loaders, empty states và thông báo lỗi/toast song ngữ VI/EN.
 

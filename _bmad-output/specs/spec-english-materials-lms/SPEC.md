@@ -1,5 +1,5 @@
 ---
-id: SPEC-levienlanhuong-lms
+id: SPEC-english-materials-lms
 companions:
   - ../../../decisions.md
   - stack.md
@@ -12,11 +12,11 @@ sources:
 
 > **Canonical contract.** This SPEC and the files in `companions:` are the complete, preservation-validated contract for what to build, test, and validate. Source documents listed in frontmatter are for traceability — consult them only if you need narrative rationale or prose color this contract intentionally omits.
 
-# LEVIENLANHUONG.COM — Unified English Learning, Assessment & AI Writing Platform
+# EnglishMaterials — Unified English Learning, Assessment & AI Writing Platform
 
 ## Why
 
-The existing `levienlanhuongk84.github.io` ecosystem serving HVQY English courses (CK1, CH/CK2, Life Pre-Intermediate K84/DH/DUOC, and IELTS) is fragmented across 80+ standalone static HTML repositories with inconsistent themes, client-side static passwords, disconnected student progress, and a manual workflow that builds a separate static website for every graded batch. Consolidating these workflows into a single, scalable full-stack web application eliminates manual grading-portal publishing, secures course materials and AI marking behind server-side role-based access, and establishes one unified student learning record starting with Phase 1 (App Shell, Unified Results & Teacher Dashboard) followed by Phase 2 (Writing Studio & AI Marking).
+The existing legacy static GitHub Pages ecosystem serving university English courses (CK1, CH/CK2, Life Pre-Intermediate K84/DH/DUOC, and IELTS) is fragmented across 80+ standalone static HTML repositories with inconsistent themes, client-side static passwords, disconnected student progress, and a manual workflow that builds a separate static website for every graded batch. Consolidating these workflows into a single, scalable full-stack web application eliminates manual grading-portal publishing, secures course materials and AI marking behind server-side role-based access, and establishes one unified student learning record starting with Phase 1 (App Shell, Unified Results & Teacher Dashboard) followed by Phase 2 (Writing Studio & AI Marking).
 
 ## Capabilities
 

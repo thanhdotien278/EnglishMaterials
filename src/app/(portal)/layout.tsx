@@ -16,6 +16,7 @@ export default async function PortalLayout({
         name: session.user.name,
         username: session.user.username,
         role: session.user.role,
+        preferredLang: session.user.preferredLang,
         mustChangePassword: session.user.mustChangePassword,
       }
     : null;

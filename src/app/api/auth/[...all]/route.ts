@@ -12,8 +12,16 @@ function serviceUnavailableResponse() {
   );
 }
 
+function resolveAuthSafely() {
+  try {
+    return getAuth();
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: Request) {
-  const auth = getAuth();
+  const auth = resolveAuthSafely();
   if (!auth) {
     return serviceUnavailableResponse();
   }
@@ -21,7 +29,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = getAuth();
+  const auth = resolveAuthSafely();
   if (!auth) {
     return serviceUnavailableResponse();
   }

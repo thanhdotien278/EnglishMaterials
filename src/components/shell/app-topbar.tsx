@@ -8,6 +8,7 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { authClient } from '@/lib/auth-client';
+import type { Locale } from '@/lib/i18n/messages';
 import {
   getBreadcrumbKey,
   normalizeRole,
@@ -22,6 +23,7 @@ export interface ShellUser {
   name: string;
   username: string | null;
   role: UserRole;
+  preferredLang?: Locale;
   mustChangePassword: boolean;
 }
 
@@ -39,6 +41,7 @@ export function AppTopbar({
   const pathname = usePathname() ?? '/';
   const { t } = useLanguage();
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
 
   const breadcrumbKey = getBreadcrumbKey(pathname);
   const effectiveRole = normalizeRole(user?.role ?? role);
@@ -49,12 +52,18 @@ export function AppTopbar({
       return;
     }
     setSigningOut(true);
+    setSignOutFailed(false);
     try {
-      await authClient.signOut();
-    } catch {
-      // Proceed to reload portal state even if client sign-out request fails
-    } finally {
+      const result = await authClient.signOut();
+      if (result?.error) {
+        setSignOutFailed(true);
+        setSigningOut(false);
+        return;
+      }
       window.location.assign('/');
+    } catch {
+      setSignOutFailed(true);
+      setSigningOut(false);
     }
   }
 
@@ -128,6 +137,15 @@ export function AppTopbar({
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t('shell.signOut')}</span>
             </Button>
+            {signOutFailed && (
+              <span
+                role="alert"
+                data-testid="topbar-signout-error"
+                className="text-xs font-medium text-destructive-text"
+              >
+                {t('shell.signOutError')}
+              </span>
+            )}
           </div>
         ) : (
           <Link

@@ -56,7 +56,10 @@ export interface CourseResourceFilter {
   publicOnly?: boolean;
 }
 
-export const LEGACY_BASE_URL = 'https://levienlanhuongk84.github.io';
+export const LEGACY_BASE_URL = (
+  process.env.NEXT_PUBLIC_LEGACY_BASE_URL?.trim() ||
+  'https://resources.example.com'
+).replace(/\/+$/, '');
 
 export const COURSE_SLUGS: readonly CourseSlug[] = [
   'ck1',

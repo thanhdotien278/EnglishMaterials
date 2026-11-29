@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 import { AppSidebar } from './app-sidebar';
@@ -17,10 +17,24 @@ export function AppShell({
   role = 'guest',
   user = null,
 }: AppShellProps) {
-  const { t } = useLanguage();
+  const { t, setLocale } = useLanguage();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const lastSyncedUserPrefRef = useRef<string | null>(null);
   const normalizedRole = normalizeRole(role);
+
+  useEffect(() => {
+    if (!user?.id || !user.preferredLang) {
+      lastSyncedUserPrefRef.current = null;
+      return;
+    }
+
+    const syncKey = `${user.id}:${user.preferredLang}`;
+    if (lastSyncedUserPrefRef.current !== syncKey) {
+      lastSyncedUserPrefRef.current = syncKey;
+      setLocale(user.preferredLang);
+    }
+  }, [user?.id, user?.preferredLang, setLocale]);
 
   const closeMobile = useCallback(() => {
     setMobileOpen(false);

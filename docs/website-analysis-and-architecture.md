@@ -1,13 +1,13 @@
-# Phân tích Hiện trạng & Đề xuất Kiến trúc Web-App: LEVIENLANHUONG.COM
+# Phân tích Hiện trạng & Đề xuất Kiến trúc Web-App: EnglishMaterials
 
 > [!NOTE]
-> Báo cáo này được tổng hợp từ việc khảo sát thực tế toàn bộ cổng `https://levienlanhuongk84.github.io/` (9 tab điều hướng, 83 thẻ tài nguyên, 98 đường dẫn — bao gồm các phân mục bảo vệ bằng mật khẩu).
+> Báo cáo này được tổng hợp từ việc khảo sát thực tế toàn bộ cổng tài nguyên tĩnh cũ (GitHub Pages) (9 tab điều hướng, 83 thẻ tài nguyên, 98 đường dẫn — bao gồm các phân mục bảo vệ bằng mật khẩu).
 
 ---
 
 ## 1. Chủ ý & Mục đích cốt lõi của Hệ thống
 
-Nhìn bề ngoài, `levienlanhuongk84.github.io` giống một trang tổng hợp liên kết tài liệu tiếng Anh. Tuy nhiên, khi đi sâu vào từng phân mục và luồng tương tác, **bản chất thực sự của trang web đã vượt xa một kho tài liệu tĩnh**: đây là một **Hệ thống Học tập, Khảo thí & Chấm chữa Writing bằng AI (Mini-LMS + Assessment & AI Writing Studio)** phục vụ giảng dạy tiếng Anh chuyên sâu tại **HVQY (Học viện Quân y)**.
+Nhìn bề ngoài, cổng tài nguyên tĩnh cũ giống một trang tổng hợp liên kết tài liệu tiếng Anh. Tuy nhiên, khi đi sâu vào từng phân mục và luồng tương tác, **bản chất thực sự của trang web đã vượt xa một kho tài liệu tĩnh**: đây là một **Hệ thống Học tập, Khảo thí & Chấm chữa Writing bằng AI (Mini-LMS + Assessment & AI Writing Studio)** phục vụ giảng dạy tiếng Anh chuyên sâu tại một cơ sở giáo dục đại học ở Việt Nam.
 
 ### Đối tượng & Chương trình đào tạo phục vụ
 1. **Sau đại học — CK1 (Chuyên khoa I):** Trình độ B1 (`Objective PET`, định hướng VSTEP B1), gồm Handbook, các bài giảng Unit tương tác, bài kiểm tra bài cũ và đề thi thử 4 kỹ năng.
@@ -41,7 +41,7 @@ Thay vì nhìn theo 83 thẻ rời rạc, toàn bộ trang web thực chất ch�
 
 ### 6 Điểm nghẽn lớn cần giải quyết khi làm lại
 1. **Đứt gãy trải nghiệm (UX Fragmentation):** Có ít nhất 4 bộ giao diện/theme khác nhau (tím-vàng tối, sáng hoàn toàn cho đề thi, tím có nút đổi theme cho Writing, gọn cho In-Action); nhiều trang con không có nút quay về trang chủ; nhãn tiếng Anh và tiếng Việt trộn lẫn không nhất quán.
-2. **Phân quyền & Bảo mật chắp vá:** Mật khẩu tĩnh phía trình duyệt (`levienlanhuong`, mật khẩu riêng từng lớp/học phần) vừa không bảo mật thực sự (nội dung vẫn nằm trên client), vừa gây phiền khi học viên phải nhập mật khẩu lặp lại nhiều lần. Trong khi đó, giảng viên phải đăng nhập lại ở từng trang con (`Teacher` tab hoặc `giao-vien.html`).
+2. **Phân quyền & Bảo mật chắp vá:** Mật khẩu tĩnh phía trình duyệt (mật khẩu dùng chung và mật khẩu riêng từng lớp/học phần) vừa không bảo mật thực sự (nội dung vẫn nằm trên client), vừa gây phiền khi học viên phải nhập mật khẩu lặp lại nhiều lần. Trong khi đó, giảng viên phải đăng nhập lại ở từng trang con (`Teacher` tab hoặc `giao-vien.html`).
 3. **Chi phí tạo & bảo trì nội dung quá cao (Content Ops):** Muốn thêm 1 bài học, 1 đề thi, hay 1 đợt trả điểm mới đều phải nhân bản mã nguồn HTML/JS/CSS, sửa tay danh sách mã lớp (`CK1-51-2810`, `CH35-2210`), rồi cập nhật thủ công vào trang chủ.
 4. **Hồ sơ học viên bị xé nhỏ:** Tiến độ học nằm ở `localStorage` máy cá nhân (đổi máy là mất), điểm trắc nghiệm ở `rt_api`, bài viết ở 4 RPC khác nhau, kết quả chấm lại nằm chết trong 8 trang tĩnh → **không thể xem toàn cảnh tiến bộ của 1 học viên theo thời gian**.
 5. **Không tái sử dụng UI Engine:** Nếu muốn sửa một lỗi giao diện hoặc cải tiến tính năng cho mẫu bài 11-sheet hay đề thi, hiện phải đi sửa lặp lại trên hàng chục trang độc lập.

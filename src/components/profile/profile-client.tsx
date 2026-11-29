@@ -70,7 +70,14 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
     });
 
     if (!parsed.success) {
-      setProfileErrorKey('auth.error.requiredField');
+      const firstIssue = parsed.error.issues[0];
+      if (firstIssue?.message === 'STUDENT_CODE_TOO_LONG') {
+        setProfileErrorKey('auth.error.studentCodeTooLong');
+      } else if (firstIssue?.path[0] === 'name') {
+        setProfileErrorKey('auth.error.invalidName');
+      } else {
+        setProfileErrorKey('auth.error.requiredField');
+      }
       return;
     }
 
@@ -124,6 +131,10 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
       const firstIssue = parsed.error.issues[0];
       if (firstIssue?.message === 'PASSWORD_MISMATCH') {
         setPasswordErrorKey('auth.error.passwordMismatch');
+      } else if (firstIssue?.message === 'PASSWORD_UNCHANGED') {
+        setPasswordErrorKey('auth.error.passwordUnchanged');
+      } else if (firstIssue?.message === 'PASSWORD_TOO_LONG') {
+        setPasswordErrorKey('auth.error.passwordTooLong');
       } else if (firstIssue?.path[0] === 'newPassword') {
         setPasswordErrorKey('auth.error.passwordTooShort');
       } else {
@@ -180,7 +191,7 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
         <p className="text-sm text-muted-foreground">{t('profile.subtitle')}</p>
       </div>
 
-      {mustChangePassword && (
+      {mustChangePassword && initialProfile.hasCredentialPassword && (
         <div
           role="alert"
           data-testid="must-change-password-banner"
@@ -235,6 +246,7 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
           <form onSubmit={handleProfileSubmit} className="mt-5 space-y-4" noValidate>
             {profileError && (
               <div
+                id="profile-form-error"
                 role="alert"
                 data-testid="profile-error"
                 className="rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive-text"
@@ -261,6 +273,7 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
+                aria-invalid={profileErrorKey === 'auth.error.invalidName' ? true : undefined}
                 disabled={profileSaving}
                 required
               />
@@ -277,6 +290,11 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                 value={studentCode}
                 onChange={(event) => setStudentCode(event.target.value)}
                 placeholder={t('profile.studentCodePlaceholder')}
+                aria-invalid={
+                  profileErrorKey === 'auth.error.studentCodeTooLong'
+                    ? true
+                    : undefined
+                }
                 disabled={profileSaving}
               />
             </div>
@@ -367,6 +385,11 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(event) => setCurrentPassword(event.target.value)}
+                  aria-invalid={
+                    passwordErrorKey === 'auth.error.invalidCurrentPassword'
+                      ? true
+                      : undefined
+                  }
                   disabled={passwordSaving}
                   required
                 />
@@ -383,6 +406,13 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
+                  aria-invalid={
+                    passwordErrorKey === 'auth.error.passwordTooShort' ||
+                    passwordErrorKey === 'auth.error.passwordTooLong' ||
+                    passwordErrorKey === 'auth.error.passwordUnchanged'
+                      ? true
+                      : undefined
+                  }
                   disabled={passwordSaving}
                   required
                 />
@@ -399,6 +429,11 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
+                  aria-invalid={
+                    passwordErrorKey === 'auth.error.passwordMismatch'
+                      ? true
+                      : undefined
+                  }
                   disabled={passwordSaving}
                   required
                 />

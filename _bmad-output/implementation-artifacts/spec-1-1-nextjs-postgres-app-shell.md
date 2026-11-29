@@ -12,7 +12,7 @@ lenses_ran: ['blind-hunter', 'edge-case-hunter', 'verification-gap', 'intent-ali
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/implementation-artifacts/epic-1-context.md'
-  - '{project-root}/_bmad-output/specs/spec-levienlanhuong-lms/stack.md'
+  - '{project-root}/_bmad-output/specs/spec-english-materials-lms/stack.md'
   - '{project-root}/decisions.md'
 ---
 
@@ -20,7 +20,7 @@ context:
 
 ## Intent
 
-**Problem:** `/Users/Super/EnglishMaterials` hiện chỉ có tài liệu đặc tả, chưa có codebase Next.js, kết nối PostgreSQL cục bộ hay khung giao diện thống nhất cho `LEVIENLANHUONG.COM`.
+**Problem:** `/Users/Super/EnglishMaterials` hiện chỉ có tài liệu đặc tả, chưa có codebase Next.js, kết nối PostgreSQL cục bộ hay khung giao diện thống nhất cho `EnglishMaterials`.
 
 **Approach:** Khởi tạo Next.js App Router (TypeScript strict, Tailwind CSS, `shadcn/ui`, Drizzle ORM, Vitest) kết nối PostgreSQL 16 local qua Docker Compose bằng `DATABASE_URL`, cùng Unified App Shell Tím–Vàng hỗ trợ đổi `VI / EN` tức thì và `Light / Dark` bền vững.
 
@@ -28,7 +28,7 @@ context:
 
 **Always:**
 - Dùng chuẩn PostgreSQL thuần qua `drizzle-orm/node-postgres` + `pg` (`DATABASE_URL` duy nhất) để chuyển Supabase Cloud không phải sửa mã.
-- Map PostgreSQL container mặc định `127.0.0.1:${POSTGRES_PORT:-5433}:5432` để tránh xung đột `docmans-postgres-1` đang chiếm cổng `5432`.
+- Map PostgreSQL container mặc định `127.0.0.1:${POSTGRES_PORT:-5433}:5432` để tránh xung đột với container PostgreSQL local khác đang chiếm cổng `5432`.
 - Bảo đảm bảng màu Tím–Vàng học thuật đạt chuẩn tương phản WCAG AA ở cả Light mode (mặc định) và Dark mode.
 - Mặc định Tiếng Việt (`vi`); bấm `VI / EN` cập nhật tức thì nhãn UI mà không reload trang hay mất state; nội dung học tiếng Anh giữ nguyên tiếng Anh.
 - Lưu `Light / Dark` bền vững qua reload, không bị flash sai theme khi hydrate.
@@ -57,9 +57,9 @@ context:
 ## Code Map
 
 - `/Users/Super/EnglishMaterials` -- Workspace greenfield (chưa có `package.json`, `src/`, `.git`); khởi tạo file trực tiếp tại chỗ thay cho `create-next-app .`.
-- `decisions.md`, `_bmad-output/specs/spec-levienlanhuong-lms/stack.md` -- Chuẩn kiến trúc tham chiếu (chỉ đọc).
+- `decisions.md`, `_bmad-output/specs/spec-english-materials-lms/stack.md` -- Chuẩn kiến trúc tham chiếu (chỉ đọc).
 - `_bmad-output/implementation-artifacts/epic-1-context.md` -- Ngữ cảnh Epic 1 đã tổng hợp.
-- Docker host -- `docmans-postgres-1` đang giữ cổng `5432`; dùng `5433` mặc định.
+- Docker host -- cổng `5432` có thể đang bị container PostgreSQL local khác giữ; dùng `5433` mặc định.
 
 ## Tasks & Acceptance
 
@@ -80,7 +80,7 @@ context:
 ## Implementation Notes
 
 - Khởi tạo dự án Next.js 16.1.6 (App Router, Turbopack, TypeScript strict, Tailwind CSS v4) trực tiếp tại root workspace mà không ảnh hưởng các thư mục tài liệu/BMAD hiện hữu.
-- Cấu hình PostgreSQL 16 local trong `docker-compose.yml` qua cổng `127.0.0.1:${POSTGRES_PORT:-5433}:5432` để tránh xung đột `docmans-postgres-1` trên cổng `5432`.
+- Cấu hình PostgreSQL 16 local trong `docker-compose.yml` qua cổng `127.0.0.1:${POSTGRES_PORT:-5433}:5432` để tránh xung đột với container PostgreSQL local khác trên cổng `5432`.
 - Sau Review Pass 1: vá `src/db/index.ts` cache singleton `pg.Pool` ở mọi môi trường (gọi `.end()` pool cũ khi đổi `DATABASE_URL`, gắn `pool.on('error')`, `statement_timeout: 3000`, `getPool()` trong `try/catch`); thêm `Cache-Control: no-store` cho `/api/health`; nạp `.env` trong `drizzle.config.ts`; sửa `overflow-x: clip` bảo toàn sticky topbar; tách side-effect khỏi state updater `toggleLocale`; thêm `matchesRoutePrefix` và truyền `role` vào `AppTopbar`; chuyển khu vực `StateFeedback` trên trang chủ sang preview tương tác mặc định `'empty'`; mở rộng lên 15 Vitest unit/component tests PASS.
 
 ## Spec Change Log
@@ -111,7 +111,7 @@ context:
 | edge-case-hunter | `src/components/shell/app-sidebar.tsx:74-77` `isActive` khớp prefix thiếu ranh giới `/` | medium | patch | Cùng nguyên nhân gốc với `blind-hunter` #7; dùng `matchesRoutePrefix`. |
 | edge-case-hunter | `src/components/shell/app-topbar.tsx:56-58` badge luôn hiển thị Guest | medium | patch | Cùng nguyên nhân gốc với `blind-hunter` #6; truyền `role` vào `AppTopbar`. |
 | edge-case-hunter | `src/db/index.ts:35-38` (claim) vi phạm cam kết singleton `pg.Pool` ở production | high | patch | Đã xác nhận; vá cùng `src/db/index.ts`. |
-| verification-gap | Chưa kiểm thử khôi phục locale `'en'` từ `localStorage` khi mount | medium | patch | Pre-verified; bổ sung test mount với `llh_locale='en'` trong `tests/app-shell.test.tsx`. |
+| verification-gap | Chưa kiểm thử khôi phục locale `'en'` từ `localStorage` khi mount | medium | patch | Pre-verified; bổ sung test mount với `em_locale='en'` trong `tests/app-shell.test.tsx`. |
 | verification-gap | `tests/db-health.test.ts` chưa kiểm tra tham số `Pool`, trim URL, tái sử dụng/đổi URL | medium | patch | Pre-verified; nâng cấp `MockPool` kiểm tra options, whitespace URL, reuse/invalidation và `getDb()`. |
 | verification-gap | `StateFeedback` chỉ mount mà chưa có assertion vai trò ARIA & `onRetry` | medium | patch | Pre-verified; thêm assertions cho 3 trạng thái và callback `onRetry`. |
 | verification-gap | `AppSidebar` chưa test `aria-current="page"` trên route con và đóng drawer qua nút `X`/link | medium | patch | Pre-verified; bổ sung test non-root route, boundary `/courses-faq`, nút `X` và click link mobile. |

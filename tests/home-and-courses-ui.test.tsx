@@ -7,6 +7,7 @@ import { AppProviders } from '@/components/providers/app-providers';
 import { LanguageToggle } from '@/components/shell/language-toggle';
 import {
   CANONICAL_COURSES,
+  LEGACY_BASE_URL,
   LEGACY_RESOURCES,
   projectResourcesForViewer,
 } from '@/lib/courses/catalog';
@@ -136,8 +137,8 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
         <HomeClient
           user={{
             id: 'tea-1',
-            name: 'Co Lan Huong',
-            username: 'teacher_huong',
+            name: 'Teacher Demo',
+            username: 'teacher_demo',
             role: 'teacher',
             mustChangePassword: false,
           }}
@@ -249,7 +250,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
     expect(openLink).toHaveAttribute(
       'href',
-      'https://levienlanhuongk84.github.io/B1-Unit-1-sport-fitness-en/',
+      `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
     );
   });
 });

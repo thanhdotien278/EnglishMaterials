@@ -1,10 +1,10 @@
 export type Locale = 'vi' | 'en';
 
 export const DEFAULT_LOCALE: Locale = 'vi';
-export const LOCALE_STORAGE_KEY = 'llh_locale';
+export const LOCALE_STORAGE_KEY = 'em_locale';
 
 const vi = {
-  'brand.name': 'LEVIENLANHUONG.COM',
+  'brand.name': 'EnglishMaterials',
   'brand.subtitle': 'Cổng học tập Tiếng Anh',
   'brand.badge': 'Học thuật',
 
@@ -32,6 +32,7 @@ const vi = {
   'shell.guestBadge': 'Khách',
   'shell.signIn': 'Đăng nhập',
   'shell.signOut': 'Đăng xuất',
+  'shell.signOutError': 'Đăng xuất thất bại. Vui lòng thử lại.',
   'shell.mustChangePasswordBadge': 'Đổi mật khẩu',
   'shell.langToggleLabel': 'Chuyển ngôn ngữ giao diện',
   'shell.themeToDark': 'Chuyển sang giao diện tối',
@@ -70,9 +71,15 @@ const vi = {
   'auth.error.emailTaken': 'Email này đã được sử dụng cho một tài khoản khác.',
   'auth.error.usernameTaken': 'Tên đăng nhập này đã có người sử dụng.',
   'auth.error.invalidUsername': 'Tên đăng nhập không hợp lệ (3–30 ký tự: chữ, số, _, ., -).',
+  'auth.error.invalidEmail': 'Địa chỉ email không hợp lệ.',
+  'auth.error.invalidName': 'Họ và tên phải từ 2 đến 100 ký tự.',
   'auth.error.passwordTooShort': 'Mật khẩu phải có ít nhất 8 ký tự.',
+  'auth.error.passwordTooLong': 'Mật khẩu không được vượt quá 128 ký tự.',
+  'auth.error.passwordUnchanged': 'Mật khẩu mới phải khác mật khẩu hiện tại.',
   'auth.error.passwordMismatch': 'Mật khẩu xác nhận không khớp.',
   'auth.error.invalidCurrentPassword': 'Mật khẩu hiện tại không đúng.',
+  'auth.error.studentCodeTooLong': 'Mã học viên tối đa 32 ký tự.',
+  'auth.error.oauthFailed': 'Đăng nhập Google không thành công hoặc đã bị hủy.',
   'auth.error.googleNotConfigured': 'Đăng nhập Google chưa được cấu hình trên môi trường này.',
   'auth.error.requiredField': 'Vui lòng điền đầy đủ thông tin bắt buộc.',
   'auth.error.generic': 'Không thể xử lý yêu cầu. Vui lòng thử lại.',
@@ -113,7 +120,7 @@ const vi = {
   'state.errorDesc': 'Đã xảy ra sự cố kết nối. Vui lòng thử lại.',
   'state.retry': 'Thử lại',
 
-  'home.eyebrow': 'Cổng học tập thống nhất · LEVIENLANHUONG.COM',
+  'home.eyebrow': 'Cổng học tập thống nhất · EnglishMaterials',
   'home.heroTitle': 'Không gian học Tiếng Anh, kiểm tra và theo dõi kết quả trên một cổng duy nhất',
   'home.heroDesc': 'Khám phá ngay sổ tay, kho IELTS và cẩm nang viết mở công khai, hoặc đăng nhập bằng tài khoản cá nhân để mở khóa học liệu theo lớp và bảng điểm Rubric.',
   'home.ctaExploreCourses': 'Mở Kho khóa học',
@@ -204,7 +211,7 @@ const vi = {
 export type MessageKey = keyof typeof vi;
 
 const en: Record<MessageKey, string> = {
-  'brand.name': 'LEVIENLANHUONG.COM',
+  'brand.name': 'EnglishMaterials',
   'brand.subtitle': 'English Learning Portal',
   'brand.badge': 'Academic',
 
@@ -232,6 +239,7 @@ const en: Record<MessageKey, string> = {
   'shell.guestBadge': 'Guest',
   'shell.signIn': 'Sign in',
   'shell.signOut': 'Sign out',
+  'shell.signOutError': 'Sign out failed. Please try again.',
   'shell.mustChangePasswordBadge': 'Change password',
   'shell.langToggleLabel': 'Switch interface language',
   'shell.themeToDark': 'Switch to dark mode',
@@ -270,9 +278,15 @@ const en: Record<MessageKey, string> = {
   'auth.error.emailTaken': 'This email address is already registered.',
   'auth.error.usernameTaken': 'This username is already taken.',
   'auth.error.invalidUsername': 'Invalid username (3–30 chars: letters, numbers, _, ., -).',
+  'auth.error.invalidEmail': 'Please enter a valid email address.',
+  'auth.error.invalidName': 'Full name must be between 2 and 100 characters.',
   'auth.error.passwordTooShort': 'Password must be at least 8 characters.',
+  'auth.error.passwordTooLong': 'Password must not exceed 128 characters.',
+  'auth.error.passwordUnchanged': 'New password must be different from your current password.',
   'auth.error.passwordMismatch': 'Password confirmation does not match.',
   'auth.error.invalidCurrentPassword': 'Current password is incorrect.',
+  'auth.error.studentCodeTooLong': 'Student code must be at most 32 characters.',
+  'auth.error.oauthFailed': 'Google sign-in failed or was cancelled.',
   'auth.error.googleNotConfigured': 'Google sign-in is not configured in this environment.',
   'auth.error.requiredField': 'Please fill in all required fields.',
   'auth.error.generic': 'Unable to process your request. Please try again.',
@@ -313,7 +327,7 @@ const en: Record<MessageKey, string> = {
   'state.errorDesc': 'A connection issue occurred. Please try again.',
   'state.retry': 'Try again',
 
-  'home.eyebrow': 'Unified Learning Portal · LEVIENLANHUONG.COM',
+  'home.eyebrow': 'Unified Learning Portal · EnglishMaterials',
   'home.heroTitle': 'Learn English, take assessments, and track your Rubric progress in one unified portal',
   'home.heroDesc': 'Browse open handbooks, the IELTS resource library, and writing guides immediately, or sign in with your personal account to unlock class-gated units and results.',
   'home.ctaExploreCourses': 'Explore Course Hub',

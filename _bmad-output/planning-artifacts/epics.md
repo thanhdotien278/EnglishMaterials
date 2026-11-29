@@ -5,20 +5,20 @@ stepsCompleted:
   - step-03-create-stories
   - step-04-final-validation
 inputDocuments:
-  - _bmad-output/specs/spec-levienlanhuong-lms/SPEC.md
-  - _bmad-output/specs/spec-levienlanhuong-lms/stack.md
-  - _bmad-output/specs/spec-levienlanhuong-lms/data-model.md
-  - _bmad-output/specs/spec-levienlanhuong-lms/architecture-diagrams.md
+  - _bmad-output/specs/spec-english-materials-lms/SPEC.md
+  - _bmad-output/specs/spec-english-materials-lms/stack.md
+  - _bmad-output/specs/spec-english-materials-lms/data-model.md
+  - _bmad-output/specs/spec-english-materials-lms/architecture-diagrams.md
   - decisions.md
   - docs/implementation-plan.md
   - docs/website-analysis-and-architecture.md
 ---
 
-# EnglishMaterials (LEVIENLANHUONG.COM) - Epic Breakdown
+# EnglishMaterials - Epic Breakdown
 
 ## Overview
 
-This document provides the complete epic and story breakdown for **EnglishMaterials (LEVIENLANHUONG.COM)**, decomposing the requirements from `SPEC.md` (`SPEC-levienlanhuong-lms`), Architecture & Stack companions, `decisions.md` (`D01–D16`), and UX requirements into implementable epics and user stories across **Phase 1 (App Shell, Auth/RBAC, Unified Results & Teacher Portal, Legacy Import)** and **Phase 2 (Writing Studio & AI Marking)**.
+This document provides the complete epic and story breakdown for **EnglishMaterials**, decomposing the requirements from `SPEC.md` (`SPEC-english-materials-lms`), Architecture & Stack companions, `decisions.md` (`D01–D16`), and UX requirements into implementable epics and user stories across **Phase 1 (App Shell, Auth/RBAC, Unified Results & Teacher Portal, Legacy Import)** and **Phase 2 (Writing Studio & AI Marking)**.
 
 ## Requirements Inventory
 
@@ -76,7 +76,7 @@ This document provides the complete epic and story breakdown for **EnglishMateri
 
 ### UX Design Requirements
 
-- **UX-DR1 (Academic Purple-Gold Design Tokens):** Define semantic CSS/Tailwind design tokens preserving the `LEVIENLANHUONG.COM` purple-and-gold academic brand identity with WCAG AA contrast across Light mode (default) and Dark mode (`D15`).
+- **UX-DR1 (Academic Purple-Gold Design Tokens):** Define semantic CSS/Tailwind design tokens preserving the `EnglishMaterials` purple-and-gold academic brand identity with WCAG AA contrast across Light mode (default) and Dark mode (`D15`).
 - **UX-DR2 (Responsive Role-Aware App Shell):** Build collapsible desktop sidebar + mobile drawer + sticky topbar containing breadcrumb/context, instant `VI / EN` switcher (default `VI`), Light/Dark toggle, and user profile menu.
 - **UX-DR3 (Unified Authentication & Class Join UX):** Clean login/register screens supporting Email or Username input in a unified credential field alongside a prominent "Continue with Google" button, plus a streamlined Join Code + Student Code card on `/profile`.
 - **UX-DR4 (`AnnotatedEssayViewer` Component):** Render student essays with distinct color-coded inline highlights by error category (`GR`, `VOC`, `COH`, `SP`, `TR`, etc.); clicking or focusing a highlight opens an accessible popover/panel showing error code, explanation, and suggested correction.
@@ -148,7 +148,7 @@ Khách xem được trang chủ và tài liệu mở trong khung giao diện Tí
 
 ### Story 1.1: Khởi tạo dự án Next.js, PostgreSQL Local & App Shell Song ngữ Tím–Vàng
 
-As a người dùng của `LEVIENLANHUONG.COM`,
+As a người dùng của `EnglishMaterials`,
 I want truy cập một khung ứng dụng duy nhất mang bản sắc tím–vàng học thuật có chuyển đổi VI/EN và Light/Dark mượt mà,
 So that tôi có trải nghiệm nhất quán trên mọi thiết bị ngay từ trang đầu tiên.
 

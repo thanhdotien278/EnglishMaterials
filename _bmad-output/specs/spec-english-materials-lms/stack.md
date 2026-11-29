@@ -1,12 +1,12 @@
 # Technical Stack & Conventions
 
-Companion to `SPEC.md` (`SPEC-levienlanhuong-lms`). Encodes implementation choices from `decisions.md` (`D01–D16`).
+Companion to `SPEC.md` (`SPEC-english-materials-lms`). Encodes implementation choices from `decisions.md` (`D01–D16`).
 
 ## Core Runtime & Frameworks
 - **Web Framework:** Next.js (App Router, TypeScript strict mode, Node.js runtime)
 - **Styling & UI:** Tailwind CSS + `shadcn/ui` + `lucide-react`
 - **Brand & UX Defaults (`D15`):**
-  - Purple-and-gold academic identity (`LEVIENLANHUONG.COM`)
+  - Purple-and-gold academic identity (`EnglishMaterials`)
   - Default theme: **Light mode** with persistent **Dark mode** toggle
   - Default UI language: **Vietnamese (`vi`)** with instant **VI / EN** toggle; English learning content stays English
 - **Database & ORM (`D06`, `D07`):**
