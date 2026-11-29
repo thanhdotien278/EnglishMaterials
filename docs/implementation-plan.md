@@ -12,10 +12,10 @@
 
 ## 1. Kiến trúc Dự án & Thư mục Mã nguồn
 
-Khởi tạo dự án tại `/Users/Super/EnglishMaterials`:
+Cấu trúc thư mục dự án (`EnglishMaterials/`):
 
 ```text
-/Users/Super/EnglishMaterials/
+EnglishMaterials/
 ├── docker-compose.yml               # PostgreSQL 16 local (D06, D07)
 ├── decisions.md                     # Hồ sơ 16 quyết định đối chiếu (D01–D16)
 ├── drizzle.config.ts                # Drizzle Kit migrations & studio

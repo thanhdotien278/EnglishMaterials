@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Removed local machine absolute path references from `docs/implementation-plan.md`.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
