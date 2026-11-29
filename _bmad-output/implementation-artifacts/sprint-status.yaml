@@ -1,0 +1,69 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 11-29-2026 16:40
+last_updated: 11-29-2026 20:55
+project: EnglishMaterials
+project_key: NOKEY
+tracking_system: file-system
+story_location: 
+  /Users/Super/EnglishMaterials/_bmad-output/implementation-artifacts
+development_status:
+  epic-1: in-progress
+  1-1-khởi-tạo-dự-án-next-js-postgresql-local-app-shell-song-ngữ-t: review
+  1-2-xác-thực-tài-khoản-cá-nhân-google-email-username-và-hồ-sơ-ng: review
+  1-3-kiểm-soát-truy-cập-phía-server-hybrid-public-private-rbac-gu: backlog
+  1-4-trang-chủ-theo-vai-trò-course-hub-courses-kết-nối-tài-nguyên: backlog
+  epic-1-retrospective: optional
+
+  epic-2: backlog
+  2-1-quản-lý-lớp-học-join-code-phân-công-đa-giảng-viên-teacher-cl: backlog
+  2-2-học-viên-tự-ghi-danh-lớp-bằng-join-code-mã-học-viên: backlog
+  2-3-import-danh-sách-lớp-hàng-loạt-từ-csv-xuất-phiếu-tài-khoản-b: backlog
+  epic-2-retrospective: optional
+
+  epic-3: backlog
+  3-1-schema-bài-tập-bài-nộp-bảng-điểm-rubric-seed-4-bộ-rubric-chu: backlog
+  3-2-script-import-idempotent-8-đợt-kết-quả-tĩnh-cũ-ck1-51-ch35-d: backlog
+  3-3-cổng-kết-quả-học-viên-my-results-annotatedessayviewer-bản-in: backlog
+  3-4-vòng-lặp-sửa-bài-attempt-2-so-sánh-tiến-bộ-điểm: backlog
+  epic-3-retrospective: optional
+
+  epic-4: backlog
+  4-1-quản-lý-bài-tập-lớp-hàng-đợi-chấm-bài-tập-trung-teacher-grad: backlog
+  4-2-màn-hình-chấm-2-cột-inlineannotator-điểm-rubric-lưu-nháp-côn: backlog
+  4-3-báo-cáo-lớp-xếp-hạng-lần-1-common-mistakes-xuất-csv-teacher: backlog
+  epic-4-retrospective: optional
+
+  epic-5: backlog
+  5-1-trung-tâm-lý-thuyết-viết-hợp-nhất-writing-guides-tô-màu-mệnh: backlog
+  5-2-phòng-luyện-viết-bấm-giờ-5-chế-độ-writing-practice-autosave: backlog
+  5-3-chấm-chữa-ai-đa-nhà-cung-cấp-phía-server-api-ai-grade-hạn-mứ: backlog
+  epic-5-retrospective: optional

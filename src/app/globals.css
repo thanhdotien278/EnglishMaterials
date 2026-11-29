@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #FAF9FC;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3EFFA;
+  --foreground: #1E1633;
+  --muted-foreground: #52466E;
+  --primary: #5B21B6;
+  --primary-hover: #4C1D95;
+  --primary-foreground: #FFFFFF;
+  --accent-gold: #B45309;
+  --accent-gold-strong: #D97706;
+  --accent-gold-bg: #FEF3C7;
+  --accent-gold-text: #92400E;
+  --border: #E4DDF0;
+  --ring: #5B21B6;
+  --destructive: #B91C1C;
+  --destructive-foreground: #FFFFFF;
+  --destructive-bg: #FEE2E2;
+  --destructive-text: #991B1B;
+  --success-bg: #DCFCE7;
+  --success-text: #166534;
+}
+
+.dark {
+  --background: #120D1D;
+  --surface: #1C152B;
+  --surface-subtle: #261D3A;
+  --foreground: #F5F3FF;
+  --muted-foreground: #C4B5FD;
+  --primary: #A78BFA;
+  --primary-hover: #C4B5FD;
+  --primary-foreground: #120D1D;
+  --accent-gold: #FBBF24;
+  --accent-gold-strong: #F59E0B;
+  --accent-gold-bg: #451A03;
+  --accent-gold-text: #FDE68A;
+  --border: #35294D;
+  --ring: #A78BFA;
+  --destructive: #F87171;
+  --destructive-foreground: #120D1D;
+  --destructive-bg: #450A0A;
+  --destructive-text: #FECACA;
+  --success-bg: #052E16;
+  --success-text: #BBF7D0;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent-gold: var(--accent-gold);
+  --color-accent-gold-strong: var(--accent-gold-strong);
+  --color-accent-gold-bg: var(--accent-gold-bg);
+  --color-accent-gold-text: var(--accent-gold-text);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-destructive-text: var(--destructive-text);
+  --color-success-bg: var(--success-bg);
+  --color-success-text: var(--success-text);
+}
+
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: 'Inter', 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  overflow-x: clip;
+}
