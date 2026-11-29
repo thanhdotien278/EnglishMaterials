@@ -29,4 +29,5 @@ next-env.d.ts
 
 # BMAD & local notes
 /_bmad/
+/_bmad-output/
 /decisions.md
