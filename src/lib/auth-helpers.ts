@@ -3,6 +3,9 @@ import type { MessageKey } from '@/lib/i18n/messages';
 
 export const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,30}$/;
 export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 128;
+
+const DISALLOWED_CALLBACK_PREFIXES = ['/login', '/register', '/api'];
 
 export function detectLoginMethod(identifier: string): 'email' | 'username' {
   return identifier.trim().includes('@') ? 'email' : 'username';
@@ -22,7 +25,56 @@ export function sanitizeCallbackUrl(raw: string | null | undefined): string {
   ) {
     return '/';
   }
-  return trimmed;
+
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') {
+      return '/';
+    }
+    const pathname = parsed.pathname;
+    if (!pathname.startsWith('/') || pathname.startsWith('//')) {
+      return '/';
+    }
+    const normalizedPathname = pathname.toLowerCase();
+    if (
+      DISALLOWED_CALLBACK_PREFIXES.some(
+        (prefix) =>
+          normalizedPathname === prefix ||
+          normalizedPathname.startsWith(`${prefix}/`),
+      )
+    ) {
+      return '/';
+    }
+    return `${pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
+}
+
+export function isAllowedRequestOrigin(request: Request): boolean {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) {
+    return true;
+  }
+
+  try {
+    const requestOrigin = new URL(request.url).origin;
+    if (originHeader === requestOrigin) {
+      return true;
+    }
+
+    const configuredUrl = process.env.BETTER_AUTH_URL?.trim();
+    if (configuredUrl) {
+      const configuredOrigin = new URL(configuredUrl).origin;
+      if (originHeader === configuredOrigin) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
 }
 
 export const loginSchema = z.object({
@@ -42,7 +94,10 @@ export const registerSchema = z
       .refine((val) => val === undefined || USERNAME_REGEX.test(val), {
         message: 'INVALID_USERNAME',
       }),
-    password: z.string().min(MIN_PASSWORD_LENGTH),
+    password: z
+      .string()
+      .min(MIN_PASSWORD_LENGTH)
+      .max(MAX_PASSWORD_LENGTH, 'PASSWORD_TOO_LONG'),
     confirmPassword: z.string().min(1),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -53,13 +108,16 @@ export const registerSchema = z
 export const profileUpdateSchema = z.object({
   name: z.string().trim().min(2).max(100),
   studentCode: z
-    .string()
-    .trim()
-    .max(32)
-    .nullable()
+    .union([
+      z.string().trim().max(32, 'STUDENT_CODE_TOO_LONG'),
+      z.null(),
+    ])
     .optional()
     .transform((val) => {
-      if (val === undefined || val === null || val === '') {
+      if (val === undefined) {
+        return undefined;
+      }
+      if (val === null || val === '') {
         return null;
       }
       return val;
@@ -70,24 +128,45 @@ export const profileUpdateSchema = z.object({
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1),
-    newPassword: z.string().min(MIN_PASSWORD_LENGTH),
+    newPassword: z
+      .string()
+      .min(MIN_PASSWORD_LENGTH)
+      .max(MAX_PASSWORD_LENGTH, 'PASSWORD_TOO_LONG'),
     confirmPassword: z.string().min(1),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     path: ['confirmPassword'],
     message: 'PASSWORD_MISMATCH',
+  })
+  .refine((data) => data.newPassword !== data.currentPassword, {
+    path: ['newPassword'],
+    message: 'PASSWORD_UNCHANGED',
   });
 
+const INFRASTRUCTURE_LOGIN_CODES = new Set([
+  'SERVICE_UNAVAILABLE',
+  'INTERNAL_SERVER_ERROR',
+  'TOO_MANY_REQUESTS',
+  'RATE_LIMIT_EXCEEDED',
+]);
+
 export function mapAuthErrorToMessageKey(
-  error: { code?: string; message?: string } | null | undefined,
+  error: { code?: string; message?: string; status?: number } | null | undefined,
   context: 'login' | 'register' | 'password',
 ): MessageKey {
-  if (context === 'login') {
-    return 'auth.error.invalidCredentials';
-  }
-
   const code = error?.code?.toUpperCase() ?? '';
   const message = error?.message?.toLowerCase() ?? '';
+  const status = error?.status;
+
+  if (context === 'login') {
+    if (
+      (typeof status === 'number' && (status === 429 || status >= 500)) ||
+      INFRASTRUCTURE_LOGIN_CODES.has(code)
+    ) {
+      return 'auth.error.generic';
+    }
+    return 'auth.error.invalidCredentials';
+  }
 
   if (context === 'register') {
     if (
@@ -114,6 +193,9 @@ export function mapAuthErrorToMessageKey(
     if (code === 'PASSWORD_TOO_SHORT') {
       return 'auth.error.passwordTooShort';
     }
+    if (code === 'PASSWORD_TOO_LONG') {
+      return 'auth.error.passwordTooLong';
+    }
     return 'auth.error.generic';
   }
 
@@ -126,6 +208,12 @@ export function mapAuthErrorToMessageKey(
   }
   if (code === 'PASSWORD_TOO_SHORT') {
     return 'auth.error.passwordTooShort';
+  }
+  if (code === 'PASSWORD_TOO_LONG') {
+    return 'auth.error.passwordTooLong';
+  }
+  if (code === 'PASSWORD_UNCHANGED') {
+    return 'auth.error.passwordUnchanged';
   }
   return 'auth.error.generic';
 }

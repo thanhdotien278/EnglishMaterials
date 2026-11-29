@@ -7,20 +7,26 @@ import {
   type AppSessionUser,
 } from '@/lib/auth';
 import { sanitizeCallbackUrl } from '@/lib/auth-helpers';
+import { normalizeRole } from '@/lib/navigation';
 import {
-  matchesRoutePrefix,
-  normalizeRole,
-  type UserRole,
-} from '@/lib/navigation';
+  buildLoginRedirectUrl,
+  hasRequiredRole,
+  NO_STORE_HEADERS,
+  TEACHER_ROLES,
+  type AuthenticatedRole,
+} from '@/lib/rbac-policy';
 
-export type AuthenticatedRole = Exclude<UserRole, 'guest'>;
-export type RouteAccessLevel = 'public' | 'authenticated' | 'teacher' | 'admin';
-
-export interface RoutePolicy {
-  kind: 'page' | 'api';
-  access: RouteAccessLevel;
-  allowedRoles: readonly AuthenticatedRole[] | null;
-}
+export {
+  buildLoginRedirectUrl,
+  canRoleAccessPath,
+  getRoutePolicy,
+  hasRequiredRole,
+  NO_STORE_HEADERS,
+  normalizePolicyPathname,
+  type AuthenticatedRole,
+  type RouteAccessLevel,
+  type RoutePolicy,
+} from '@/lib/rbac-policy';
 
 export interface ClassAccessOptions {
   mode?: 'read' | 'manage';
@@ -40,30 +46,15 @@ export type PageAccessResult =
   | { ok: true; session: AppSession }
   | { ok: false; reason: 'forbidden'; session: AppSession };
 
-export const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' } as const;
-
-const AUTHENTICATED_ROLES: readonly AuthenticatedRole[] = [
-  'student',
-  'teacher',
-  'admin',
-];
-const TEACHER_ROLES: readonly AuthenticatedRole[] = ['teacher', 'admin'];
-const ADMIN_ROLES: readonly AuthenticatedRole[] = ['admin'];
-
-const PUBLIC_API_PREFIXES = ['/api/auth', '/api/health'] as const;
-const TEACHER_API_PREFIXES = ['/api/teacher', '/api/grading', '/api/reports'] as const;
-const ADMIN_API_PREFIXES = ['/api/admin'] as const;
-const AUTHENTICATED_PAGE_PREFIXES = [
-  '/profile',
-  '/my-results',
-  '/writing/practice',
-] as const;
-
 export class AuthError extends Error {
   readonly status: 401 | 403;
   readonly code: 'UNAUTHORIZED' | 'FORBIDDEN';
 
-  constructor(status: 401 | 403, code: 'UNAUTHORIZED' | 'FORBIDDEN', message: string) {
+  constructor(
+    status: 401 | 403,
+    code: 'UNAUTHORIZED' | 'FORBIDDEN',
+    message: string,
+  ) {
     super(message);
     this.name = new.target.name;
     this.status = status;
@@ -92,85 +83,6 @@ export function toAuthErrorResponse(error: AuthError): NextResponse {
     { error: error.code },
     { status: error.status, headers: NO_STORE_HEADERS },
   );
-}
-
-/**
- * Resolves the server-side access policy for any page or API pathname.
- * API routes fail closed (require authentication unless explicitly public).
- */
-export function getRoutePolicy(pathname: string): RoutePolicy {
-  if (pathname === '/api' || pathname.startsWith('/api/')) {
-    if (PUBLIC_API_PREFIXES.some((prefix) => matchesRoutePrefix(pathname, prefix))) {
-      return { kind: 'api', access: 'public', allowedRoles: null };
-    }
-    if (ADMIN_API_PREFIXES.some((prefix) => matchesRoutePrefix(pathname, prefix))) {
-      return { kind: 'api', access: 'admin', allowedRoles: ADMIN_ROLES };
-    }
-    if (TEACHER_API_PREFIXES.some((prefix) => matchesRoutePrefix(pathname, prefix))) {
-      return { kind: 'api', access: 'teacher', allowedRoles: TEACHER_ROLES };
-    }
-    return {
-      kind: 'api',
-      access: 'authenticated',
-      allowedRoles: AUTHENTICATED_ROLES,
-    };
-  }
-
-  if (matchesRoutePrefix(pathname, '/admin')) {
-    return { kind: 'page', access: 'admin', allowedRoles: ADMIN_ROLES };
-  }
-  if (matchesRoutePrefix(pathname, '/teacher')) {
-    return { kind: 'page', access: 'teacher', allowedRoles: TEACHER_ROLES };
-  }
-  if (
-    AUTHENTICATED_PAGE_PREFIXES.some((prefix) =>
-      matchesRoutePrefix(pathname, prefix),
-    )
-  ) {
-    return {
-      kind: 'page',
-      access: 'authenticated',
-      allowedRoles: AUTHENTICATED_ROLES,
-    };
-  }
-
-  return { kind: 'page', access: 'public', allowedRoles: null };
-}
-
-export function hasRequiredRole(
-  role: unknown,
-  allowedRoles: readonly AuthenticatedRole[],
-): boolean {
-  const normalized = normalizeRole(role);
-  if (normalized === 'guest') {
-    return false;
-  }
-  return allowedRoles.includes(normalized);
-}
-
-export function canRoleAccessPath(
-  role: unknown,
-  pathname: string,
-): 'allow' | 'unauthenticated' | 'forbidden' {
-  const policy = getRoutePolicy(pathname);
-  if (policy.access === 'public' || !policy.allowedRoles) {
-    return 'allow';
-  }
-
-  const normalized = normalizeRole(role);
-  if (normalized === 'guest') {
-    return 'unauthenticated';
-  }
-
-  return policy.allowedRoles.includes(normalized) ? 'allow' : 'forbidden';
-}
-
-export function buildLoginRedirectUrl(callbackPath: string): string {
-  const safe = sanitizeCallbackUrl(callbackPath);
-  if (safe === '/') {
-    return '/login';
-  }
-  return `/login?callbackUrl=${encodeURIComponent(safe)}`;
 }
 
 /**
@@ -220,8 +132,18 @@ export async function canAccessClass(
   classId: string,
   options: ClassAccessOptions = {},
 ): Promise<boolean> {
+  if (
+    !user ||
+    typeof user.id !== 'string' ||
+    !user.id.trim() ||
+    typeof classId !== 'string'
+  ) {
+    return false;
+  }
+
+  const trimmedUserId = user.id.trim();
   const trimmedClassId = classId.trim();
-  if (!user || !trimmedClassId) {
+  if (!trimmedClassId) {
     return false;
   }
 
@@ -240,20 +162,28 @@ export async function canAccessClass(
       return true;
     }
     if (options.isTeacherAssigned) {
-      return Boolean(await options.isTeacherAssigned(user.id, trimmedClassId));
+      return Boolean(
+        await options.isTeacherAssigned(trimmedUserId, trimmedClassId),
+      );
     }
     return false;
   }
 
-  if (mode === 'manage') {
+  if (role === 'student') {
+    if (mode === 'manage') {
+      return false;
+    }
+    if (hasId(options.enrolledClassIds, trimmedClassId)) {
+      return true;
+    }
+    if (options.isStudentEnrolled) {
+      return Boolean(
+        await options.isStudentEnrolled(trimmedUserId, trimmedClassId),
+      );
+    }
     return false;
   }
-  if (hasId(options.enrolledClassIds, trimmedClassId)) {
-    return true;
-  }
-  if (options.isStudentEnrolled) {
-    return Boolean(await options.isStudentEnrolled(user.id, trimmedClassId));
-  }
+
   return false;
 }
 
@@ -308,7 +238,12 @@ export async function requirePageAccess(options: {
   allowedRoles?: readonly AuthenticatedRole[];
 }): Promise<PageAccessResult> {
   const headerPath = await readProxyPathnameHeader();
-  const targetCallback = sanitizeCallbackUrl(headerPath || options.callbackUrl);
+  const sanitizedHeader = headerPath ? sanitizeCallbackUrl(headerPath) : '/';
+  const targetCallback =
+    sanitizedHeader !== '/'
+      ? sanitizedHeader
+      : sanitizeCallbackUrl(options.callbackUrl);
+
   const session = await getServerSession();
 
   if (!session) {

@@ -3,7 +3,10 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/db';
 import { user } from '@/db/schema';
 import { getAuth } from '@/lib/auth';
-import { changePasswordSchema } from '@/lib/auth-helpers';
+import {
+  changePasswordSchema,
+  isAllowedRequestOrigin,
+} from '@/lib/auth-helpers';
 import {
   isAuthError,
   NO_STORE_HEADERS,
@@ -28,6 +31,13 @@ function extractErrorCode(error: unknown): string {
 }
 
 export async function POST(request: Request) {
+  if (!isAllowedRequestOrigin(request)) {
+    return NextResponse.json(
+      { error: 'FORBIDDEN_ORIGIN' },
+      { status: 403, headers: NO_STORE_HEADERS },
+    );
+  }
+
   let sessionResult;
   try {
     sessionResult = await requireSession();
@@ -76,7 +86,7 @@ export async function POST(request: Request) {
       body: {
         currentPassword: parsed.data.currentPassword,
         newPassword: parsed.data.newPassword,
-        revokeOtherSessions: false,
+        revokeOtherSessions: true,
       },
       headers: request.headers,
     });
@@ -90,13 +100,20 @@ export async function POST(request: Request) {
     );
   }
 
-  await db
-    .update(user)
-    .set({
-      mustChangePassword: false,
-      updatedAt: new Date(),
-    })
-    .where(eq(user.id, sessionResult.user.id));
+  try {
+    await db
+      .update(user)
+      .set({
+        mustChangePassword: false,
+        updatedAt: new Date(),
+      })
+      .where(eq(user.id, sessionResult.user.id));
+  } catch {
+    return NextResponse.json(
+      { error: 'DATABASE_UNAVAILABLE' },
+      { status: 503, headers: NO_STORE_HEADERS },
+    );
+  }
 
   return NextResponse.json(
     { ok: true, mustChangePassword: false },

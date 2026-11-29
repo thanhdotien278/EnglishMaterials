@@ -1,9 +1,11 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { createAuthMiddleware } from 'better-auth/api';
 import { nextCookies } from 'better-auth/next-js';
 import { username } from 'better-auth/plugins';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { headers } from 'next/headers';
+import { cache } from 'react';
 import { getDb } from '@/db';
 import { account, session, user, verification } from '@/db/schema';
 import { MIN_PASSWORD_LENGTH, USERNAME_REGEX } from '@/lib/auth-helpers';
@@ -30,6 +32,11 @@ export interface AppSession {
   user: AppSessionUser;
 }
 
+export type CurrentUserProfileResult =
+  | { status: 'ok'; profile: AppUserProfile }
+  | { status: 'unauthenticated' }
+  | { status: 'error' };
+
 export function isGoogleOAuthConfigured(): boolean {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
@@ -52,6 +59,7 @@ function createAuthInstance(db: NonNullable<ReturnType<typeof getDb>>) {
     }),
     secret: process.env.BETTER_AUTH_SECRET?.trim() || undefined,
     baseURL: process.env.BETTER_AUTH_URL?.trim() || undefined,
+    disabledPaths: ['/is-username-available'],
     emailAndPassword: {
       enabled: true,
       autoSignIn: true,
@@ -78,13 +86,13 @@ function createAuthInstance(db: NonNullable<ReturnType<typeof getDb>>) {
         studentCode: {
           type: 'string',
           required: false,
-          input: true,
+          input: false,
         },
         preferredLang: {
           type: 'string',
           required: false,
           defaultValue: 'vi',
-          input: true,
+          input: false,
         },
         mustChangePassword: {
           type: 'boolean',
@@ -93,6 +101,24 @@ function createAuthInstance(db: NonNullable<ReturnType<typeof getDb>>) {
           input: false,
         },
       },
+    },
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        if (
+          ctx.path === '/change-password' &&
+          ctx.context.session?.user?.id &&
+          !(ctx.context.returned instanceof Error)
+        ) {
+          try {
+            await db
+              .update(user)
+              .set({ mustChangePassword: false, updatedAt: new Date() })
+              .where(eq(user.id, ctx.context.session.user.id));
+          } catch {
+            // Route handler or caller handles persistence fallback
+          }
+        }
+      }),
     },
     plugins: [
       username({
@@ -116,15 +142,18 @@ const globalForAuth = globalThis as unknown as {
 export function getAuth(): AppAuth | null {
   const db = getDb();
   if (!db) {
+    globalForAuth.__appAuth = undefined;
+    globalForAuth.__appAuthKey = undefined;
     return null;
   }
 
-  const cacheKey = [
+  const cacheKey = JSON.stringify([
     process.env.DATABASE_URL?.trim() ?? '',
     process.env.BETTER_AUTH_URL?.trim() ?? '',
     process.env.BETTER_AUTH_SECRET?.trim() ?? '',
     process.env.GOOGLE_CLIENT_ID?.trim() ?? '',
-  ].join('|');
+    process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '',
+  ]);
 
   if (globalForAuth.__appAuth && globalForAuth.__appAuthKey === cacheKey) {
     return globalForAuth.__appAuth;
@@ -156,17 +185,14 @@ function toAppSessionUser(raw: Record<string, unknown>): AppSessionUser {
   };
 }
 
-/**
- * Reads the current authenticated session on the server without throwing on DB unavailability.
- */
-export async function getServerSession(): Promise<AppSession | null> {
+const readServerSessionCached = cache(async (): Promise<AppSession | null> => {
   try {
+    const requestHeaders = await headers();
     const auth = getAuth();
     if (!auth) {
       return null;
     }
 
-    const requestHeaders = await headers();
     const result = await auth.api.getSession({
       headers: requestHeaders,
     });
@@ -181,20 +207,33 @@ export async function getServerSession(): Promise<AppSession | null> {
   } catch {
     return null;
   }
+});
+
+/**
+ * Reads the current authenticated session on the server without throwing on DB unavailability.
+ * Memoized per React server render request via React.cache().
+ */
+export async function getServerSession(): Promise<AppSession | null> {
+  return readServerSessionCached();
 }
 
 /**
- * Loads the latest user profile from PostgreSQL and checks if a credential password exists.
+ * Loads the latest user profile from PostgreSQL, distinguishing unauthenticated vs DB errors.
  */
-export async function getCurrentUserProfile(): Promise<AppUserProfile | null> {
-  const sessionResult = await getServerSession();
+export async function getCurrentUserProfileResult(
+  existingSession?: AppSession | null,
+): Promise<CurrentUserProfileResult> {
+  const sessionResult =
+    existingSession === undefined
+      ? await getServerSession()
+      : existingSession;
   if (!sessionResult) {
-    return null;
+    return { status: 'unauthenticated' };
   }
 
   const db = getDb();
   if (!db) {
-    return null;
+    return { status: 'error' };
   }
 
   try {
@@ -215,33 +254,47 @@ export async function getCurrentUserProfile(): Promise<AppUserProfile | null> {
       .limit(1);
 
     if (!row) {
-      return null;
+      return { status: 'unauthenticated' };
     }
 
     const [credentialAccount] = await db
-      .select({ id: account.id })
+      .select({ password: account.password })
       .from(account)
       .where(
         and(
           eq(account.userId, row.id),
           eq(account.providerId, 'credential'),
+          isNotNull(account.password),
         ),
       )
       .limit(1);
 
     return {
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      username: row.username ?? null,
-      displayUsername: row.displayUsername ?? null,
-      role: normalizeSessionRole(row.role),
-      studentCode: row.studentCode ?? null,
-      preferredLang: normalizeLocale(row.preferredLang),
-      mustChangePassword: Boolean(row.mustChangePassword),
-      hasCredentialPassword: Boolean(credentialAccount),
+      status: 'ok',
+      profile: {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        username: row.username ?? null,
+        displayUsername: row.displayUsername ?? null,
+        role: normalizeSessionRole(row.role),
+        studentCode: row.studentCode ?? null,
+        preferredLang: normalizeLocale(row.preferredLang),
+        mustChangePassword: Boolean(row.mustChangePassword),
+        hasCredentialPassword: Boolean(
+          credentialAccount?.password && credentialAccount.password.length > 0,
+        ),
+      },
     };
   } catch {
-    return null;
+    return { status: 'error' };
   }
+}
+
+/**
+ * Loads the latest user profile from PostgreSQL or returns null when unauthenticated or unavailable.
+ */
+export async function getCurrentUserProfile(): Promise<AppUserProfile | null> {
+  const result = await getCurrentUserProfileResult();
+  return result.status === 'ok' ? result.profile : null;
 }

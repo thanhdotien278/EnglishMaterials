@@ -586,7 +586,151 @@ describe('Protected API & Server Layout enforcement', () => {
     const adminView = await AdminLayout({
       children: <div>Admin Workspace</div>,
     });
-    render(<AppProviders>{adminView}</AppProviders>);
+    const { unmount: unmountAdmin } = render(
+      <AppProviders>{adminView}</AppProviders>,
+    );
     expect(screen.getByText('Admin Workspace')).toBeInTheDocument();
+    unmountAdmin();
+  });
+
+  it('guards private leaf pages directly and enforces WritingPracticeLayout access', async () => {
+    const { default: WritingPracticeLayout } = await import(
+      '@/app/(portal)/writing/practice/layout'
+    );
+    const { default: MyResultsPage } = await import(
+      '@/app/(portal)/my-results/page'
+    );
+    const { default: WritingPracticePage } = await import(
+      '@/app/(portal)/writing/practice/page'
+    );
+    const { default: TeacherGradingPage } = await import(
+      '@/app/(portal)/teacher/grading/page'
+    );
+    const { default: AdminOverviewPage } = await import(
+      '@/app/(portal)/admin/page'
+    );
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    await expect(
+      WritingPracticeLayout({ children: <div>Practice</div> }),
+    ).rejects.toThrow('NEXT_REDIRECT:/login?callbackUrl=%2Fwriting%2Fpractice');
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    await expect(MyResultsPage()).rejects.toThrow(
+      'NEXT_REDIRECT:/login?callbackUrl=%2Fmy-results',
+    );
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    await expect(WritingPracticePage()).rejects.toThrow(
+      'NEXT_REDIRECT:/login?callbackUrl=%2Fwriting%2Fpractice',
+    );
+
+    // Student blocked directly at TeacherGradingPage even without layout wrapper
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    const studentGrading = await TeacherGradingPage();
+    const { unmount: unmountStudentGrading } = render(
+      <AppProviders>{studentGrading}</AppProviders>,
+    );
+    expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
+    unmountStudentGrading();
+
+    // Teacher blocked directly at AdminOverviewPage
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherAdmin = await AdminOverviewPage();
+    const { unmount: unmountTeacherAdmin } = render(
+      <AppProviders>{teacherAdmin}</AppProviders>,
+    );
+    expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
+    unmountTeacherAdmin();
+
+    // Teacher allowed at TeacherGradingPage
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherGrading = await TeacherGradingPage();
+    render(<AppProviders>{teacherGrading}</AppProviders>);
+    expect(screen.queryByTestId('forbidden-view')).not.toBeInTheDocument();
+    expect(screen.getByText('Chấm bài')).toBeInTheDocument();
+  });
+
+  it('blocks path-normalization bypasses, enforces no-store cache headers, and validates class/page edge cases', async () => {
+    const bypassPaths = [
+      '//teacher/classes',
+      '/%74eacher/classes',
+      '/%2574eacher/classes',
+      '/TEACHER/grading',
+      '/api/auth/../teacher/overview',
+      '/api/health/..%2Fprofile',
+      '//api/teacher/overview',
+      '/teacher/foo.png',
+      '/api/reports/chart.svg',
+      '/api/%E0%A4%A',
+    ];
+
+    for (const path of bypassPaths) {
+      expect(canRoleAccessPath('guest', path)).toBe('unauthenticated');
+      expect(getRoutePolicy(path).access).not.toBe('public');
+    }
+
+    // Student still forbidden on normalized teacher/admin paths
+    expect(canRoleAccessPath('student', '//teacher/classes')).toBe('forbidden');
+    expect(canRoleAccessPath('student', '/%74eacher/classes')).toBe('forbidden');
+    expect(canRoleAccessPath('student', '/api/auth/../teacher/overview')).toBe(
+      'forbidden',
+    );
+    expect(canRoleAccessPath('teacher', '/%61dmin')).toBe('forbidden');
+
+    // Proxy enforces Cache-Control: no-store on 307 redirects and private pass-throughs,
+    // and rejects spoofed/encoded/image-suffixed private routes
+    const redirectRes = proxy(
+      new NextRequest('http://localhost:3500//teacher/classes'),
+    );
+    expect(redirectRes.status).toBe(307);
+    expect(redirectRes.headers.get('cache-control')).toBe('no-store');
+
+    const encodedRedirectRes = proxy(
+      new NextRequest('http://localhost:3500/%74eacher/foo.png'),
+    );
+    expect(encodedRedirectRes.status).toBe(307);
+    expect(encodedRedirectRes.headers.get('cache-control')).toBe('no-store');
+
+    const dotSegmentApiRes = proxy(
+      new NextRequest('http://localhost:3500/api/health/..%2Fprofile'),
+    );
+    expect(dotSegmentApiRes.status).toBe(401);
+    expect(dotSegmentApiRes.headers.get('cache-control')).toBe('no-store');
+
+    const privatePassRes = proxy(
+      new NextRequest('http://localhost:3500/my-results', {
+        headers: { cookie: 'better-auth.session_token=mock-token-value' },
+      }),
+    );
+    expect(privatePassRes.status).toBe(200);
+    expect(privatePassRes.headers.get('cache-control')).toBe('no-store');
+
+    // canAccessClass fails closed on blank user.id or unknown role, and awaits async student enrollment
+    await expect(
+      canAccessClass({ id: '   ', role: 'admin' }, 'class-1'),
+    ).resolves.toBe(false);
+    await expect(
+      canAccessClass({ id: 'u-1', role: 'unknown' as UserRole }, 'class-1'),
+    ).resolves.toBe(false);
+    await expect(
+      canAccessClass(makeSession('student', 'stu-1').user, 'class-2', {
+        isStudentEnrolled: async (userId, classId) =>
+          userId === 'stu-1' && classId === 'class-2',
+      }),
+    ).resolves.toBe(true);
+
+    // requirePageAccess falls back to options.callbackUrl when x-pathname header is disallowed or unsafe
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockHeadersGet.mockReturnValueOnce('/foo/..//evil.com');
+    await expect(
+      requirePageAccess({ callbackUrl: '/teacher/reports' }),
+    ).rejects.toThrow('NEXT_REDIRECT:/login?callbackUrl=%2Fteacher%2Freports');
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockHeadersGet.mockReturnValueOnce('/login');
+    await expect(
+      requirePageAccess({ callbackUrl: '/my-results' }),
+    ).rejects.toThrow('NEXT_REDIRECT:/login?callbackUrl=%2Fmy-results');
   });
 });
