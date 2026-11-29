@@ -2,20 +2,25 @@ import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { getDb } from '@/db';
 import { user } from '@/db/schema';
-import { getCurrentUserProfile, getServerSession } from '@/lib/auth';
+import { getCurrentUserProfile } from '@/lib/auth';
 import { profileUpdateSchema } from '@/lib/auth-helpers';
 import { normalizeLocale } from '@/lib/i18n/messages';
 import { normalizeRole } from '@/lib/navigation';
-
-const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+import {
+  isAuthError,
+  NO_STORE_HEADERS,
+  requireSession,
+  toAuthErrorResponse,
+} from '@/lib/rbac';
 
 export async function GET() {
-  const sessionResult = await getServerSession();
-  if (!sessionResult) {
-    return NextResponse.json(
-      { error: 'UNAUTHORIZED' },
-      { status: 401, headers: NO_STORE_HEADERS },
-    );
+  try {
+    await requireSession();
+  } catch (error) {
+    if (isAuthError(error)) {
+      return toAuthErrorResponse(error);
+    }
+    throw error;
   }
 
   const profile = await getCurrentUserProfile();
@@ -30,12 +35,14 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const sessionResult = await getServerSession();
-  if (!sessionResult) {
-    return NextResponse.json(
-      { error: 'UNAUTHORIZED' },
-      { status: 401, headers: NO_STORE_HEADERS },
-    );
+  let sessionResult;
+  try {
+    sessionResult = await requireSession();
+  } catch (error) {
+    if (isAuthError(error)) {
+      return toAuthErrorResponse(error);
+    }
+    throw error;
   }
 
   let rawBody: unknown;
