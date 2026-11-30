@@ -7,6 +7,7 @@ export const MAX_AI_DAILY_QUOTA = 100;
 
 export const CLASS_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{1,31}$/;
 export const JOIN_CODE_REGEX = /^[A-Z0-9-]{4,24}$/;
+export const STUDENT_CODE_IN_CLASS_REGEX = /^[A-Z0-9][A-Z0-9_.-]{0,31}$/;
 
 const JOIN_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -15,6 +16,10 @@ export function normalizeClassCode(raw: string): string {
 }
 
 export function normalizeJoinCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export function normalizeStudentCodeInClass(raw: string): string {
   return raw.trim().toUpperCase();
 }
 
@@ -124,8 +129,28 @@ export const assignTeacherSchema = z.object({
   teacherId: z.string().trim().min(1, 'TEACHER_REQUIRED'),
 });
 
+export const joinClassSchema = z.object({
+  joinCode: z
+    .string()
+    .trim()
+    .min(1, 'JOIN_CODE_REQUIRED')
+    .transform(normalizeJoinCode)
+    .refine((value) => JOIN_CODE_REGEX.test(value), {
+      message: 'INVALID_JOIN_CODE',
+    }),
+  studentCodeInClass: z
+    .string()
+    .trim()
+    .min(1, 'STUDENT_CODE_REQUIRED')
+    .transform(normalizeStudentCodeInClass)
+    .refine((value) => STUDENT_CODE_IN_CLASS_REGEX.test(value), {
+      message: 'INVALID_STUDENT_CODE',
+    }),
+});
+
 export type CreateClassInput = z.infer<typeof createClassSchema>;
 export type UpdateClassInput = z.infer<typeof updateClassSchema>;
+export type JoinClassInput = z.infer<typeof joinClassSchema>;
 
 export interface PgErrorDetails {
   code?: string;
@@ -201,5 +226,30 @@ export function mapClassApiErrorToMessageKey(
       return 'classes.error.validation';
     default:
       return 'classes.error.generic';
+  }
+}
+
+export function mapJoinApiErrorToMessageKey(
+  errorCode?: string | null,
+): MessageKey {
+  switch (errorCode) {
+    case 'JOIN_CODE_REQUIRED':
+      return 'profile.joinError.joinCodeRequired';
+    case 'INVALID_JOIN_CODE':
+      return 'profile.joinError.invalidJoinCode';
+    case 'STUDENT_CODE_REQUIRED':
+      return 'profile.joinError.studentCodeRequired';
+    case 'INVALID_STUDENT_CODE':
+      return 'profile.joinError.invalidStudentCode';
+    case 'JOIN_CODE_NOT_FOUND':
+      return 'profile.joinError.notFound';
+    case 'CLASS_INACTIVE':
+      return 'profile.joinError.classInactive';
+    case 'ALREADY_ENROLLED':
+      return 'profile.joinError.alreadyEnrolled';
+    case 'VALIDATION_ERROR':
+      return 'profile.joinError.validation';
+    default:
+      return 'profile.joinError.generic';
   }
 }

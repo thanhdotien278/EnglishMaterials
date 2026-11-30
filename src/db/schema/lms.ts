@@ -8,6 +8,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { user } from './auth';
 
@@ -73,5 +74,35 @@ export const classTeachers = pgTable(
   (table) => [
     primaryKey({ columns: [table.classId, table.teacherId] }),
     index('class_teachers_teacher_id_idx').on(table.teacherId),
+  ],
+);
+
+export const classEnrollments = pgTable(
+  'class_enrollments',
+  {
+    id: text('id').primaryKey(),
+    classId: text('class_id')
+      .notNull()
+      .references(() => classes.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    studentCodeInClass: text('student_code_in_class').notNull(),
+    status: text('status').notNull().default('active'),
+    joinedAt: timestamp('joined_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('class_enrollments_class_user_uidx').on(
+      table.classId,
+      table.userId,
+    ),
+    index('class_enrollments_user_id_idx').on(table.userId),
+    index('class_enrollments_class_id_idx').on(table.classId),
+    check(
+      'class_enrollments_status_check',
+      sql`${table.status} IN ('active', 'dropped')`,
+    ),
   ],
 );

@@ -7,6 +7,7 @@ import {
   type AppSessionUser,
 } from '@/lib/auth';
 import { sanitizeCallbackUrl } from '@/lib/auth-helpers';
+import { isStudentEnrolledInClassInDb } from '@/lib/classes/enrollments';
 import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
 import { normalizeRole } from '@/lib/navigation';
 import {
@@ -196,7 +197,26 @@ export async function requireClassAccess(
   options: ClassAccessOptions = {},
 ): Promise<AppSession> {
   const session = await requireSession();
-  const allowed = await canAccessClass(session.user, classId, options);
+  const role = normalizeRole(session.user.role);
+  const resolvedOptions: ClassAccessOptions = { ...options };
+
+  if (
+    role === 'student' &&
+    !options.enrolledClassIds &&
+    !options.isStudentEnrolled
+  ) {
+    resolvedOptions.isStudentEnrolled = isStudentEnrolledInClassInDb;
+  }
+
+  if (
+    role === 'teacher' &&
+    !options.assignedClassIds &&
+    !options.isTeacherAssigned
+  ) {
+    resolvedOptions.isTeacherAssigned = isTeacherAssignedToClassInDb;
+  }
+
+  const allowed = await canAccessClass(session.user, classId, resolvedOptions);
   if (!allowed) {
     throw new ForbiddenError();
   }
