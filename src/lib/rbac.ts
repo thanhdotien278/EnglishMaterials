@@ -7,6 +7,7 @@ import {
   type AppSessionUser,
 } from '@/lib/auth';
 import { sanitizeCallbackUrl } from '@/lib/auth-helpers';
+import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
 import { normalizeRole } from '@/lib/navigation';
 import {
   buildLoginRedirectUrl,
@@ -210,10 +211,20 @@ export async function requireTeacherForClass(
   options: Omit<ClassAccessOptions, 'mode'> = {},
 ): Promise<AppSession> {
   const session = await requireRole(TEACHER_ROLES);
-  const allowed = await canAccessClass(session.user, classId, {
+  const resolvedOptions: ClassAccessOptions = {
     ...options,
     mode: 'manage',
-  });
+  };
+
+  if (
+    normalizeRole(session.user.role) === 'teacher' &&
+    !options.assignedClassIds &&
+    !options.isTeacherAssigned
+  ) {
+    resolvedOptions.isTeacherAssigned = isTeacherAssignedToClassInDb;
+  }
+
+  const allowed = await canAccessClass(session.user, classId, resolvedOptions);
   if (!allowed) {
     throw new ForbiddenError();
   }
