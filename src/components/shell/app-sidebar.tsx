@@ -108,25 +108,25 @@ export function AppSidebar({
         data-testid="desktop-sidebar"
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn(
-          'hidden lg:flex lg:flex-col lg:shrink-0 border-r border-border bg-surface transition-[width] duration-200',
+          'hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 border-r border-border bg-surface transition-[width] duration-200',
           collapsed ? 'lg:w-16' : 'lg:w-64',
         )}
       >
         <div
           className={cn(
-            'flex h-16 items-center border-b border-border px-3',
+            'flex h-16 shrink-0 items-center border-b border-border px-3',
             collapsed ? 'justify-center' : 'justify-between',
           )}
         >
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 min-w-0"
-            aria-label={t('brand.name')}
-          >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-              <GraduationCap className="h-5 w-5" aria-hidden="true" />
-            </div>
-            {!collapsed && (
+          {!collapsed && (
+            <Link
+              href="/"
+              className="flex items-center gap-2.5 min-w-0"
+              aria-label={t('brand.name')}
+            >
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+                <GraduationCap className="h-5 w-5" aria-hidden="true" />
+              </div>
               <div className="min-w-0">
                 <p className="truncate text-xs font-bold tracking-tight text-foreground">
                   {t('brand.name')}
@@ -135,40 +135,26 @@ export function AppSidebar({
                   {t('brand.badge')}
                 </Badge>
               </div>
-            )}
-          </Link>
-          {!collapsed && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleCollapse}
-              aria-label={t('shell.collapseSidebar')}
-              aria-expanded={!collapsed}
-              data-testid="sidebar-collapse-button"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            </Button>
+            </Link>
           )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
+            aria-expanded={!collapsed}
+            data-testid="sidebar-collapse-button"
+          >
+            {collapsed ? (
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            )}
+          </Button>
         </div>
 
         {renderNavLinks(collapsed)}
-
-        {collapsed && (
-          <div className="border-t border-border p-2 flex justify-center">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={onToggleCollapse}
-              aria-label={t('shell.expandSidebar')}
-              aria-expanded={!collapsed}
-              data-testid="sidebar-collapse-button"
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          </div>
-        )}
       </aside>
 
       {/* Mobile Drawer + Backdrop */}
