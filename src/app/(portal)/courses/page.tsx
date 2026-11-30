@@ -32,9 +32,9 @@ export default async function CoursesPage({
     getServerSession(),
   ]);
 
-  const rawCourse = pickSingleParam(params.course);
-  const rawType = pickSingleParam(params.type);
-  const rawQuery = pickSingleParam(params.q) ?? '';
+  const rawCourse = pickSingleParam(params.course)?.trim().toLowerCase();
+  const rawType = pickSingleParam(params.type)?.trim().toLowerCase();
+  const rawQuery = pickSingleParam(params.q)?.trim() ?? '';
 
   const initialCourse = isValidCourseSlug(rawCourse) ? rawCourse : 'all';
   const initialType = isValidResourceType(rawType) ? rawType : 'all';

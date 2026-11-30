@@ -5,12 +5,12 @@ import { CourseHubClient } from '@/components/courses/course-hub-client';
 import { HomeClient } from '@/components/home/home-client';
 import { AppProviders } from '@/components/providers/app-providers';
 import { LanguageToggle } from '@/components/shell/language-toggle';
+import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 import {
-  CANONICAL_COURSES,
   LEGACY_BASE_URL,
   LEGACY_RESOURCES,
   projectResourcesForViewer,
-} from '@/lib/courses/catalog';
+} from '@/lib/courses/legacy-resources';
 
 vi.mock('next/link', () => ({
   default: ({
@@ -31,7 +31,7 @@ vi.mock('next/link', () => ({
 const COURSES = [...CANONICAL_COURSES];
 
 describe('Role-aware HomeClient and CourseHubClient', () => {
-  it('renders guest overview on HomeClient with public/login-required labels and keeps English materials in English across VI/EN toggle', () => {
+  it('renders guest overview on HomeClient with public/login-required labels, distinct aria-labels, and English preservation', () => {
     const guestResources = projectResourcesForViewer(LEGACY_RESOURCES, false);
     const featured = guestResources.filter((r) => r.isPublic).slice(0, 6);
 
@@ -52,6 +52,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
 
     expect(screen.getByTestId('guest-hero')).toBeInTheDocument();
+    expect(screen.getByTestId('guest-stats')).toBeInTheDocument();
     expect(screen.queryByTestId('role-dashboard')).not.toBeInTheDocument();
 
     expect(screen.getByTestId('home-course-ck1')).toHaveTextContent(
@@ -60,11 +61,18 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('home-course-ielts')).toHaveTextContent(
       'Mở công khai',
     );
+    expect(
+      screen.getByText(/Khách chưa đăng nhập có thể mở trực tiếp/),
+    ).toBeInTheDocument();
 
     const featuredCard = screen.getByTestId('featured-resource-ielts-library');
     const externalLink = featuredCard.querySelector('a');
     expect(externalLink).toHaveAttribute('target', '_blank');
     expect(externalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(externalLink).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('IELTS Resource Library'),
+    );
     expect(featuredCard).toHaveTextContent('IELTS Resource Library');
 
     // Switch to English and verify English resource title stays intact
@@ -78,7 +86,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(featuredCard).toHaveTextContent('IELTS Resource Library');
   });
 
-  it('renders student dashboard shortcuts and mustChangePassword reminder when authenticated as student', () => {
+  it('renders student dashboard shortcuts, stats strip, authenticated subtitle, and mustChangePassword reminder', () => {
     const authResources = projectResourcesForViewer(LEGACY_RESOURCES, true);
 
     render(
@@ -103,6 +111,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
 
     expect(screen.getByTestId('role-dashboard')).toBeInTheDocument();
+    expect(screen.getByTestId('dashboard-stats')).toBeInTheDocument();
     expect(screen.queryByTestId('guest-hero')).not.toBeInTheDocument();
     expect(screen.getByTestId('dashboard-role-badge')).toHaveTextContent(
       'Học viên',
@@ -110,6 +119,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(
       screen.getByTestId('home-must-change-password-banner'),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Khách chưa đăng nhập có thể mở trực tiếp/),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('quick-action-my-results')).toHaveAttribute(
       'href',
       '/my-results',
@@ -123,7 +135,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders teacher and admin role-specific dashboard shortcuts', () => {
+  it('renders teacher and admin role-specific dashboard shortcuts including /teacher', () => {
     const authResources = projectResourcesForViewer(LEGACY_RESOURCES, true);
     const featured = authResources.filter((r) => r.isPublic).slice(0, 6);
     const stats = {
@@ -149,6 +161,10 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       </AppProviders>,
     );
 
+    expect(screen.getByTestId('quick-action-teacher-hub')).toHaveAttribute(
+      'href',
+      '/teacher',
+    );
     expect(screen.getByTestId('quick-action-teacher-grading')).toHaveAttribute(
       'href',
       '/teacher/grading',
@@ -156,6 +172,10 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('quick-action-teacher-classes')).toHaveAttribute(
       'href',
       '/teacher/classes',
+    );
+    expect(screen.getByTestId('quick-action-teacher-reports')).toHaveAttribute(
+      'href',
+      '/teacher/reports',
     );
     expect(screen.queryByTestId('quick-action-admin')).not.toBeInTheDocument();
     unmount();
@@ -177,15 +197,19 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       </AppProviders>,
     );
 
+    expect(screen.getByTestId('quick-action-teacher-hub')).toHaveAttribute(
+      'href',
+      '/teacher',
+    );
     expect(screen.getByTestId('quick-action-admin')).toHaveAttribute(
       'href',
       '/admin',
     );
   });
 
-  it('filters CourseHubClient by course, resource type, keyword, and enforces guest lock vs authenticated new-tab link', () => {
+  it('supports public-only toggle, course deselect/reset, URL prop sync, preserved callbackUrl, and authenticated class-access badge', () => {
     const guestResources = projectResourcesForViewer(LEGACY_RESOURCES, false);
-    const { unmount } = render(
+    const { rerender, unmount } = render(
       <AppProviders>
         <CourseHubClient
           courses={COURSES}
@@ -202,16 +226,52 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
     expect(screen.getByTestId('resource-login-ck1-u1-lesson')).toHaveAttribute(
       'href',
-      '/login?callbackUrl=/courses',
+      '/login?callbackUrl=%2Fcourses',
+    );
+    expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
+      '1 mở / 11 tài nguyên',
     );
 
-    // Filter by course ck1 and type mock-test
+    // Toggle public-only filter: hides private items and updates per-course counts
+    fireEvent.click(screen.getByTestId('public-only-toggle'));
+    expect(
+      screen.queryByTestId('resource-card-ck1-u1-lesson'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('resource-card-ck1-handbook')).toBeInTheDocument();
+    expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
+      '1 tài nguyên',
+    );
+    expect(screen.getByTestId('course-count-speaking')).toHaveTextContent(
+      '0 tài nguyên',
+    );
+
+    // Toggle public-only off
+    fireEvent.click(screen.getByTestId('public-only-toggle'));
+    expect(screen.getByTestId('resource-card-ck1-u1-lesson')).toBeInTheDocument();
+
+    // Filter by course ck1 and type mock-test; check preserved callbackUrl on locked card
     fireEvent.click(screen.getByTestId('course-card-ck1'));
     fireEvent.click(screen.getByTestId('resource-type-filter-mock-test'));
     expect(screen.getByTestId('resource-card-ck1-u1-mock')).toBeInTheDocument();
     expect(
       screen.queryByTestId('resource-card-ielts-library'),
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId('resource-login-ck1-u1-mock')).toHaveAttribute(
+      'href',
+      '/login?callbackUrl=%2Fcourses%3Fcourse%3Dck1%26type%3Dmock-test',
+    );
+
+    // Toggle selected course card off (deselect back to all)
+    fireEvent.click(screen.getByTestId('course-card-ck1'));
+    expect(screen.getByTestId('resource-card-ch-u1-mock')).toBeInTheDocument();
+
+    // Select ck1 again then reset via course-filter-all
+    fireEvent.click(screen.getByTestId('course-card-ck1'));
+    expect(
+      screen.queryByTestId('resource-card-ch-u1-mock'),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('course-filter-all'));
+    expect(screen.getByTestId('resource-card-ch-u1-mock')).toBeInTheDocument();
 
     // Search narrowing to Sport & Fitness
     const searchInput = screen.getByTestId('course-search-input');
@@ -230,9 +290,33 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(
       screen.getByTestId('resource-card-ielts-library'),
     ).toBeInTheDocument();
+
+    // Re-rendering with new URL initial props resets stale filter state
+    fireEvent.click(screen.getByTestId('course-card-ck1'));
+    expect(
+      screen.queryByTestId('resource-card-ielts-library'),
+    ).not.toBeInTheDocument();
+    rerender(
+      <AppProviders>
+        <CourseHubClient
+          courses={COURSES}
+          resources={guestResources}
+          isAuthenticated={false}
+          initialCourse="ielts"
+          initialType="library"
+          initialQuery=""
+        />
+      </AppProviders>,
+    );
+    expect(
+      screen.getByTestId('resource-card-ielts-library'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('resource-card-ck1-handbook'),
+    ).not.toBeInTheDocument();
     unmount();
 
-    // Authenticated view unlocks class-gated resources in new tab
+    // Authenticated view unlocks class-gated resources in new tab and shows Class Material badge
     const authResources = projectResourcesForViewer(LEGACY_RESOURCES, true);
     render(
       <AppProviders>
@@ -245,6 +329,10 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
 
     expect(screen.queryByTestId('courses-guest-banner')).not.toBeInTheDocument();
+    const classCard = screen.getByTestId('resource-card-ck1-u1-lesson');
+    expect(classCard).toHaveTextContent('Học liệu lớp');
+    expect(classCard).not.toHaveTextContent('Yêu cầu đăng nhập');
+
     const openLink = screen.getByTestId('resource-open-ck1-u1-lesson');
     expect(openLink).toHaveAttribute('target', '_blank');
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');

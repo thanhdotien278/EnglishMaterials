@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,9 @@ import {
 } from '@/lib/courses/catalog';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { cn } from '@/lib/utils';
+
+const FOCUS_RING_CLASS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 const RESOURCE_TYPE_LABEL_KEYS: Record<ResourceType, MessageKey> = {
   handbook: 'courses.type.handbook',
@@ -65,13 +68,33 @@ export function CourseHubClient({
   const [query, setQuery] = useState(initialQuery);
   const [publicOnly, setPublicOnly] = useState(false);
 
-  const courseCounts = useMemo(() => {
-    const counts = new Map<CourseSlug, number>();
-    for (const resource of resources) {
-      counts.set(resource.courseSlug, (counts.get(resource.courseSlug) ?? 0) + 1);
+  useEffect(() => {
+    setSelectedCourse(initialCourse);
+    setSelectedType(initialType);
+    setQuery(initialQuery);
+  }, [initialCourse, initialType, initialQuery]);
+
+  const courseStats = useMemo(() => {
+    const matching = filterCourseResources(
+      resources,
+      {
+        courseSlug: 'all',
+        type: selectedType,
+        query,
+        publicOnly,
+      },
+      courses,
+    );
+    const counts = new Map<CourseSlug, { total: number; open: number }>();
+    for (const item of matching) {
+      const prev = counts.get(item.courseSlug) ?? { total: 0, open: 0 };
+      counts.set(item.courseSlug, {
+        total: prev.total + 1,
+        open: prev.open + (item.isPublic ? 1 : 0),
+      });
     }
     return counts;
-  }, [resources]);
+  }, [resources, courses, selectedType, query, publicOnly]);
 
   const courseTitleMap = useMemo(() => {
     const map = new Map<CourseSlug, string>();
@@ -88,19 +111,40 @@ export function CourseHubClient({
 
   const filteredResources = useMemo(
     () =>
-      filterCourseResources(resources, {
-        courseSlug: selectedCourse,
-        type: selectedType,
-        query,
-        publicOnly,
-      }),
-    [resources, selectedCourse, selectedType, query, publicOnly],
+      filterCourseResources(
+        resources,
+        {
+          courseSlug: selectedCourse,
+          type: selectedType,
+          query,
+          publicOnly,
+        },
+        courses,
+      ),
+    [resources, courses, selectedCourse, selectedType, query, publicOnly],
   );
 
   const publicCount = useMemo(
     () => resources.filter((item) => item.isPublic).length,
     [resources],
   );
+
+  const loginHref = useMemo(() => {
+    const params = new URLSearchParams();
+    if (selectedCourse !== 'all') {
+      params.set('course', selectedCourse);
+    }
+    if (selectedType !== 'all') {
+      params.set('type', selectedType);
+    }
+    const trimmedQuery = query.trim();
+    if (trimmedQuery) {
+      params.set('q', trimmedQuery);
+    }
+    const qs = params.toString();
+    const callbackUrl = qs ? `/courses?${qs}` : '/courses';
+    return `/login?callbackUrl=${encodeURIComponent(callbackUrl)}`;
+  }, [selectedCourse, selectedType, query]);
 
   const hasActiveFilters =
     selectedCourse !== 'all' ||
@@ -165,8 +209,12 @@ export function CourseHubClient({
             </p>
           </div>
           <Link
-            href="/login?callbackUrl=/courses"
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+            href={loginHref}
+            data-testid="courses-guest-login-cta"
+            className={cn(
+              'inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+              FOCUS_RING_CLASS,
+            )}
           >
             {t('courses.guestBannerCta')}
           </Link>
@@ -198,7 +246,7 @@ export function CourseHubClient({
               locale === 'en'
                 ? COURSE_DESCRIPTIONS[course.slug].en
                 : COURSE_DESCRIPTIONS[course.slug].vi;
-            const count = courseCounts.get(course.slug) ?? 0;
+            const stat = courseStats.get(course.slug) ?? { total: 0, open: 0 };
 
             return (
               <button
@@ -213,6 +261,7 @@ export function CourseHubClient({
                 data-testid={`course-card-${course.slug}`}
                 className={cn(
                   'flex flex-col justify-between rounded-xl border p-4 text-left transition-colors cursor-pointer',
+                  FOCUS_RING_CLASS,
                   isSelected
                     ? 'border-primary bg-surface-subtle ring-2 ring-ring/30'
                     : 'border-border bg-surface hover:border-primary/40',
@@ -242,9 +291,14 @@ export function CourseHubClient({
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-2.5 text-xs font-medium text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
+                  <span
+                    data-testid={`course-count-${course.slug}`}
+                    className="inline-flex items-center gap-1.5"
+                  >
                     <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    {count} {t('courses.resourceCountLabel')}
+                    {publicOnly
+                      ? `${stat.total} ${t('courses.resourceCountLabel')}`
+                      : `${stat.open} ${t('courses.openCountShort')} / ${stat.total} ${t('courses.resourceCountLabel')}`}
                   </span>
                   <span className="text-primary">{course.slug.toUpperCase()}</span>
                 </div>
@@ -376,19 +430,22 @@ export function CourseHubClient({
                       <Badge variant="secondary">
                         {t(RESOURCE_TYPE_LABEL_KEYS[resource.type])}
                       </Badge>
-                      <Badge variant={resource.isPublic ? 'success' : 'gold'}>
-                        {resource.isPublic ? (
-                          <>
-                            <Globe className="h-3 w-3" aria-hidden="true" />
-                            {t('courses.badgePublic')}
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                            {t('courses.badgeLoginRequired')}
-                          </>
-                        )}
-                      </Badge>
+                      {resource.isPublic ? (
+                        <Badge variant="success">
+                          <Globe className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgePublic')}
+                        </Badge>
+                      ) : resource.locked ? (
+                        <Badge variant="gold">
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeLoginRequired')}
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary">
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassAccess')}
+                        </Badge>
+                      )}
                     </div>
 
                     <p className="mt-2.5 text-[11px] font-medium text-muted-foreground">
@@ -419,16 +476,22 @@ export function CourseHubClient({
                         rel="noopener noreferrer"
                         aria-label={`${resource.title} — ${t('courses.openNewTabAria')}`}
                         data-testid={`resource-open-${resource.id}`}
-                        className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+                        className={cn(
+                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+                          FOCUS_RING_CLASS,
+                        )}
                       >
                         <span>{t('courses.openNewTab')}</span>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
                     ) : (
                       <Link
-                        href="/login?callbackUrl=/courses"
+                        href={loginHref}
                         data-testid={`resource-login-${resource.id}`}
-                        className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent-gold/30 bg-accent-gold-bg px-3 text-xs font-semibold text-accent-gold-text transition-opacity hover:opacity-90"
+                        className={cn(
+                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent-gold/30 bg-accent-gold-bg px-3 text-xs font-semibold text-accent-gold-text transition-opacity hover:opacity-90',
+                          FOCUS_RING_CLASS,
+                        )}
                       >
                         <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t('courses.signInToUnlock')}</span>

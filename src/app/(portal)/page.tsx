@@ -1,13 +1,53 @@
 import { HomeClient } from '@/components/home/home-client';
 import { getServerSession } from '@/lib/auth';
-import { getCourseHubData } from '@/lib/courses/queries';
+import type { CourseHubResource } from '@/lib/courses/catalog';
+import {
+  LEGACY_RESOURCES,
+  projectResourcesForViewer,
+} from '@/lib/courses/legacy-resources';
+import { getCourses } from '@/lib/courses/queries';
+
+function pickFeaturedPublicResources(
+  publicResources: readonly CourseHubResource[],
+  limit = 6,
+): CourseHubResource[] {
+  const picked: CourseHubResource[] = [];
+  const seenIds = new Set<string>();
+  const seenCourses = new Set<string>();
+
+  for (const resource of publicResources) {
+    if (picked.length >= limit) {
+      break;
+    }
+    if (!seenCourses.has(resource.courseSlug)) {
+      seenCourses.add(resource.courseSlug);
+      seenIds.add(resource.id);
+      picked.push(resource);
+    }
+  }
+
+  for (const resource of publicResources) {
+    if (picked.length >= limit) {
+      break;
+    }
+    if (!seenIds.has(resource.id)) {
+      seenIds.add(resource.id);
+      picked.push(resource);
+    }
+  }
+
+  return picked;
+}
 
 export default async function PortalHomePage() {
-  const session = await getServerSession();
-  const { courses, resources } = await getCourseHubData(Boolean(session));
+  const [session, courses] = await Promise.all([
+    getServerSession(),
+    getCourses(),
+  ]);
+  const resources = projectResourcesForViewer(LEGACY_RESOURCES, Boolean(session));
 
   const publicResources = resources.filter((item) => item.isPublic);
-  const featuredPublicResources = publicResources.slice(0, 6);
+  const featuredPublicResources = pickFeaturedPublicResources(publicResources, 6);
 
   const shellUser = session
     ? {
