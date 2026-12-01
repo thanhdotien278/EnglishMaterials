@@ -6,7 +6,7 @@ export const DEFAULT_AI_DAILY_QUOTA = 5;
 export const MAX_AI_DAILY_QUOTA = 100;
 
 export const CLASS_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{1,31}$/;
-export const JOIN_CODE_REGEX = /^[A-Z0-9-]{4,24}$/;
+export const JOIN_CODE_REGEX = /^[A-Z0-9][A-Z0-9-]{2,22}[A-Z0-9]$/;
 export const STUDENT_CODE_IN_CLASS_REGEX = /^[A-Z0-9][A-Z0-9_.-]{0,31}$/;
 
 const JOIN_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -123,6 +123,13 @@ export const updateClassSchema = z
       data.joinCode !== undefined ||
       data.rotateJoinCode === true,
     { message: 'EMPTY_UPDATE' },
+  )
+  .refine(
+    (data) => !(data.joinCode !== undefined && data.rotateJoinCode === true),
+    {
+      path: ['rotateJoinCode'],
+      message: 'CONFLICTING_JOIN_CODE_UPDATE',
+    },
   );
 
 export const assignTeacherSchema = z.object({
