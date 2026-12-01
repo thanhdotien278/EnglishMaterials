@@ -22,6 +22,7 @@ import type { ComponentType } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { ShellUser } from '@/components/shell/app-topbar';
 import { Badge } from '@/components/ui/badge';
+import type { StudentEnrollmentItem } from '@/lib/classes/enrollments';
 import {
   COURSE_DESCRIPTIONS,
   type CourseHubResource,
@@ -218,6 +219,7 @@ interface HomeClientProps {
   user: ShellUser | null;
   courses: CourseRecord[];
   featuredPublicResources: CourseHubResource[];
+  enrolledClasses?: StudentEnrollmentItem[];
   stats: HomeStats;
 }
 
@@ -225,6 +227,7 @@ export function HomeClient({
   user,
   courses,
   featuredPublicResources,
+  enrolledClasses = [],
   stats,
 }: HomeClientProps) {
   const { locale, t } = useLanguage();
@@ -408,6 +411,107 @@ export function HomeClient({
               })}
             </div>
           </div>
+
+          {(authenticatedRole === 'student' || enrolledClasses.length > 0) && (
+            <div
+              data-testid="dashboard-enrolled-classes"
+              className="space-y-3 border-t border-border pt-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t('home.myClassesTitle')}
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    {t('home.myClassesSubtitle')}
+                  </p>
+                </div>
+                <Link
+                  href="/profile#join-class"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md text-xs font-semibold text-primary hover:underline',
+                    FOCUS_RING_CLASS,
+                  )}
+                >
+                  <span>{t('home.myClassesJoinCta')}</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
+              {enrolledClasses.length === 0 ? (
+                <div
+                  data-testid="dashboard-enrolled-classes-empty"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-dashed border-border bg-background p-4 sm:flex-row sm:items-center"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-foreground">
+                      {t('home.myClassesEmptyTitle')}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t('home.myClassesEmptyDesc')}
+                    </p>
+                  </div>
+                  <Link
+                    href="/profile#join-class"
+                    className={cn(
+                      'inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+                      FOCUS_RING_CLASS,
+                    )}
+                  >
+                    {t('home.myClassesEmptyCta')}
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {enrolledClasses.map((item) => {
+                    const courseTitle =
+                      locale === 'en' ? item.courseTitleEn : item.courseTitleVi;
+
+                    return (
+                      <article
+                        key={item.id}
+                        data-testid={`dashboard-enrolled-class-${item.classCode}`}
+                        className="flex flex-col justify-between rounded-xl border border-border bg-background p-4"
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant="secondary">{item.classCode}</Badge>
+                            <Badge variant="gold">
+                              {t('home.myClassesStudentCodeLabel')}:{' '}
+                              {item.studentCodeInClass}
+                            </Badge>
+                          </div>
+                          <h3 className="text-sm font-semibold text-foreground">
+                            {item.className}
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            {courseTitle}
+                            {item.term ? ` · ${item.term}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 border-t border-border pt-2.5">
+                          <Link
+                            href={`/courses?course=${item.courseSlug}`}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded-md text-xs font-semibold text-primary hover:underline',
+                              FOCUS_RING_CLASS,
+                            )}
+                          >
+                            <span>{t('home.myClassesOpenCourse')}</span>
+                            <ArrowRight
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 

@@ -1,5 +1,6 @@
 import { HomeClient } from '@/components/home/home-client';
 import { getServerSession } from '@/lib/auth';
+import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
 import type { CourseHubResource } from '@/lib/courses/catalog';
 import {
   LEGACY_RESOURCES,
@@ -44,6 +45,9 @@ export default async function PortalHomePage() {
     getServerSession(),
     getCourses(),
   ]);
+  const enrolledClasses = session
+    ? await listEnrollmentsForUser(session.user.id)
+    : [];
   const resources = projectResourcesForViewer(LEGACY_RESOURCES, Boolean(session));
 
   const publicResources = resources.filter((item) => item.isPublic);
@@ -64,6 +68,7 @@ export default async function PortalHomePage() {
       user={shellUser}
       courses={courses}
       featuredPublicResources={featuredPublicResources}
+      enrolledClasses={enrolledClasses}
       stats={{
         totalCourses: courses.length,
         publicResourcesCount: publicResources.length,

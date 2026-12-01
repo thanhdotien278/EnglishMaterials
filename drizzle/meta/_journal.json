@@ -22,6 +22,20 @@
       "when": 1795992316208,
       "tag": "0002_calm_zombie",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796029826924,
+      "tag": "0003_fantastic_marvel_zombies",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796038755148,
+      "tag": "0004_busy_fallen_one",
+      "breakpoints": true
     }
   ]
 }

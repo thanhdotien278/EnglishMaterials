@@ -3,12 +3,14 @@
 import { AlertTriangle, CheckCircle2, KeyRound, UserCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { JoinClassSection } from '@/components/profile/join-class-section';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { AppUserProfile } from '@/lib/auth';
+import type { StudentEnrollmentItem } from '@/lib/classes/enrollments';
 import {
   changePasswordSchema,
   mapAuthErrorToMessageKey,
@@ -23,9 +25,13 @@ import { ROLE_LABEL_KEYS } from '@/lib/navigation';
 
 interface ProfileClientProps {
   initialProfile: AppUserProfile;
+  initialEnrollments?: StudentEnrollmentItem[];
 }
 
-export function ProfileClient({ initialProfile }: ProfileClientProps) {
+export function ProfileClient({
+  initialProfile,
+  initialEnrollments = [],
+}: ProfileClientProps) {
   const router = useRouter();
   const { t, setLocale } = useLanguage();
 
@@ -204,6 +210,11 @@ export function ProfileClient({ initialProfile }: ProfileClientProps) {
           </div>
         </div>
       )}
+
+      <JoinClassSection
+        initialEnrollments={initialEnrollments}
+        defaultStudentCode={initialProfile.studentCode}
+      />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-border bg-surface p-6 shadow-xs">
