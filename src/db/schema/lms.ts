@@ -4,6 +4,8 @@ import {
   check,
   index,
   integer,
+  jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -11,6 +13,79 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { user } from './auth';
+
+export type AssignmentStatus = 'draft' | 'open' | 'closed';
+
+export type SubmissionStatus =
+  | 'draft'
+  | 'submitted'
+  | 'ai_graded'
+  | 'teacher_reviewed'
+  | 'released';
+
+export type GraderType = 'ai' | 'teacher';
+
+export interface RubricCriterion {
+  key: string;
+  label: string;
+  labelVi: string;
+  max: number;
+  description: string;
+  descriptionVi: string;
+}
+
+export interface RubricErrorCode {
+  code: string;
+  label: string;
+  labelVi: string;
+  description: string;
+  descriptionVi: string;
+  color: string;
+}
+
+export interface CriterionScore {
+  key: string;
+  label: string;
+  score: number;
+  max: number;
+  comment?: string;
+}
+
+export interface InlineAnnotation {
+  id: string;
+  start: number;
+  end: number;
+  quote: string;
+  errorCode: string;
+  comment: string;
+  suggestion: string;
+}
+
+export interface AssignmentPromptConfig {
+  instructions?: string;
+  instructionsVi?: string;
+  prompt?: string;
+  minWords?: number;
+  maxWords?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SubmissionContent {
+  text?: string;
+  title?: string;
+  sections?: Record<string, string>;
+}
+
+export interface SubmissionPasteEvent {
+  at: string;
+  chars: number;
+  blocked: boolean;
+}
+
+export interface SubmissionTelemetry {
+  tabSwitches: number;
+  pasteEvents: SubmissionPasteEvent[];
+}
 
 export const courses = pgTable(
   'courses',
@@ -103,6 +178,194 @@ export const classEnrollments = pgTable(
     check(
       'class_enrollments_status_check',
       sql`${table.status} IN ('active', 'dropped')`,
+    ),
+  ],
+);
+
+export const rubrics = pgTable(
+  'rubrics',
+  {
+    id: text('id').primaryKey(),
+    code: text('code').notNull().unique(),
+    title: text('title').notNull(),
+    maxScore: numeric('max_score', {
+      precision: 5,
+      scale: 2,
+      mode: 'number',
+    }).notNull(),
+    criteria: jsonb('criteria').$type<RubricCriterion[]>().notNull(),
+    errorCodes: jsonb('error_codes').$type<RubricErrorCode[]>().notNull(),
+    aiSystemPrompt: text('ai_system_prompt').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [check('rubrics_max_score_check', sql`${table.maxScore} > 0`)],
+);
+
+export const assignments = pgTable(
+  'assignments',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'restrict' }),
+    classId: text('class_id').references(() => classes.id, {
+      onDelete: 'cascade',
+    }),
+    rubricId: text('rubric_id')
+      .notNull()
+      .references(() => rubrics.id, { onDelete: 'restrict' }),
+    moduleType: text('module_type').notNull(),
+    title: text('title').notNull(),
+    promptConfig: jsonb('prompt_config')
+      .$type<AssignmentPromptConfig>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    timeLimitSec: integer('time_limit_sec'),
+    allowRevision: boolean('allow_revision').notNull().default(false),
+    maxAttempts: integer('max_attempts').notNull().default(1),
+    strictMode: boolean('strict_mode').notNull().default(false),
+    blockPaste: boolean('block_paste').notNull().default(false),
+    status: text('status').$type<AssignmentStatus>().notNull().default('draft'),
+    legacyRef: text('legacy_ref').unique(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('assignments_course_id_idx').on(table.courseId),
+    index('assignments_class_id_idx').on(table.classId),
+    index('assignments_rubric_id_idx').on(table.rubricId),
+    index('assignments_status_idx').on(table.status),
+    check(
+      'assignments_status_check',
+      sql`${table.status} IN ('draft', 'open', 'closed')`,
+    ),
+    check('assignments_max_attempts_check', sql`${table.maxAttempts} >= 1`),
+    check(
+      'assignments_time_limit_sec_check',
+      sql`${table.timeLimitSec} IS NULL OR ${table.timeLimitSec} > 0`,
+    ),
+  ],
+);
+
+export const submissions = pgTable(
+  'submissions',
+  {
+    id: text('id').primaryKey(),
+    assignmentId: text('assignment_id')
+      .notNull()
+      .references(() => assignments.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    classId: text('class_id').references(() => classes.id, {
+      onDelete: 'set null',
+    }),
+    attemptNo: integer('attempt_no').notNull().default(1),
+    content: jsonb('content')
+      .$type<SubmissionContent>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    wordCount: integer('word_count').notNull().default(0),
+    durationSec: integer('duration_sec').notNull().default(0),
+    telemetry: jsonb('telemetry')
+      .$type<SubmissionTelemetry>()
+      .notNull()
+      .default(sql`'{"tabSwitches":0,"pasteEvents":[]}'::jsonb`),
+    isFlagged: boolean('is_flagged').notNull().default(false),
+    status: text('status').$type<SubmissionStatus>().notNull().default('draft'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('submissions_assignment_student_attempt_uidx').on(
+      table.assignmentId,
+      table.studentId,
+      table.attemptNo,
+    ),
+    index('submissions_assignment_id_idx').on(table.assignmentId),
+    index('submissions_student_id_idx').on(table.studentId),
+    index('submissions_class_id_idx').on(table.classId),
+    index('submissions_status_idx').on(table.status),
+    index('submissions_class_status_idx').on(table.classId, table.status),
+    check('submissions_attempt_no_check', sql`${table.attemptNo} >= 1`),
+    check('submissions_word_count_check', sql`${table.wordCount} >= 0`),
+    check('submissions_duration_sec_check', sql`${table.durationSec} >= 0`),
+    check(
+      'submissions_status_check',
+      sql`${table.status} IN ('draft', 'submitted', 'ai_graded', 'teacher_reviewed', 'released')`,
+    ),
+  ],
+);
+
+export const grades = pgTable(
+  'grades',
+  {
+    id: text('id').primaryKey(),
+    submissionId: text('submission_id')
+      .notNull()
+      .references(() => submissions.id, { onDelete: 'cascade' }),
+    graderType: text('grader_type').$type<GraderType>().notNull(),
+    graderId: text('grader_id').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    totalScore: numeric('total_score', {
+      precision: 5,
+      scale: 2,
+      mode: 'number',
+    }).notNull(),
+    maxScore: numeric('max_score', {
+      precision: 5,
+      scale: 2,
+      mode: 'number',
+    }).notNull(),
+    criteriaScores: jsonb('criteria_scores')
+      .$type<CriterionScore[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    inlineAnnotations: jsonb('inline_annotations')
+      .$type<InlineAnnotation[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    modelRewrite: text('model_rewrite').notNull().default(''),
+    overallFeedback: text('overall_feedback').notNull().default(''),
+    isReleased: boolean('is_released').notNull().default(false),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('grades_submission_id_idx').on(table.submissionId),
+    index('grades_grader_id_idx').on(table.graderId),
+    index('grades_submission_released_idx').on(
+      table.submissionId,
+      table.isReleased,
+    ),
+    check(
+      'grades_grader_type_check',
+      sql`${table.graderType} IN ('ai', 'teacher')`,
+    ),
+    check('grades_max_score_check', sql`${table.maxScore} > 0`),
+    check(
+      'grades_total_score_check',
+      sql`${table.totalScore} >= 0 AND ${table.totalScore} <= ${table.maxScore}`,
     ),
   ],
 );
