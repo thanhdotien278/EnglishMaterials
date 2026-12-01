@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { rubrics } from '@/db/schema';
-import { seedRubrics } from '@/db/seed';
+import { courses, rubrics } from '@/db/schema';
+import { seedDatabase, seedRubrics } from '@/db/seed';
 import {
   calculateTotalScore,
+  gradePayloadSchema,
+  MAX_RUBRIC_SCORE,
   roundScore,
   rubricCriterionSchema,
   rubricErrorCodeSchema,
+  submissionTelemetrySchema,
   validateCriteriaScores,
   validateGradePayload,
   validateInlineAnnotations,
@@ -30,7 +33,16 @@ describe('Canonical rubrics catalog', () => {
     expect(isValidRubricCode('unknown')).toBe(false);
     expect(getCanonicalRubricByCode('paragraph')?.id).toBe('rubric-paragraph');
 
-    const requiredErrorCodes = ['GR', 'VOC', 'COH', 'SP', 'TR', 'PUNC', 'REG'];
+    const requiredErrorCodes = [
+      'GR',
+      'VOC',
+      'COH',
+      'SP',
+      'TR',
+      'PUNC',
+      'REG',
+      'ORG',
+    ];
     const catalogErrorCodes = STANDARD_ERROR_CODES.map((ec) => ec.code);
     for (const required of requiredErrorCodes) {
       expect(catalogErrorCodes).toContain(required);
@@ -46,6 +58,7 @@ describe('Canonical rubrics catalog', () => {
         expect(rubricCriterionSchema.safeParse(criterion).success).toBe(true);
         expect(criterionKeys.has(criterion.key)).toBe(false);
         criterionKeys.add(criterion.key);
+        expect(rubric.aiSystemPrompt).toContain(`"${criterion.key}"`);
         maxSum = roundScore(maxSum + criterion.max);
       }
       expect(maxSum).toBe(rubric.maxScore);
@@ -60,6 +73,13 @@ describe('Canonical rubrics catalog', () => {
         expect(errorCodes.has(required)).toBe(true);
       }
     }
+
+    expect(
+      rubricErrorCodeSchema.safeParse({
+        ...STANDARD_ERROR_CODES[0],
+        color: 'neon-pink',
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -69,6 +89,7 @@ describe('Rubric scoring and criteria_scores validation', () => {
   it('rounds and sums decimal scores cleanly without IEEE 754 drift', () => {
     expect(roundScore(0.1 + 0.2)).toBe(0.3);
     expect(roundScore(1.005)).toBe(1.01);
+    expect(roundScore(-1.005)).toBe(-1.01);
     expect(roundScore(-0)).toBe(0);
     expect(
       calculateTotalScore([
@@ -82,13 +103,25 @@ describe('Rubric scoring and criteria_scores validation', () => {
       calculateTotalScore([{ score: 1.1 }, { score: 2.2 }, { score: 0.3 }]),
     ).toBe(3.6);
     expect(() => roundScore(Number.NaN)).toThrow(RangeError);
+    expect(() => roundScore(1.5, -1)).toThrow(RangeError);
+    expect(() => roundScore(1.5, 1.5)).toThrow(RangeError);
+    expect(() => roundScore(1.5, Number.NaN)).toThrow(RangeError);
+    expect(() => roundScore(1.5, 11)).toThrow(RangeError);
+    expect(() => roundScore(1e307, 2)).toThrow(RangeError);
     expect(() => calculateTotalScore([{ score: Number.POSITIVE_INFINITY }])).toThrow(
       RangeError,
     );
   });
 
-  it('validates complete criteria_scores and computes exact totalScore', () => {
+  it('validates complete criteria_scores, orders canonically, and computes exact totalScore', () => {
     const result = validateCriteriaScores(paragraphRubric, [
+      {
+        key: 'grammar_accuracy',
+        label: 'Grammatical Range & Accuracy',
+        score: 1.75,
+        max: 2.5,
+        comment: 'Minor agreement errors.',
+      },
       {
         key: 'task_response',
         label: 'Task Response & Idea Development',
@@ -97,24 +130,17 @@ describe('Rubric scoring and criteria_scores validation', () => {
         comment: '  Clear main ideas and examples.  ',
       },
       {
-        key: 'coherence_cohesion',
-        label: 'Organization, Unity & Cohesion',
-        score: 2.0,
-        max: 2.5,
-        comment: 'Good transitions.',
-      },
-      {
         key: 'lexical_resource',
         label: 'Lexical Resource',
         score: 2.25,
         max: 2.5,
       },
       {
-        key: 'grammar_accuracy',
-        label: 'Grammatical Range & Accuracy',
-        score: 1.75,
+        key: 'coherence_cohesion',
+        label: 'Organization, Unity & Cohesion',
+        score: 2.0,
         max: 2.5,
-        comment: 'Minor agreement errors.',
+        comment: 'Good transitions.',
       },
     ]);
 
@@ -124,10 +150,93 @@ describe('Rubric scoring and criteria_scores validation', () => {
     }
     expect(result.totalScore).toBe(8.25);
     expect(result.maxScore).toBe(10);
+    expect(result.criteriaScores.map((item) => item.key)).toEqual(
+      paragraphRubric.criteria.map((item) => item.key),
+    );
     expect(result.criteriaScores[0].comment).toBe(
       'Clear main ideas and examples.',
     );
     expect(result.criteriaScores[2].comment).toBe('');
+  });
+
+  it('rejects schema-invalid criteria inputs, invalid rubric definitions, and prevents cascading TOTAL_EXCEEDS_MAX', () => {
+    const nonArray = validateCriteriaScores(paragraphRubric, 'not-an-array');
+    expect(nonArray.ok).toBe(false);
+    if (!nonArray.ok) {
+      expect(nonArray.errors[0]).toMatchObject({
+        code: 'SCHEMA_INVALID',
+        path: 'criteriaScores',
+      });
+    }
+
+    const badSchemaItems = validateCriteriaScores(paragraphRubric, [
+      { key: '', label: ' ', score: Number.NaN, max: MAX_RUBRIC_SCORE + 1 },
+    ]);
+    expect(badSchemaItems.ok).toBe(false);
+    if (!badSchemaItems.ok) {
+      expect(badSchemaItems.errors.every((e) => e.code === 'SCHEMA_INVALID')).toBe(
+        true,
+      );
+      const paths = badSchemaItems.errors.map((e) => e.path);
+      expect(paths).toContain('criteriaScores.0.key');
+      expect(paths).toContain('criteriaScores.0.label');
+      expect(paths).toContain('criteriaScores.0.score');
+      expect(paths).toContain('criteriaScores.0.max');
+    }
+
+    const badRubric = validateCriteriaScores(
+      {
+        maxScore: 1000,
+        criteria: [
+          {
+            key: 'dup',
+            label: 'A',
+            labelVi: 'A',
+            max: 5,
+            description: 'd',
+            descriptionVi: 'd',
+          },
+          {
+            key: 'dup',
+            label: 'B',
+            labelVi: 'B',
+            max: 5,
+            description: 'd',
+            descriptionVi: 'd',
+          },
+        ],
+      },
+      [],
+    );
+    expect(badRubric.ok).toBe(false);
+    if (!badRubric.ok) {
+      expect(badRubric.errors.map((e) => e.code)).toContain('INVALID_RUBRIC');
+      expect(badRubric.errors.map((e) => e.path)).toContain('rubric.maxScore');
+      expect(badRubric.errors.map((e) => e.path)).toContain(
+        'rubric.criteria.1.key',
+      );
+    }
+
+    const emptyCriteriaRubric = validateCriteriaScores(
+      { maxScore: 10, criteria: [] },
+      [],
+    );
+    expect(emptyCriteriaRubric.ok).toBe(false);
+    if (!emptyCriteriaRubric.ok) {
+      expect(emptyCriteriaRubric.errors[0].code).toBe('INVALID_RUBRIC');
+    }
+
+    const singleOverflow = validateCriteriaScores(paragraphRubric, [
+      { key: 'task_response', label: 'TR', score: 12, max: 2.5 },
+      { key: 'coherence_cohesion', label: 'CC', score: 2.0, max: 2.5 },
+      { key: 'lexical_resource', label: 'LR', score: 2.0, max: 2.5 },
+      { key: 'grammar_accuracy', label: 'GA', score: 2.0, max: 2.5 },
+    ]);
+    expect(singleOverflow.ok).toBe(false);
+    if (!singleOverflow.ok) {
+      const codes = singleOverflow.errors.map((e) => e.code);
+      expect(codes).toEqual(['SCORE_OUT_OF_RANGE']);
+    }
   });
 
   it('rejects missing, unknown, duplicate, out-of-range, and mismatched-max criteria', () => {
@@ -267,8 +376,8 @@ describe('Inline annotations and unified grade payload validation', () => {
     expect(result.inlineAnnotations[0].quote).toBe('have many benefit');
   });
 
-  it('rejects invalid offset ranges, out-of-bounds spans, quote mismatches, duplicate ids, and unknown error codes', () => {
-    const schemaErrors = validateInlineAnnotations([
+  it('rejects each invalid offset rule individually, quote length mismatches, Unicode surrogate splits, and semantic errors', () => {
+    const zeroLength = validateInlineAnnotations([
       {
         id: 'ann-bad-range',
         start: 10,
@@ -278,6 +387,17 @@ describe('Inline annotations and unified grade payload validation', () => {
         comment: 'Zero-length span',
         suggestion: 'y',
       },
+    ]);
+    expect(zeroLength.ok).toBe(false);
+    if (!zeroLength.ok) {
+      expect(zeroLength.errors[0]).toMatchObject({
+        code: 'SCHEMA_INVALID',
+        path: 'inlineAnnotations.0.end',
+        message: 'INVALID_OFFSET_RANGE',
+      });
+    }
+
+    const negativeStart = validateInlineAnnotations([
       {
         id: 'ann-negative',
         start: -1,
@@ -287,17 +407,109 @@ describe('Inline annotations and unified grade payload validation', () => {
         comment: 'Negative start',
         suggestion: 'Regular',
       },
+    ]);
+    expect(negativeStart.ok).toBe(false);
+    if (!negativeStart.ok) {
+      expect(negativeStart.errors[0]).toMatchObject({
+        code: 'SCHEMA_INVALID',
+        path: 'inlineAnnotations.0.start',
+        message: 'START_OFFSET_NEGATIVE',
+      });
+    }
+
+    const zeroEnd = validateInlineAnnotations([
+      {
+        id: 'ann-zero-end',
+        start: 0,
+        end: 0,
+        quote: 'x',
+        errorCode: 'GR',
+        comment: 'Zero end',
+      },
+    ]);
+    expect(zeroEnd.ok).toBe(false);
+    if (!zeroEnd.ok) {
+      expect(zeroEnd.errors.map((e) => e.message)).toContain(
+        'END_OFFSET_POSITIVE',
+      );
+    }
+
+    const floatOffsets = validateInlineAnnotations([
       {
         id: 'ann-float',
         start: 1.5,
-        end: 5,
+        end: 5.5,
         quote: 'egul',
         errorCode: 'GR',
         comment: 'Non-integer offset',
         suggestion: 'Regular',
       },
     ]);
-    expect(schemaErrors.ok).toBe(false);
+    expect(floatOffsets.ok).toBe(false);
+    if (!floatOffsets.ok) {
+      expect(floatOffsets.errors.map((e) => e.path)).toEqual([
+        'inlineAnnotations.0.start',
+        'inlineAnnotations.0.end',
+      ]);
+      expect(
+        floatOffsets.errors.every((e) => e.message === 'OFFSET_MUST_BE_INTEGER'),
+      ).toBe(true);
+    }
+
+    const noTextLengthMismatch = validateInlineAnnotations([
+      {
+        id: 'ann-len',
+        start: 0,
+        end: 100,
+        quote: 'a',
+        errorCode: 'GR',
+        comment: 'Span length does not match quote length',
+      },
+    ]);
+    expect(noTextLengthMismatch.ok).toBe(false);
+    if (!noTextLengthMismatch.ok) {
+      expect(noTextLengthMismatch.errors[0].code).toBe('QUOTE_LENGTH_MISMATCH');
+    }
+
+    const emojiText = 'Good 🎯 work';
+    const emojiStart = emojiText.indexOf('🎯');
+    const emojiOk = validateInlineAnnotations(
+      [
+        {
+          id: 'ann-emoji-ok',
+          start: emojiStart,
+          end: emojiStart + 2,
+          quote: '🎯',
+          errorCode: 'REG',
+          comment: 'Avoid emoji in academic essays.',
+        },
+      ],
+      { text: emojiText, rubric: essayRubric },
+    );
+    expect(emojiOk.ok).toBe(true);
+    if (emojiOk.ok) {
+      expect(emojiOk.inlineAnnotations[0].suggestion).toBe('');
+    }
+
+    const splitSurrogate = validateInlineAnnotations(
+      [
+        {
+          id: 'ann-emoji-split',
+          start: emojiStart,
+          end: emojiStart + 1,
+          quote: emojiText.slice(emojiStart, emojiStart + 1),
+          errorCode: 'REG',
+          comment: 'Splits UTF-16 surrogate pair.',
+        },
+      ],
+      { text: emojiText, rubric: essayRubric },
+    );
+    expect(splitSurrogate.ok).toBe(false);
+    if (!splitSurrogate.ok) {
+      expect(splitSurrogate.errors.map((e) => e.code)).toContain(
+        'INVALID_UNICODE_BOUNDARY',
+      );
+    }
 
     const semanticErrors = validateInlineAnnotations(
       [
@@ -333,34 +545,35 @@ describe('Inline annotations and unified grade payload validation', () => {
     }
   });
 
-  it('validates a complete unified grade payload for manual or AI grading', () => {
+  it('validates unified grade payloads in both camelCase and AI snake_case contract, plus omitted defaults and rejection paths', () => {
     const start = sampleText.indexOf('have many benefit');
     const end = start + 'have many benefit'.length;
+    const validCriteria = [
+      { key: 'task_response', label: 'Task Response', score: 2.0, max: 2.5 },
+      {
+        key: 'coherence_cohesion',
+        label: 'Coherence & Cohesion',
+        score: 2.0,
+        max: 2.5,
+      },
+      {
+        key: 'lexical_resource',
+        label: 'Lexical Resource',
+        score: 1.75,
+        max: 2.5,
+      },
+      {
+        key: 'grammar_accuracy',
+        label: 'Grammatical Range & Accuracy',
+        score: 1.75,
+        max: 2.5,
+      },
+    ];
 
     const valid = validateGradePayload(
       essayRubric,
       {
-        criteriaScores: [
-          { key: 'task_response', label: 'Task Response', score: 2.0, max: 2.5 },
-          {
-            key: 'coherence_cohesion',
-            label: 'Coherence & Cohesion',
-            score: 2.0,
-            max: 2.5,
-          },
-          {
-            key: 'lexical_resource',
-            label: 'Lexical Resource',
-            score: 1.75,
-            max: 2.5,
-          },
-          {
-            key: 'grammar_accuracy',
-            label: 'Grammatical Range & Accuracy',
-            score: 1.75,
-            max: 2.5,
-          },
-        ],
+        criteriaScores: validCriteria,
         inlineAnnotations: [
           {
             id: 'ann-1',
@@ -391,6 +604,122 @@ describe('Inline annotations and unified grade payload validation', () => {
     expect(valid.data.overallFeedback).toBe(
       'Solid draft; review subject-verb agreement.',
     );
+
+    const validSnakeCaseAi = validateGradePayload(
+      essayRubric,
+      {
+        criteria_scores: validCriteria,
+        inline_annotations: [
+          {
+            id: 'ann-ai-1',
+            start,
+            end,
+            quote: 'have many benefit',
+            errorCode: 'GR',
+            comment: 'Subject-verb agreement.',
+            suggestion: 'has many benefits',
+          },
+        ],
+        model_rewrite: 'Regular exercise has many benefits.',
+        overall_feedback: 'Clear structure.',
+      },
+      { text: sampleText },
+    );
+    expect(validSnakeCaseAi.ok).toBe(true);
+    if (validSnakeCaseAi.ok) {
+      expect(validSnakeCaseAi.data.totalScore).toBe(7.5);
+      expect(validSnakeCaseAi.data.inlineAnnotations).toHaveLength(1);
+    }
+
+    const omittedDefaults = validateGradePayload(essayRubric, {
+      criteriaScores: validCriteria,
+    });
+    expect(omittedDefaults.ok).toBe(true);
+    if (omittedDefaults.ok) {
+      expect(omittedDefaults.data.inlineAnnotations).toEqual([]);
+      expect(omittedDefaults.data.modelRewrite).toBe('');
+      expect(omittedDefaults.data.overallFeedback).toBe('');
+    }
+
+    for (const invalidRoot of [null, 'text', 42, []]) {
+      const rootRes = validateGradePayload(essayRubric, invalidRoot);
+      expect(rootRes.ok).toBe(false);
+      if (!rootRes.ok) {
+        expect(rootRes.errors[0]).toMatchObject({
+          code: 'SCHEMA_INVALID',
+          path: 'grade',
+        });
+      }
+    }
+
+    const nullFieldsRes = validateGradePayload(essayRubric, {
+      criteriaScores: validCriteria,
+      inlineAnnotations: null,
+      modelRewrite: null,
+      overallFeedback: 123,
+    });
+    expect(nullFieldsRes.ok).toBe(false);
+    if (!nullFieldsRes.ok) {
+      const paths = nullFieldsRes.errors.map((e) => e.path);
+      expect(paths).toContain('inlineAnnotations');
+      expect(paths).toContain('modelRewrite');
+      expect(paths).toContain('overallFeedback');
+    }
+
+    const forwardedErrorsRes = validateGradePayload(
+      essayRubric,
+      {
+        criteriaScores: [validCriteria[0]],
+        inlineAnnotations: [
+          {
+            id: 'ann-bad',
+            start,
+            end,
+            quote: 'wrong text slice!',
+            errorCode: 'BAD_CODE',
+            comment: 'Mismatch',
+            suggestion: '',
+          },
+        ],
+      },
+      { text: sampleText },
+    );
+    expect(forwardedErrorsRes.ok).toBe(false);
+    if (!forwardedErrorsRes.ok) {
+      const codes = forwardedErrorsRes.errors.map((e) => e.code);
+      expect(codes).toContain('MISSING_CRITERION');
+      expect(codes).toContain('INVALID_ERROR_CODE');
+      expect(codes).toContain('QUOTE_MISMATCH');
+    }
+
+    const mixedCaseDup = validateGradePayload(essayRubric, {
+      criteriaScores: validCriteria,
+      criteria_scores: validCriteria,
+    });
+    expect(mixedCaseDup.ok).toBe(false);
+
+    expect(
+      gradePayloadSchema.safeParse({
+        criteriaScores: validCriteria,
+        modelRewrite: '  trimmed  ',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      submissionTelemetrySchema.safeParse({
+        tabSwitches: 2,
+        pasteEvents: [
+          { at: '2026-11-29T08:10:00Z', chars: 140, blocked: false },
+          { at: '2026-11-29T15:10:00+07:00', chars: 20, blocked: true },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      submissionTelemetrySchema.safeParse({
+        tabSwitches: 0,
+        pasteEvents: [{ at: '   ', chars: 10, blocked: false }],
+      }).success,
+    ).toBe(false);
   });
 });
 
@@ -473,5 +802,31 @@ describe('seedRubrics idempotency', () => {
     expect((updatedParagraph?.criteria as unknown[]).length).toBe(4);
     expect((updatedParagraph?.errorCodes as unknown[]).length).toBe(8);
     expect(updatedParagraph?.updatedAt).not.toBe(staleCreatedAt);
+  });
+
+  it('seedDatabase orchestrates both canonical courses and rubrics seeding', async () => {
+    const tablesSeeded: unknown[] = [];
+    const tx = {
+      insert: (table: unknown) => {
+        tablesSeeded.push(table);
+        return {
+          values: () => ({
+            onConflictDoUpdate: async () => {},
+          }),
+        };
+      },
+    };
+    const mockDb = {
+      transaction: async (callback: (txArg: typeof tx) => Promise<void>) => {
+        await callback(tx);
+      },
+    };
+
+    const result = await seedDatabase(
+      mockDb as unknown as Parameters<typeof seedDatabase>[0],
+    );
+    expect(result).toEqual({ coursesCount: 6, rubricsCount: 4 });
+    expect(tablesSeeded.filter((t) => t === courses)).toHaveLength(6);
+    expect(tablesSeeded.filter((t) => t === rubrics)).toHaveLength(4);
   });
 });

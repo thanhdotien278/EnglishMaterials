@@ -1,4 +1,5 @@
 import type {
+  RubricCriterion,
   RubricDefinition,
   RubricErrorCode,
 } from '@/lib/grading/rubric';
@@ -93,16 +94,36 @@ export const STANDARD_ERROR_CODES: readonly RubricErrorCode[] = [
   },
 ];
 
-const JSON_OUTPUT_CONTRACT_PROMPT = [
-  'Return strictly valid JSON matching:',
-  '{"criteria_scores":[{"key":"...","label":"...","score":0,"max":2.5,"comment":"..."}],"inline_annotations":[{"id":"ann-1","start":0,"end":1,"quote":"...","errorCode":"GR","comment":"...","suggestion":"..."}],"model_rewrite":"...","overall_feedback":"..."}',
-  'Rules:',
-  '- Each inline annotation must use exact 0-based character offsets [start, end) where student_text.slice(start, end) === quote.',
-  '- Use only errorCode values defined in this rubric (GR, VOC, COH, SP, TR, PUNC, REG, ORG).',
-  '- Keep scores within [0, max] rounded to at most 2 decimal places (e.g. 1.75, 2.0, 2.25).',
-].join('\n');
+function buildAiSystemPrompt(
+  introLines: readonly string[],
+  criteria: readonly RubricCriterion[],
+  errorCodes: readonly RubricErrorCode[],
+): string {
+  const criteriaSummary = criteria
+    .map((c) => `- "${c.key}" (${c.label}, max: ${c.max})`)
+    .join('\n');
+  const criteriaExample = criteria
+    .map((c) => `{"key":"${c.key}","label":"${c.label}","score":0,"max":${c.max},"comment":"..."}`)
+    .join(',');
+  const errorCodeList = errorCodes.map((ec) => ec.code).join(', ');
 
-export const CANONICAL_RUBRICS: readonly RubricDefinition[] = [
+  return [
+    ...introLines,
+    `Required criteria:\n${criteriaSummary}`,
+    [
+      'Return strictly valid JSON matching:',
+      `{"criteria_scores":[${criteriaExample}],"inline_annotations":[{"id":"ann-1","start":0,"end":1,"quote":"...","errorCode":"GR","comment":"...","suggestion":"..."}],"model_rewrite":"...","overall_feedback":"..."}`,
+      'Rules:',
+      '- Include every required criterion key with its exact max value and score in [0, max] rounded to at most 2 decimal places.',
+      '- Each inline annotation must use exact 0-based UTF-16 character offsets [start, end) where student_text.slice(start, end) === quote without splitting Unicode surrogate pairs.',
+      `- Use only errorCode values defined in this rubric (${errorCodeList}).`,
+    ].join('\n'),
+  ].join('\n\n');
+}
+
+const RAW_CANONICAL_RUBRICS: readonly (Omit<RubricDefinition, 'aiSystemPrompt'> & {
+  promptIntro: readonly string[];
+})[] = [
   {
     id: 'rubric-sentence',
     code: 'sentence',
@@ -151,11 +172,10 @@ export const CANONICAL_RUBRICS: readonly RubricDefinition[] = [
       },
     ],
     errorCodes: [...STANDARD_ERROR_CODES],
-    aiSystemPrompt: [
+    promptIntro: [
       'You are an academic English writing instructor evaluating a Sentence Upgrade submission on a 10-point rubric (4 criteria x 2.5 points).',
       'Assess meaning accuracy, syntactic complexity/subordination, lexical precision, and grammatical mechanics.',
-      JSON_OUTPUT_CONTRACT_PROMPT,
-    ].join('\n\n'),
+    ],
   },
   {
     id: 'rubric-paragraph',
@@ -205,11 +225,10 @@ export const CANONICAL_RUBRICS: readonly RubricDefinition[] = [
       },
     ],
     errorCodes: [...STANDARD_ERROR_CODES],
-    aiSystemPrompt: [
+    promptIntro: [
       'You are an academic English writing instructor evaluating an Academic Paragraph submission on a 10-point rubric (4 criteria x 2.5 points).',
       'Check topic sentence clarity, paragraph unity, idea development, cohesive devices, academic vocabulary, and grammatical control.',
-      JSON_OUTPUT_CONTRACT_PROMPT,
-    ].join('\n\n'),
+    ],
   },
   {
     id: 'rubric-vstep-task1',
@@ -259,11 +278,10 @@ export const CANONICAL_RUBRICS: readonly RubricDefinition[] = [
       },
     ],
     errorCodes: [...STANDARD_ERROR_CODES],
-    aiSystemPrompt: [
+    promptIntro: [
       'You are a VSTEP Writing examiner evaluating a VSTEP Writing Task 1 letter/email submission on the 10-point VSTEP scale (4 criteria x 2.5 points).',
       'Verify coverage of all prompt bullets, register/tone appropriateness, letter format & cohesion, vocabulary, and grammar.',
-      JSON_OUTPUT_CONTRACT_PROMPT,
-    ].join('\n\n'),
+    ],
   },
   {
     id: 'rubric-essay',
@@ -313,13 +331,22 @@ export const CANONICAL_RUBRICS: readonly RubricDefinition[] = [
       },
     ],
     errorCodes: [...STANDARD_ERROR_CODES],
-    aiSystemPrompt: [
+    promptIntro: [
       'You are an academic/VSTEP Task 2 writing examiner evaluating a full Academic Essay submission on a 10-point rubric (4 criteria x 2.5 points).',
       'Evaluate thesis clarity, argument depth, multi-paragraph coherence & cohesion, academic lexical resource, and grammatical range & accuracy.',
-      JSON_OUTPUT_CONTRACT_PROMPT,
-    ].join('\n\n'),
+    ],
   },
 ];
+
+export const CANONICAL_RUBRICS: readonly RubricDefinition[] =
+  RAW_CANONICAL_RUBRICS.map(({ promptIntro, ...rubric }) => ({
+    ...rubric,
+    aiSystemPrompt: buildAiSystemPrompt(
+      promptIntro,
+      rubric.criteria,
+      rubric.errorCodes,
+    ),
+  }));
 
 const RUBRIC_CODE_SET = new Set<string>(RUBRIC_CODES);
 

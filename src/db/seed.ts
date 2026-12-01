@@ -86,6 +86,14 @@ export async function seedRubrics(
   return CANONICAL_RUBRICS.length;
 }
 
+export async function seedDatabase(
+  db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
+): Promise<{ coursesCount: number; rubricsCount: number }> {
+  const coursesCount = await seedCourses(db);
+  const rubricsCount = await seedRubrics(db);
+  return { coursesCount, rubricsCount };
+}
+
 function isExecutedAsCli(): boolean {
   if (typeof process === 'undefined' || !Array.isArray(process.argv)) {
     return false;
@@ -114,8 +122,7 @@ async function runCli() {
   }
 
   try {
-    const coursesCount = await seedCourses(db);
-    const rubricsCount = await seedRubrics(db);
+    const { coursesCount, rubricsCount } = await seedDatabase(db);
     console.log(
       `Seeded ${coursesCount} canonical courses and ${rubricsCount} canonical rubrics (idempotent).`,
     );

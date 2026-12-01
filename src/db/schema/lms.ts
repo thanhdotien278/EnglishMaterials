@@ -25,6 +25,19 @@ export type SubmissionStatus =
 
 export type GraderType = 'ai' | 'teacher';
 
+export const RUBRIC_ERROR_COLORS = [
+  'red',
+  'amber',
+  'violet',
+  'rose',
+  'sky',
+  'orange',
+  'indigo',
+  'emerald',
+] as const;
+
+export type RubricErrorColor = (typeof RUBRIC_ERROR_COLORS)[number];
+
 export interface RubricCriterion {
   key: string;
   label: string;
@@ -40,7 +53,7 @@ export interface RubricErrorCode {
   labelVi: string;
   description: string;
   descriptionVi: string;
-  color: string;
+  color: RubricErrorColor;
 }
 
 export interface CriterionScore {
@@ -214,7 +227,7 @@ export const assignments = pgTable(
       .notNull()
       .references(() => courses.id, { onDelete: 'restrict' }),
     classId: text('class_id').references(() => classes.id, {
-      onDelete: 'cascade',
+      onDelete: 'restrict',
     }),
     rubricId: text('rubric_id')
       .notNull()
@@ -244,6 +257,11 @@ export const assignments = pgTable(
     index('assignments_class_id_idx').on(table.classId),
     index('assignments_rubric_id_idx').on(table.rubricId),
     index('assignments_status_idx').on(table.status),
+    index('assignments_class_status_idx').on(table.classId, table.status),
+    check(
+      'assignments_module_type_check',
+      sql`btrim(${table.moduleType}) <> ''`,
+    ),
     check(
       'assignments_status_check',
       sql`${table.status} IN ('draft', 'open', 'closed')`,
@@ -262,7 +280,7 @@ export const submissions = pgTable(
     id: text('id').primaryKey(),
     assignmentId: text('assignment_id')
       .notNull()
-      .references(() => assignments.id, { onDelete: 'cascade' }),
+      .references(() => assignments.id, { onDelete: 'restrict' }),
     studentId: text('student_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -301,12 +319,24 @@ export const submissions = pgTable(
     index('submissions_class_id_idx').on(table.classId),
     index('submissions_status_idx').on(table.status),
     index('submissions_class_status_idx').on(table.classId, table.status),
+    index('submissions_assignment_status_idx').on(
+      table.assignmentId,
+      table.status,
+    ),
+    index('submissions_student_status_idx').on(table.studentId, table.status),
+    index('submissions_class_flagged_idx')
+      .on(table.classId, table.isFlagged)
+      .where(sql`${table.isFlagged} = true`),
     check('submissions_attempt_no_check', sql`${table.attemptNo} >= 1`),
     check('submissions_word_count_check', sql`${table.wordCount} >= 0`),
     check('submissions_duration_sec_check', sql`${table.durationSec} >= 0`),
     check(
       'submissions_status_check',
       sql`${table.status} IN ('draft', 'submitted', 'ai_graded', 'teacher_reviewed', 'released')`,
+    ),
+    check(
+      'submissions_submitted_at_check',
+      sql`(${table.status} = 'draft' AND ${table.submittedAt} IS NULL) OR (${table.status} <> 'draft' AND ${table.submittedAt} IS NOT NULL)`,
     ),
   ],
 );
@@ -352,6 +382,13 @@ export const grades = pgTable(
       .defaultNow(),
   },
   (table) => [
+    uniqueIndex('grades_submission_grader_type_uidx').on(
+      table.submissionId,
+      table.graderType,
+    ),
+    uniqueIndex('grades_submission_released_uidx')
+      .on(table.submissionId)
+      .where(sql`${table.isReleased} = true`),
     index('grades_submission_id_idx').on(table.submissionId),
     index('grades_grader_id_idx').on(table.graderId),
     index('grades_submission_released_idx').on(
@@ -362,10 +399,18 @@ export const grades = pgTable(
       'grades_grader_type_check',
       sql`${table.graderType} IN ('ai', 'teacher')`,
     ),
+    check(
+      'grades_ai_grader_id_check',
+      sql`${table.graderType} <> 'ai' OR ${table.graderId} IS NULL`,
+    ),
     check('grades_max_score_check', sql`${table.maxScore} > 0`),
     check(
       'grades_total_score_check',
       sql`${table.totalScore} >= 0 AND ${table.totalScore} <= ${table.maxScore}`,
+    ),
+    check(
+      'grades_released_at_check',
+      sql`(${table.isReleased} = false AND ${table.releasedAt} IS NULL) OR (${table.isReleased} = true AND ${table.releasedAt} IS NOT NULL)`,
     ),
   ],
 );
