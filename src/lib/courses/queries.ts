@@ -4,11 +4,26 @@ import { courses } from '@/db/schema';
 import {
   CANONICAL_COURSES,
   isValidCourseSlug,
-  LEGACY_RESOURCES,
-  projectResourcesForViewer,
   type CourseHubResource,
   type CourseRecord,
+  type CourseSlug,
 } from './catalog';
+import { LEGACY_RESOURCES, projectResourcesForViewer } from './legacy-resources';
+
+function mergeWithCanonicalCourses(rows: CourseRecord[]): CourseRecord[] {
+  const bySlug = new Map<CourseSlug, CourseRecord>();
+  for (const row of rows) {
+    bySlug.set(row.slug, row);
+  }
+  for (const canonical of CANONICAL_COURSES) {
+    if (!bySlug.has(canonical.slug)) {
+      bySlug.set(canonical.slug, canonical);
+    }
+  }
+  return [...bySlug.values()].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.slug.localeCompare(b.slug),
+  );
+}
 
 export async function getCourses(): Promise<CourseRecord[]> {
   const db = getDb();
@@ -28,7 +43,7 @@ export async function getCourses(): Promise<CourseRecord[]> {
         sortOrder: courses.sortOrder,
       })
       .from(courses)
-      .orderBy(asc(courses.sortOrder));
+      .orderBy(asc(courses.sortOrder), asc(courses.slug));
 
     const valid = rows
       .filter((row): row is CourseRecord => isValidCourseSlug(row.slug))
@@ -42,8 +57,15 @@ export async function getCourses(): Promise<CourseRecord[]> {
         sortOrder: row.sortOrder,
       }));
 
-    return valid.length > 0 ? valid : [...CANONICAL_COURSES];
-  } catch {
+    if (valid.length === 0) {
+      return [...CANONICAL_COURSES];
+    }
+
+    return valid.length === CANONICAL_COURSES.length
+      ? valid
+      : mergeWithCanonicalCourses(valid);
+  } catch (error) {
+    console.error('[courses] Failed to load courses from database:', error);
     return [...CANONICAL_COURSES];
   }
 }

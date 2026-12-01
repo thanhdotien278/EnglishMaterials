@@ -210,12 +210,24 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
     const desktopSidebar = screen.getByTestId('desktop-sidebar');
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    expect(desktopSidebar.className).toContain('lg:sticky');
+    expect(desktopSidebar.className).toContain('lg:h-screen');
 
-    fireEvent.click(screen.getByTestId('sidebar-collapse-button'));
+    const collapseBtn = screen.getByTestId('sidebar-collapse-button');
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(collapseBtn);
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
 
-    fireEvent.click(screen.getByTestId('sidebar-collapse-button'));
+    const expandBtn = screen.getByTestId('sidebar-collapse-button');
+    const nav = within(desktopSidebar).getByRole('navigation', { name: 'Primary navigation' });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      expandBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(expandBtn);
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
+    expect(screen.getByTestId('sidebar-collapse-button')).toHaveAttribute('aria-expanded', 'true');
 
     expect(screen.queryByTestId('mobile-drawer')).not.toBeInTheDocument();
 

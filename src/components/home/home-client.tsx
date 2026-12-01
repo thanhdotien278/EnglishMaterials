@@ -9,6 +9,7 @@ import {
   ClipboardList,
   ExternalLink,
   Globe,
+  GraduationCap,
   Lock,
   PenTool,
   Shield,
@@ -28,6 +29,10 @@ import {
 } from '@/lib/courses/catalog';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
+import { cn } from '@/lib/utils';
+
+const FOCUS_RING_CLASS =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 interface QuickAction {
   id: string;
@@ -70,6 +75,13 @@ const ROLE_QUICK_ACTIONS: Record<Exclude<UserRole, 'guest'>, QuickAction[]> = {
   ],
   teacher: [
     {
+      id: 'teacher-hub',
+      href: '/teacher',
+      titleKey: 'home.quickAction.teacherHubTitle',
+      descKey: 'home.quickAction.teacherHubDesc',
+      icon: GraduationCap,
+    },
+    {
       id: 'teacher-grading',
       href: '/teacher/grading',
       titleKey: 'home.quickAction.teacherGradingTitle',
@@ -99,6 +111,13 @@ const ROLE_QUICK_ACTIONS: Record<Exclude<UserRole, 'guest'>, QuickAction[]> = {
     },
   ],
   admin: [
+    {
+      id: 'teacher-hub',
+      href: '/teacher',
+      titleKey: 'home.quickAction.teacherHubTitle',
+      descKey: 'home.quickAction.teacherHubDesc',
+      icon: GraduationCap,
+    },
     {
       id: 'teacher-classes',
       href: '/teacher/classes',
@@ -147,15 +166,59 @@ function getRoleDashboardDescKey(role: Exclude<UserRole, 'guest'>): MessageKey {
   return 'home.dashboardStudentDesc';
 }
 
+interface HomeStats {
+  totalCourses: number;
+  publicResourcesCount: number;
+  totalResourcesCount: number;
+}
+
+function StatsStrip({
+  stats,
+  t,
+  testId,
+}: {
+  stats: HomeStats;
+  t: (key: MessageKey) => string;
+  testId: string;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      className="grid gap-3 border-t border-border pt-5 sm:grid-cols-3"
+    >
+      <div className="rounded-xl bg-surface-subtle px-4 py-3">
+        <div className="text-lg font-bold text-foreground">
+          {stats.totalCourses}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {t('home.statsCoursesLabel')}
+        </div>
+      </div>
+      <div className="rounded-xl bg-surface-subtle px-4 py-3">
+        <div className="text-lg font-bold text-primary">
+          {stats.publicResourcesCount}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {t('home.statsPublicLabel')}
+        </div>
+      </div>
+      <div className="rounded-xl bg-surface-subtle px-4 py-3">
+        <div className="text-lg font-bold text-foreground">
+          {stats.totalResourcesCount}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {t('home.statsTotalLabel')}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 interface HomeClientProps {
   user: ShellUser | null;
   courses: CourseRecord[];
   featuredPublicResources: CourseHubResource[];
-  stats: {
-    totalCourses: number;
-    publicResourcesCount: number;
-    totalResourcesCount: number;
-  };
+  stats: HomeStats;
 }
 
 export function HomeClient({
@@ -196,7 +259,10 @@ export function HomeClient({
             <Link
               href="/courses"
               data-testid="guest-cta-courses"
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
+              className={cn(
+                'inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover',
+                FOCUS_RING_CLASS,
+              )}
             >
               <span>{t('home.ctaExploreCourses')}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -204,44 +270,27 @@ export function HomeClient({
             <Link
               href="/login"
               data-testid="guest-cta-login"
-              className="inline-flex h-10 items-center justify-center rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-surface-subtle"
+              className={cn(
+                'inline-flex h-10 items-center justify-center rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-surface-subtle',
+                FOCUS_RING_CLASS,
+              )}
             >
               {t('home.ctaSignIn')}
             </Link>
             <Link
               href="/register"
               data-testid="guest-cta-register"
-              className="inline-flex h-10 items-center justify-center rounded-lg px-3 text-sm font-medium text-primary transition-colors hover:bg-surface-subtle"
+              className={cn(
+                'inline-flex h-10 items-center justify-center rounded-lg px-3 text-sm font-medium text-primary transition-colors hover:bg-surface-subtle',
+                FOCUS_RING_CLASS,
+              )}
             >
               {t('home.ctaRegister')}
             </Link>
           </div>
 
-          <div className="mt-6 grid gap-3 border-t border-border pt-5 sm:grid-cols-3">
-            <div className="rounded-xl bg-surface-subtle px-4 py-3">
-              <div className="text-lg font-bold text-foreground">
-                {stats.totalCourses}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t('home.statsCoursesLabel')}
-              </div>
-            </div>
-            <div className="rounded-xl bg-surface-subtle px-4 py-3">
-              <div className="text-lg font-bold text-primary">
-                {stats.publicResourcesCount}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t('home.statsPublicLabel')}
-              </div>
-            </div>
-            <div className="rounded-xl bg-surface-subtle px-4 py-3">
-              <div className="text-lg font-bold text-foreground">
-                {stats.totalResourcesCount}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t('home.statsTotalLabel')}
-              </div>
-            </div>
+          <div className="mt-6">
+            <StatsStrip stats={stats} t={t} testId="guest-stats" />
           </div>
         </section>
       ) : (
@@ -270,12 +319,17 @@ export function HomeClient({
 
             <Link
               href="/courses"
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover"
+              className={cn(
+                'inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover',
+                FOCUS_RING_CLASS,
+              )}
             >
               <span>{t('home.ctaExploreCourses')}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
+
+          <StatsStrip stats={stats} t={t} testId="dashboard-stats" />
 
           {user.mustChangePassword && (
             <div
@@ -298,7 +352,10 @@ export function HomeClient({
               </div>
               <Link
                 href="/profile"
-                className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+                className={cn(
+                  'inline-flex h-8 shrink-0 items-center justify-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+                  FOCUS_RING_CLASS,
+                )}
               >
                 {t('home.mustChangePasswordCta')}
               </Link>
@@ -309,7 +366,14 @@ export function HomeClient({
             <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
               {t('home.quickActionsTitle')}
             </h2>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div
+              className={cn(
+                'grid gap-3 sm:grid-cols-2',
+                authenticatedRole === 'student'
+                  ? 'lg:grid-cols-4'
+                  : 'lg:grid-cols-3',
+              )}
+            >
               {ROLE_QUICK_ACTIONS[authenticatedRole].map((action) => {
                 const Icon = action.icon;
                 return (
@@ -317,7 +381,10 @@ export function HomeClient({
                     key={action.id}
                     href={action.href}
                     data-testid={`quick-action-${action.id}`}
-                    className="group flex flex-col justify-between rounded-xl border border-border bg-background p-4 transition-colors hover:border-primary/50 hover:bg-surface-subtle"
+                    className={cn(
+                      'group flex flex-col justify-between rounded-xl border border-border bg-background p-4 transition-colors hover:border-primary/50 hover:bg-surface-subtle',
+                      FOCUS_RING_CLASS,
+                    )}
                   >
                     <div className="space-y-2">
                       <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle text-primary">
@@ -331,7 +398,10 @@ export function HomeClient({
                       </p>
                     </div>
                     <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                      <ArrowRight
+                        className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
                     </span>
                   </Link>
                 );
@@ -354,7 +424,10 @@ export function HomeClient({
           </div>
           <Link
             href="/courses"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md text-xs font-semibold text-primary hover:underline',
+              FOCUS_RING_CLASS,
+            )}
           >
             <span>{t('home.featuredViewAll')}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -405,7 +478,11 @@ export function HomeClient({
                 <div className="mt-4 border-t border-border pt-3">
                   <Link
                     href={`/courses?course=${course.slug}`}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                    aria-label={`${title} — ${t('home.programViewResources')}`}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
+                      FOCUS_RING_CLASS,
+                    )}
                   >
                     <span>{t('home.programViewResources')}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -424,7 +501,9 @@ export function HomeClient({
             {t('home.featuredTitle')}
           </h2>
           <p className="text-sm text-muted-foreground">
-            {t('home.featuredSubtitle')}
+            {authenticatedRole
+              ? t('home.featuredSubtitleAuthenticated')
+              : t('home.featuredSubtitle')}
           </p>
         </div>
 
@@ -464,7 +543,11 @@ export function HomeClient({
                     href={item.externalUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                    aria-label={`${item.title} — ${t('courses.openNewTabAria')}`}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
+                      FOCUS_RING_CLASS,
+                    )}
                   >
                     <span>{t('courses.openNewTab')}</span>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
