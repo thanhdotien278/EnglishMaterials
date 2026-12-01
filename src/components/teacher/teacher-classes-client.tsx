@@ -2,7 +2,6 @@
 
 import {
   Check,
-  CheckCircle2,
   Copy,
   Edit3,
   GraduationCap,
@@ -15,19 +14,22 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { StateFeedback } from '@/components/ui/state-feedback';
+import { Toast } from '@/components/ui/toast';
 import type { ClassItem, TeacherOption } from '@/lib/classes/queries';
 import {
   createClassSchema,
   DEFAULT_AI_DAILY_QUOTA,
   mapClassApiErrorToMessageKey,
   MAX_AI_DAILY_QUOTA,
+  normalizeJoinCode,
   updateClassSchema,
 } from '@/lib/classes/validation';
 import type { CourseRecord } from '@/lib/courses/catalog';
@@ -41,6 +43,14 @@ interface TeacherClassesClientProps {
 }
 
 type StatusFilter = 'all' | 'active' | 'inactive';
+type ClassBusyAction = 'rotate' | 'toggle' | 'assign' | 'remove';
+type FormFieldName =
+  | 'courseId'
+  | 'code'
+  | 'name'
+  | 'term'
+  | 'aiDailyQuota'
+  | 'joinCode';
 
 function sortClasses(list: ClassItem[]): ClassItem[] {
   return [...list].sort((a, b) => {
@@ -59,12 +69,64 @@ function upsertClass(list: ClassItem[], nextItem: ClassItem): ClassItem[] {
   return sortClasses(updated);
 }
 
+function mapValidationIssue(issue?: { message?: string }): {
+  field: FormFieldName | null;
+  messageKey: MessageKey;
+} {
+  switch (issue?.message) {
+    case 'COURSE_REQUIRED':
+      return { field: 'courseId', messageKey: 'classes.error.courseRequired' };
+    case 'INVALID_CLASS_CODE':
+      return { field: 'code', messageKey: 'classes.error.invalidClassCode' };
+    case 'INVALID_CLASS_NAME':
+      return { field: 'name', messageKey: 'classes.error.invalidClassName' };
+    case 'INVALID_TERM':
+      return { field: 'term', messageKey: 'classes.error.invalidTerm' };
+    case 'INVALID_QUOTA':
+      return {
+        field: 'aiDailyQuota',
+        messageKey: 'classes.error.invalidQuota',
+      };
+    case 'INVALID_JOIN_CODE':
+      return { field: 'joinCode', messageKey: 'classes.error.invalidJoinCode' };
+    default:
+      return { field: null, messageKey: 'classes.error.validation' };
+  }
+}
+
+async function requestClassMutation(
+  url: string,
+  init: RequestInit,
+): Promise<
+  { ok: true; classItem: ClassItem } | { ok: false; errorKey: MessageKey }
+> {
+  try {
+    const response = await fetch(url, init);
+    const payload = (await response.json().catch(() => null)) as {
+      class?: ClassItem;
+      error?: string;
+    } | null;
+
+    if (!response.ok || !payload?.class) {
+      return {
+        ok: false,
+        errorKey: mapClassApiErrorToMessageKey(payload?.error),
+      };
+    }
+
+    return { ok: true, classItem: payload.class };
+  } catch {
+    return { ok: false, errorKey: 'classes.error.generic' };
+  }
+}
+
 export function TeacherClassesClient({
   initialClasses,
   courses,
   availableTeachers,
   canManage,
 }: TeacherClassesClientProps) {
+  const router = useRouter();
   const { locale, t } = useLanguage();
 
   const [classList, setClassList] = useState<ClassItem[]>(() =>
@@ -74,6 +136,7 @@ export function TeacherClassesClient({
   useEffect(() => {
     setClassList(sortClasses(initialClasses));
   }, [initialClasses]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -90,11 +153,15 @@ export function TeacherClassesClient({
     String(DEFAULT_AI_DAILY_QUOTA),
   );
   const [joinCode, setJoinCode] = useState('');
+  const [originalEditJoinCode, setOriginalEditJoinCode] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
+  const [invalidField, setInvalidField] = useState<FormFieldName | null>(null);
 
   const [formSaving, setFormSaving] = useState(false);
-  const [busyClassId, setBusyClassId] = useState<string | null>(null);
+  const [busyActionByClass, setBusyActionByClass] = useState<
+    Record<string, ClassBusyAction | undefined>
+  >({});
   const [copiedClassId, setCopiedClassId] = useState<string | null>(null);
   const [pendingTeacherByClass, setPendingTeacherByClass] = useState<
     Record<string, string>
@@ -106,8 +173,36 @@ export function TeacherClassesClient({
   const [feedbackSuccessKey, setFeedbackSuccessKey] =
     useState<MessageKey | null>(null);
 
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const formPanelRef = useRef<HTMLElement | null>(null);
+  const formHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (formMode === 'closed') {
+      return;
+    }
+    formPanelRef.current?.scrollIntoView?.({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    formHeadingRef.current?.focus?.();
+  }, [formMode, editingClassId]);
+
   const filteredClasses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const normalizedQuery = searchQuery
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+    const tokens = normalizedQuery ? normalizedQuery.split(' ') : [];
+
     return classList.filter((item) => {
       if (courseFilter !== 'all' && item.courseId !== courseFilter) {
         return false;
@@ -118,7 +213,7 @@ export function TeacherClassesClient({
       if (statusFilter === 'inactive' && item.isActive) {
         return false;
       }
-      if (!q) {
+      if (tokens.length === 0) {
         return true;
       }
       const haystack = [
@@ -126,12 +221,20 @@ export function TeacherClassesClient({
         item.name,
         item.term,
         item.joinCode,
+        item.courseSlug,
         item.courseTitleVi,
         item.courseTitleEn,
+        ...item.teachers.flatMap((tr) => [
+          tr.name,
+          tr.username ?? '',
+          tr.email ?? '',
+        ]),
       ]
+        .filter(Boolean)
         .join(' ')
+        .replace(/\s+/g, ' ')
         .toLowerCase();
-      return haystack.includes(q);
+      return tokens.every((token) => haystack.includes(token));
     });
   }, [classList, searchQuery, courseFilter, statusFilter]);
 
@@ -148,9 +251,13 @@ export function TeacherClassesClient({
   function resetMessages() {
     setFeedbackErrorKey(null);
     setFeedbackSuccessKey(null);
+    setInvalidField(null);
   }
 
   function openCreateForm() {
+    if (formSaving) {
+      return;
+    }
     resetMessages();
     setFormMode('create');
     setEditingClassId(null);
@@ -160,11 +267,15 @@ export function TeacherClassesClient({
     setTerm('');
     setAiDailyQuota(String(DEFAULT_AI_DAILY_QUOTA));
     setJoinCode('');
+    setOriginalEditJoinCode('');
     setIsActive(true);
     setSelectedTeacherIds([]);
   }
 
   function openEditForm(item: ClassItem) {
+    if (formSaving) {
+      return;
+    }
     resetMessages();
     setFormMode('edit');
     setEditingClassId(item.id);
@@ -174,13 +285,18 @@ export function TeacherClassesClient({
     setTerm(item.term);
     setAiDailyQuota(String(item.aiDailyQuota));
     setJoinCode(item.joinCode);
+    setOriginalEditJoinCode(item.joinCode);
     setIsActive(item.isActive);
     setSelectedTeacherIds([]);
   }
 
   function closeForm() {
+    if (formSaving) {
+      return;
+    }
     setFormMode('closed');
     setEditingClassId(null);
+    setInvalidField(null);
   }
 
   function toggleInitialTeacher(teacherId: string) {
@@ -193,14 +309,16 @@ export function TeacherClassesClient({
 
   async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canManage) {
+    if (!canManage || formSaving) {
       return;
     }
     resetMessages();
 
-    const parsedQuota = Number(aiDailyQuota);
-    if (!Number.isFinite(parsedQuota)) {
-      setFeedbackErrorKey('classes.error.validation');
+    const trimmedQuota = aiDailyQuota.trim();
+    const parsedQuota = Number(trimmedQuota);
+    if (!trimmedQuota || !Number.isFinite(parsedQuota)) {
+      setInvalidField('aiDailyQuota');
+      setFeedbackErrorKey('classes.error.invalidQuota');
       return;
     }
 
@@ -217,32 +335,31 @@ export function TeacherClassesClient({
       });
 
       if (!parsed.success) {
-        setFeedbackErrorKey('classes.error.validation');
+        const mapped = mapValidationIssue(parsed.error.issues[0]);
+        setInvalidField(mapped.field);
+        setFeedbackErrorKey(mapped.messageKey);
         return;
       }
 
       setFormSaving(true);
       try {
-        const response = await fetch('/api/teacher/classes', {
+        const result = await requestClassMutation('/api/teacher/classes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(parsed.data),
         });
-        const payload = (await response.json().catch(() => null)) as {
-          class?: ClassItem;
-          error?: string;
-        } | null;
 
-        if (!response.ok || !payload?.class) {
-          setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
+        if (!result.ok) {
+          setFeedbackErrorKey(result.errorKey);
           return;
         }
 
-        setClassList((prev) => upsertClass(prev, payload.class!));
+        setClassList((prev) => upsertClass(prev, result.classItem));
         setFeedbackSuccessKey('classes.successCreated');
-        closeForm();
-      } catch {
-        setFeedbackErrorKey('classes.error.generic');
+        setFormMode('closed');
+        setEditingClassId(null);
+        setInvalidField(null);
+        router.refresh();
       } finally {
         setFormSaving(false);
       }
@@ -251,6 +368,13 @@ export function TeacherClassesClient({
 
     if (formMode === 'edit' && editingClassId) {
       const trimmedJoinCode = joinCode.trim();
+      const normalizedNextJoinCode = trimmedJoinCode
+        ? normalizeJoinCode(trimmedJoinCode)
+        : '';
+      const shouldSendJoinCode =
+        normalizedNextJoinCode.length > 0 &&
+        normalizedNextJoinCode !== normalizeJoinCode(originalEditJoinCode);
+
       const parsed = updateClassSchema.safeParse({
         courseId,
         code,
@@ -258,178 +382,167 @@ export function TeacherClassesClient({
         term,
         aiDailyQuota: parsedQuota,
         isActive,
-        ...(trimmedJoinCode ? { joinCode: trimmedJoinCode } : {}),
+        ...(shouldSendJoinCode ? { joinCode: trimmedJoinCode } : {}),
       });
 
       if (!parsed.success) {
-        setFeedbackErrorKey('classes.error.validation');
+        const mapped = mapValidationIssue(parsed.error.issues[0]);
+        setInvalidField(mapped.field);
+        setFeedbackErrorKey(mapped.messageKey);
         return;
       }
 
       setFormSaving(true);
       try {
-        const response = await fetch(`/api/teacher/classes/${editingClassId}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(parsed.data),
-        });
-        const payload = (await response.json().catch(() => null)) as {
-          class?: ClassItem;
-          error?: string;
-        } | null;
+        const result = await requestClassMutation(
+          `/api/teacher/classes/${editingClassId}`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(parsed.data),
+          },
+        );
 
-        if (!response.ok || !payload?.class) {
-          setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
+        if (!result.ok) {
+          setFeedbackErrorKey(result.errorKey);
           return;
         }
 
-        setClassList((prev) => upsertClass(prev, payload.class!));
+        setClassList((prev) => upsertClass(prev, result.classItem));
         setFeedbackSuccessKey('classes.successUpdated');
-        closeForm();
-      } catch {
-        setFeedbackErrorKey('classes.error.generic');
+        setFormMode('closed');
+        setEditingClassId(null);
+        setInvalidField(null);
+        router.refresh();
       } finally {
         setFormSaving(false);
       }
     }
   }
 
-  async function handleRotateJoinCode(classId: string) {
-    if (!canManage) {
+  async function runCardMutation(
+    classId: string,
+    action: ClassBusyAction,
+    url: string,
+    init: RequestInit,
+    successKey: MessageKey,
+    onSuccess?: (updatedClass: ClassItem) => void,
+  ) {
+    if (!canManage || formSaving || busyActionByClass[classId]) {
       return;
     }
     resetMessages();
-    setBusyClassId(classId);
+    setBusyActionByClass((prev) => ({ ...prev, [classId]: action }));
     try {
-      const response = await fetch(`/api/teacher/classes/${classId}`, {
+      const result = await requestClassMutation(url, init);
+      if (!result.ok) {
+        setFeedbackErrorKey(result.errorKey);
+        return;
+      }
+
+      setClassList((prev) => upsertClass(prev, result.classItem));
+      onSuccess?.(result.classItem);
+      setFeedbackSuccessKey(successKey);
+      router.refresh();
+    } finally {
+      setBusyActionByClass((prev) => {
+        const next = { ...prev };
+        delete next[classId];
+        return next;
+      });
+    }
+  }
+
+  async function handleRotateJoinCode(classId: string) {
+    await runCardMutation(
+      classId,
+      'rotate',
+      `/api/teacher/classes/${classId}`,
+      {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rotateJoinCode: true }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        class?: ClassItem;
-        error?: string;
-      } | null;
-
-      if (!response.ok || !payload?.class) {
-        setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
-        return;
-      }
-
-      setClassList((prev) => upsertClass(prev, payload.class!));
-      setFeedbackSuccessKey('classes.successRotated');
-    } catch {
-      setFeedbackErrorKey('classes.error.generic');
-    } finally {
-      setBusyClassId(null);
-    }
+      },
+      'classes.successRotated',
+      (updatedClass) => {
+        if (formMode === 'edit' && editingClassId === updatedClass.id) {
+          setJoinCode(updatedClass.joinCode);
+          setOriginalEditJoinCode(updatedClass.joinCode);
+        }
+      },
+    );
   }
 
   async function handleToggleActive(item: ClassItem) {
-    if (!canManage) {
-      return;
-    }
-    resetMessages();
-    setBusyClassId(item.id);
-    try {
-      const response = await fetch(`/api/teacher/classes/${item.id}`, {
+    await runCardMutation(
+      item.id,
+      'toggle',
+      `/api/teacher/classes/${item.id}`,
+      {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ isActive: !item.isActive }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        class?: ClassItem;
-        error?: string;
-      } | null;
-
-      if (!response.ok || !payload?.class) {
-        setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
-        return;
-      }
-
-      setClassList((prev) => upsertClass(prev, payload.class!));
-      setFeedbackSuccessKey('classes.successUpdated');
-    } catch {
-      setFeedbackErrorKey('classes.error.generic');
-    } finally {
-      setBusyClassId(null);
-    }
+      },
+      'classes.successUpdated',
+      (updatedClass) => {
+        if (formMode === 'edit' && editingClassId === updatedClass.id) {
+          setIsActive(updatedClass.isActive);
+        }
+      },
+    );
   }
 
-  async function handleAssignTeacher(classId: string) {
-    if (!canManage) {
-      return;
-    }
-    const teacherId = pendingTeacherByClass[classId];
+  async function handleAssignTeacher(classId: string, teacherId: string) {
     if (!teacherId) {
       return;
     }
-    resetMessages();
-    setBusyClassId(classId);
-    try {
-      const response = await fetch(`/api/teacher/classes/${classId}/teachers`, {
+    await runCardMutation(
+      classId,
+      'assign',
+      `/api/teacher/classes/${classId}/teachers`,
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ teacherId }),
-      });
-      const payload = (await response.json().catch(() => null)) as {
-        class?: ClassItem;
-        error?: string;
-      } | null;
-
-      if (!response.ok || !payload?.class) {
-        setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
-        return;
-      }
-
-      setClassList((prev) => upsertClass(prev, payload.class!));
-      setPendingTeacherByClass((prev) => ({ ...prev, [classId]: '' }));
-      setFeedbackSuccessKey('classes.successTeacherAssigned');
-    } catch {
-      setFeedbackErrorKey('classes.error.generic');
-    } finally {
-      setBusyClassId(null);
-    }
+      },
+      'classes.successTeacherAssigned',
+      () => {
+        setPendingTeacherByClass((prev) => ({ ...prev, [classId]: '' }));
+      },
+    );
   }
 
   async function handleRemoveTeacher(classId: string, teacherId: string) {
-    if (!canManage) {
-      return;
-    }
-    resetMessages();
-    setBusyClassId(classId);
-    try {
-      const response = await fetch(
-        `/api/teacher/classes/${classId}/teachers?teacherId=${encodeURIComponent(teacherId)}`,
-        { method: 'DELETE' },
-      );
-      const payload = (await response.json().catch(() => null)) as {
-        class?: ClassItem;
-        error?: string;
-      } | null;
-
-      if (!response.ok || !payload?.class) {
-        setFeedbackErrorKey(mapClassApiErrorToMessageKey(payload?.error));
-        return;
-      }
-
-      setClassList((prev) => upsertClass(prev, payload.class!));
-      setFeedbackSuccessKey('classes.successTeacherRemoved');
-    } catch {
-      setFeedbackErrorKey('classes.error.generic');
-    } finally {
-      setBusyClassId(null);
-    }
+    await runCardMutation(
+      classId,
+      'remove',
+      `/api/teacher/classes/${classId}/teachers?teacherId=${encodeURIComponent(teacherId)}`,
+      { method: 'DELETE' },
+      'classes.successTeacherRemoved',
+    );
   }
 
   async function handleCopyJoinCode(item: ClassItem) {
+    if (!navigator.clipboard?.writeText) {
+      setFeedbackSuccessKey(null);
+      setFeedbackErrorKey('classes.error.copyFailed');
+      return;
+    }
     try {
-      await navigator.clipboard?.writeText(item.joinCode);
+      await navigator.clipboard.writeText(item.joinCode);
+      setFeedbackErrorKey(null);
       setCopiedClassId(item.id);
-      setTimeout(() => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
         setCopiedClassId((prev) => (prev === item.id ? null : prev));
+        copyTimerRef.current = null;
       }, 2000);
-    } catch {}
+    } catch {
+      setFeedbackSuccessKey(null);
+      setFeedbackErrorKey('classes.error.copyFailed');
+    }
   }
 
   function clearFilters() {
@@ -437,6 +550,17 @@ export function TeacherClassesClient({
     setCourseFilter('all');
     setStatusFilter('all');
   }
+
+  const toastVariant = feedbackErrorKey
+    ? 'error'
+    : feedbackSuccessKey
+      ? 'success'
+      : null;
+  const toastMessage = feedbackErrorKey
+    ? t(feedbackErrorKey)
+    : feedbackSuccessKey
+      ? t(feedbackSuccessKey)
+      : null;
 
   return (
     <div className="space-y-6">
@@ -456,7 +580,7 @@ export function TeacherClassesClient({
               {t('classes.title')}
             </h1>
             <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              {t('classes.subtitle')}
+              {canManage ? t('classes.subtitle') : t('classes.teacherSubtitle')}
             </p>
           </div>
 
@@ -486,6 +610,7 @@ export function TeacherClassesClient({
             {canManage && (
               <Button
                 type="button"
+                disabled={formSaving}
                 onClick={openCreateForm}
                 data-testid="create-class-open-button"
               >
@@ -510,36 +635,40 @@ export function TeacherClassesClient({
         </div>
       )}
 
-      {feedbackErrorKey && (
-        <div
-          role="alert"
-          data-testid="classes-feedback-error"
-          className="rounded-xl border border-destructive/30 bg-destructive-bg p-3.5 text-sm text-destructive-text"
-        >
-          {t(feedbackErrorKey)}
-        </div>
-      )}
-
-      {feedbackSuccessKey && (
-        <div
-          role="status"
-          data-testid="classes-feedback-success"
-          className="flex items-center gap-2 rounded-xl bg-success-bg p-3.5 text-sm text-success-text"
-        >
-          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{t(feedbackSuccessKey)}</span>
-        </div>
+      {toastVariant && toastMessage && (
+        <Toast
+          variant={toastVariant}
+          message={toastMessage}
+          dismissLabel={t('classes.dismissFeedbackAria')}
+          testId={
+            toastVariant === 'error'
+              ? 'classes-feedback-error'
+              : 'classes-feedback-success'
+          }
+          onDismiss={() => {
+            if (toastVariant === 'error') {
+              setFeedbackErrorKey(null);
+            } else {
+              setFeedbackSuccessKey(null);
+            }
+          }}
+        />
       )}
 
       {/* Admin create/edit form */}
       {canManage && formMode !== 'closed' && (
         <section
+          ref={formPanelRef}
           data-testid="class-form-panel"
           className="rounded-2xl border border-primary/30 bg-surface p-6 shadow-xs"
         >
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
-              <h2 className="text-lg font-bold text-foreground">
+              <h2
+                ref={formHeadingRef}
+                tabIndex={-1}
+                className="text-lg font-bold text-foreground focus:outline-none"
+              >
                 {formMode === 'create'
                   ? t('classes.formCreateTitle')
                   : t('classes.formEditTitle')}
@@ -552,6 +681,7 @@ export function TeacherClassesClient({
               type="button"
               variant="ghost"
               size="sm"
+              disabled={formSaving}
               onClick={closeForm}
               data-testid="class-form-cancel"
             >
@@ -571,7 +701,13 @@ export function TeacherClassesClient({
                 id="class-course-id"
                 name="courseId"
                 value={courseId}
-                onChange={(event) => setCourseId(event.target.value)}
+                onChange={(event) => {
+                  setCourseId(event.target.value);
+                  if (invalidField === 'courseId') {
+                    setInvalidField(null);
+                  }
+                }}
+                aria-invalid={invalidField === 'courseId' ? true : undefined}
                 disabled={formSaving}
                 className="flex h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
@@ -590,8 +726,14 @@ export function TeacherClassesClient({
                 id="class-code"
                 name="code"
                 value={code}
-                onChange={(event) => setCode(event.target.value)}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                  if (invalidField === 'code') {
+                    setInvalidField(null);
+                  }
+                }}
                 placeholder={t('classes.fieldCodePlaceholder')}
+                aria-invalid={invalidField === 'code' ? true : undefined}
                 disabled={formSaving}
                 required
               />
@@ -606,8 +748,14 @@ export function TeacherClassesClient({
                 id="class-name"
                 name="name"
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (invalidField === 'name') {
+                    setInvalidField(null);
+                  }
+                }}
                 placeholder={t('classes.fieldNamePlaceholder')}
+                aria-invalid={invalidField === 'name' ? true : undefined}
                 disabled={formSaving}
                 required
               />
@@ -619,8 +767,14 @@ export function TeacherClassesClient({
                 id="class-term"
                 name="term"
                 value={term}
-                onChange={(event) => setTerm(event.target.value)}
+                onChange={(event) => {
+                  setTerm(event.target.value);
+                  if (invalidField === 'term') {
+                    setInvalidField(null);
+                  }
+                }}
                 placeholder={t('classes.fieldTermPlaceholder')}
+                aria-invalid={invalidField === 'term' ? true : undefined}
                 disabled={formSaving}
               />
             </div>
@@ -634,7 +788,15 @@ export function TeacherClassesClient({
                 min={0}
                 max={MAX_AI_DAILY_QUOTA}
                 value={aiDailyQuota}
-                onChange={(event) => setAiDailyQuota(event.target.value)}
+                onChange={(event) => {
+                  setAiDailyQuota(event.target.value);
+                  if (invalidField === 'aiDailyQuota') {
+                    setInvalidField(null);
+                  }
+                }}
+                aria-invalid={
+                  invalidField === 'aiDailyQuota' ? true : undefined
+                }
                 disabled={formSaving}
               />
               <p className="text-[11px] text-muted-foreground">
@@ -644,14 +806,26 @@ export function TeacherClassesClient({
 
             <div className="space-y-1.5">
               <Label htmlFor="class-join-code">
-                {t('classes.fieldJoinCode')}
+                {formMode === 'edit'
+                  ? t('classes.fieldJoinCodeEdit')
+                  : t('classes.fieldJoinCode')}
               </Label>
               <Input
                 id="class-join-code"
                 name="joinCode"
                 value={joinCode}
-                onChange={(event) => setJoinCode(event.target.value)}
-                placeholder={t('classes.fieldJoinCodePlaceholder')}
+                onChange={(event) => {
+                  setJoinCode(event.target.value);
+                  if (invalidField === 'joinCode') {
+                    setInvalidField(null);
+                  }
+                }}
+                placeholder={
+                  formMode === 'edit'
+                    ? t('classes.fieldJoinCodeEditPlaceholder')
+                    : t('classes.fieldJoinCodePlaceholder')
+                }
+                aria-invalid={invalidField === 'joinCode' ? true : undefined}
                 disabled={formSaving}
               />
               <p className="text-[11px] text-muted-foreground">
@@ -674,8 +848,10 @@ export function TeacherClassesClient({
             </div>
 
             {formMode === 'create' && availableTeachers.length > 0 && (
-              <div className="space-y-2 md:col-span-2">
-                <Label>{t('classes.fieldTeachers')}</Label>
+              <fieldset className="space-y-2 md:col-span-2">
+                <legend className="text-sm font-medium leading-none text-foreground">
+                  {t('classes.fieldTeachers')}
+                </legend>
                 <div className="flex flex-wrap gap-2">
                   {availableTeachers.map((teacher) => {
                     const checked = selectedTeacherIds.includes(teacher.id);
@@ -692,11 +868,16 @@ export function TeacherClassesClient({
                           className="h-3.5 w-3.5 rounded border-border accent-primary"
                         />
                         <span>{teacher.name}</span>
+                        <span className="text-muted-foreground">
+                          {teacher.username
+                            ? `@${teacher.username}`
+                            : `(${teacher.email})`}
+                        </span>
                       </label>
                     );
                   })}
                 </div>
-              </div>
+              </fieldset>
             )}
 
             <div className="flex items-center gap-3 md:col-span-2">
@@ -762,7 +943,7 @@ export function TeacherClassesClient({
           </select>
 
           <select
-            aria-label={t('classes.filterStatusAll')}
+            aria-label={t('classes.filterStatusLabel')}
             value={statusFilter}
             onChange={(event) =>
               setStatusFilter(event.target.value as StatusFilter)
@@ -795,7 +976,11 @@ export function TeacherClassesClient({
           }
           action={
             canManage ? (
-              <Button type="button" onClick={openCreateForm}>
+              <Button
+                type="button"
+                disabled={formSaving}
+                onClick={openCreateForm}
+              >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 {t('classes.createButton')}
               </Button>
@@ -818,12 +1003,19 @@ export function TeacherClassesClient({
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {filteredClasses.map((item) => {
-            const isBusy = busyClassId === item.id;
+            const busyAction = busyActionByClass[item.id];
+            const isBusy = Boolean(busyAction) || formSaving;
+            const isRotating = busyAction === 'rotate';
             const assignedIds = new Set(item.teachers.map((tr) => tr.id));
             const unassignedTeachers = availableTeachers.filter(
               (tr) => !assignedIds.has(tr.id),
             );
-            const selectedPendingTeacher = pendingTeacherByClass[item.id] ?? '';
+            const rawPending = pendingTeacherByClass[item.id] ?? '';
+            const selectedPendingTeacher = unassignedTeachers.some(
+              (tr) => tr.id === rawPending,
+            )
+              ? rawPending
+              : '';
 
             return (
               <article
@@ -919,7 +1111,7 @@ export function TeacherClassesClient({
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
-                          {isBusy
+                          {isRotating
                             ? t('classes.rotatingJoinCode')
                             : t('classes.rotateJoinCode')}
                         </Button>
@@ -1005,7 +1197,9 @@ export function TeacherClassesClient({
                           variant="outline"
                           size="sm"
                           disabled={isBusy || !selectedPendingTeacher}
-                          onClick={() => handleAssignTeacher(item.id)}
+                          onClick={() =>
+                            handleAssignTeacher(item.id, selectedPendingTeacher)
+                          }
                           data-testid={`assign-teacher-submit-${item.id}`}
                         >
                           <UserPlus
