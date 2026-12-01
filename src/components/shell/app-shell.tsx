@@ -59,7 +59,7 @@ export function AppShell({
     <div className="flex min-h-screen w-full overflow-x-clip bg-background text-foreground">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground print:hidden"
       >
         {t('shell.skipToContent')}
       </a>
@@ -78,8 +78,8 @@ export function AppShell({
           user={user}
           onOpenMobileMenu={() => setMobileOpen(true)}
         />
-        <main id="main-content" className="flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto w-full max-w-6xl">{children}</div>
+        <main id="main-content" className="flex-1 p-4 sm:p-6 lg:p-8 print:p-0">
+          <div className="mx-auto w-full max-w-6xl print:max-w-none">{children}</div>
         </main>
       </div>
     </div>

@@ -108,7 +108,7 @@ export function AppSidebar({
         data-testid="desktop-sidebar"
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn(
-          'hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 border-r border-border bg-surface transition-[width] duration-200',
+          'hidden print:hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 border-r border-border bg-surface transition-[width] duration-200',
           collapsed ? 'lg:w-16' : 'lg:w-64',
         )}
       >
@@ -160,7 +160,7 @@ export function AppSidebar({
       {/* Mobile Drawer + Backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex lg:hidden"
+          className="fixed inset-0 z-50 flex lg:hidden print:hidden"
           role="dialog"
           aria-modal="true"
           aria-label={t('brand.name')}

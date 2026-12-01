@@ -78,3 +78,49 @@ body {
   font-family: 'Inter', 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   overflow-x: clip;
 }
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    overflow: visible !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .dark,
+  .dark body {
+    --background: #ffffff;
+    --surface: #ffffff;
+    --surface-subtle: #f5f3ff;
+    --foreground: #111827;
+    --muted-foreground: #4b5563;
+    --border: #d1d5db;
+    --primary: #5b21b6;
+  }
+
+  [data-testid='desktop-sidebar'],
+  [data-testid='mobile-drawer'],
+  header.sticky {
+    display: none !important;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  section,
+  article {
+    box-shadow: none !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
