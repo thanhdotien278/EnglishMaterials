@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Course Hub & Seed Hardening (Story 1.4):** Extracted legacy course resources into `src/lib/courses/legacy-resources.ts`, wrapped `seedCourses` in a database transaction with symlink-safe CLI execution (`tsx` devDependency), and expanded test coverage for `/courses`, `/`, and course catalog queries.
 
+### Fixed
+- Removed local machine absolute path references from `docs/implementation-plan.md`.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
