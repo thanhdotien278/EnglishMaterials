@@ -10,7 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "legacy:import": "tsx scripts/import-legacy-results.ts"
   },
   "dependencies": {
     "better-auth": "^1.7.29",
