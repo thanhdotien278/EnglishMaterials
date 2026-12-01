@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getDb, getPool } from '@/db';
 import {
@@ -57,7 +58,7 @@ export function parseLegacyImportCliArgs(
 
     if (token === '--input') {
       const value = argv[i + 1];
-      if (!value || value.startsWith('--')) {
+      if (!value || value.startsWith('-')) {
         throw new LegacyImportError(
           'INVALID_ARGS',
           'Flag --input requires a file or directory path.',
@@ -80,8 +81,14 @@ export function parseLegacyImportCliArgs(
     }
 
     if (token === '--manifest') {
+      if (args.manifestPath !== undefined) {
+        throw new LegacyImportError(
+          'INVALID_ARGS',
+          'Flag --manifest may only be specified once.',
+        );
+      }
       const value = argv[i + 1];
-      if (!value || value.startsWith('--')) {
+      if (!value || value.startsWith('-')) {
         throw new LegacyImportError(
           'INVALID_ARGS',
           'Flag --manifest requires a JSON file path.',
@@ -92,6 +99,12 @@ export function parseLegacyImportCliArgs(
       continue;
     }
     if (token.startsWith('--manifest=')) {
+      if (args.manifestPath !== undefined) {
+        throw new LegacyImportError(
+          'INVALID_ARGS',
+          'Flag --manifest may only be specified once.',
+        );
+      }
       const value = token.slice('--manifest='.length);
       if (!value) {
         throw new LegacyImportError(
@@ -104,8 +117,14 @@ export function parseLegacyImportCliArgs(
     }
 
     if (token === '--base-dir') {
+      if (args.baseDir !== undefined) {
+        throw new LegacyImportError(
+          'INVALID_ARGS',
+          'Flag --base-dir may only be specified once.',
+        );
+      }
       const value = argv[i + 1];
-      if (!value || value.startsWith('--')) {
+      if (!value || value.startsWith('-')) {
         throw new LegacyImportError(
           'INVALID_ARGS',
           'Flag --base-dir requires a directory path.',
@@ -116,6 +135,12 @@ export function parseLegacyImportCliArgs(
       continue;
     }
     if (token.startsWith('--base-dir=')) {
+      if (args.baseDir !== undefined) {
+        throw new LegacyImportError(
+          'INVALID_ARGS',
+          'Flag --base-dir may only be specified once.',
+        );
+      }
       const value = token.slice('--base-dir='.length);
       if (!value) {
         throw new LegacyImportError(
@@ -188,14 +213,28 @@ export async function runLegacyImportCli(
     return 1;
   }
 
-  const db =
-    io.db !== undefined ? io.db : parsedArgs.dryRun ? null : getDb();
+  const cwd = io.cwd ?? process.cwd();
+  const allowedBaseDir = parsedArgs.baseDir
+    ? path.resolve(cwd, parsedArgs.baseDir)
+    : cwd;
+
+  let initializedPool = false;
+  let db: LegacyImporterDb | null;
+  if (io.db !== undefined) {
+    db = io.db;
+  } else if (parsedArgs.dryRun) {
+    db = null;
+  } else {
+    db = getDb();
+    initializedPool = db !== null;
+  }
 
   try {
     const result = await importLegacyFiles({
       inputs: parsedArgs.inputs,
       manifestPath: parsedArgs.manifestPath,
-      allowedBaseDir: parsedArgs.baseDir ?? io.cwd ?? process.cwd(),
+      allowedBaseDir,
+      resolveFromDir: cwd,
       dryRun: parsedArgs.dryRun,
       db,
       now: io.now,
@@ -219,6 +258,10 @@ export async function runLegacyImportCli(
       `[legacy:import] Unexpected error: ${error instanceof Error ? error.message : String(error)}`,
     );
     return 1;
+  } finally {
+    if (initializedPool) {
+      await getPool()?.end().catch(() => {});
+    }
   }
 }
 
@@ -242,12 +285,8 @@ async function main() {
     process.loadEnvFile?.();
   } catch {}
 
-  try {
-    const exitCode = await runLegacyImportCli(process.argv.slice(2));
-    process.exitCode = exitCode;
-  } finally {
-    await getPool()?.end().catch(() => {});
-  }
+  const exitCode = await runLegacyImportCli(process.argv.slice(2));
+  process.exitCode = exitCode;
 }
 
 if (isExecutedAsCli()) {

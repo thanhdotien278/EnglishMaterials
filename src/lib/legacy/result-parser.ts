@@ -122,6 +122,7 @@ const DROPPED_RAW_ELEMENTS = new Set([
   'iframe',
   'object',
   'embed',
+  'svg',
 ]);
 
 const BLOCK_ELEMENTS = new Set([
@@ -265,6 +266,7 @@ const CRITERION_ALIASES: Record<RubricCode, Record<string, string>> = {
   },
   sentence: {
     task_accuracy: 'task_accuracy',
+    task_meaning: 'task_accuracy',
     task: 'task_accuracy',
     meaning: 'task_accuracy',
     accuracy: 'task_accuracy',
@@ -284,6 +286,9 @@ const CRITERION_ALIASES: Record<RubricCode, Record<string, string>> = {
     voc: 'lexical_precision',
     tu_vung: 'lexical_precision',
     grammar_mechanics: 'grammar_mechanics',
+    grammar_accuracy: 'grammar_mechanics',
+    grammatical_accuracy: 'grammar_mechanics',
+    grammatical: 'grammar_mechanics',
     grammar: 'grammar_mechanics',
     mechanics: 'grammar_mechanics',
     spelling: 'grammar_mechanics',
@@ -330,23 +335,28 @@ const CRITERION_ALIASES: Record<RubricCode, Record<string, string>> = {
     argumentation: 'task_response',
     content: 'task_response',
     tr: 'task_response',
+    dap_ung_de: 'task_response',
     coherence_cohesion: 'coherence_cohesion',
     coherence: 'coherence_cohesion',
     cohesion: 'coherence_cohesion',
     organization: 'coherence_cohesion',
     cc: 'coherence_cohesion',
     coh: 'coherence_cohesion',
+    bo_cuc: 'coherence_cohesion',
+    mach_lac: 'coherence_cohesion',
     lexical_resource: 'lexical_resource',
     lexical: 'lexical_resource',
     vocabulary: 'lexical_resource',
     vocab: 'lexical_resource',
     lr: 'lexical_resource',
     voc: 'lexical_resource',
+    tu_vung: 'lexical_resource',
     grammar_accuracy: 'grammar_accuracy',
     grammar: 'grammar_accuracy',
     grammatical: 'grammar_accuracy',
     gra: 'grammar_accuracy',
     gr: 'grammar_accuracy',
+    ngu_phap: 'grammar_accuracy',
   },
 };
 
@@ -385,6 +395,21 @@ function stripNullAndControlChars(value: string): string {
       (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
       code === 0x7f
     ) {
+      continue;
+    }
+    // Preserve well-formed UTF-16 surrogate pairs, drop lone surrogates
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < value.length) {
+        const next = value.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += value[i] + value[i + 1];
+          i += 1;
+          continue;
+        }
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
       continue;
     }
     out += value[i];
@@ -553,7 +578,15 @@ function parseHtmlSafe(html: string): {
       continue;
     }
 
-    // Declaration / DOCTYPE / CDATA <! ... > or processing instruction <? ... >
+    // CDATA <![CDATA[ ... ]]>
+    if (html.startsWith('<![CDATA[', lt)) {
+      const endCdata = html.indexOf(']]>', lt + 9);
+      i = endCdata === -1 ? len : endCdata + 3;
+      textStart = i;
+      continue;
+    }
+
+    // Declaration / DOCTYPE <! ... > or processing instruction <? ... >
     if (lt + 1 < len && (html[lt + 1] === '!' || html[lt + 1] === '?')) {
       const gt = html.indexOf('>', lt + 2);
       i = gt === -1 ? len : gt + 1;
@@ -649,7 +682,12 @@ function parseHtmlSafe(html: string): {
           }
         } else {
           const valStart = j;
-          while (j < len && !isAsciiWhitespace(html[j]) && html[j] !== '>') {
+          while (
+            j < len &&
+            !isAsciiWhitespace(html[j]) &&
+            html[j] !== '>' &&
+            !(html[j] === '/' && html[j + 1] === '>')
+          ) {
             j += 1;
           }
           attrValue = html.slice(valStart, j);
@@ -686,10 +724,8 @@ function parseHtmlSafe(html: string): {
       const closeStart = findClosingRawTag(i, tag);
       const rawInner = closeStart === -1 ? html.slice(i) : html.slice(i, closeStart);
 
-      if (
-        tag === 'script' &&
-        (attrs.type ?? '').trim().toLowerCase() === 'application/json'
-      ) {
+      const scriptMime = (attrs.type ?? '').split(';', 1)[0].trim().toLowerCase();
+      if (tag === 'script' && scriptMime === 'application/json') {
         jsonScripts.push({
           id: attrs.id ?? '',
           raw: stripNullAndControlChars(rawInner),
@@ -1142,8 +1178,11 @@ function resolveCriterionKey(rubric: RubricDefinition, rawKeyOrLabel: string): s
   }
 
   if (aliasMap) {
-    for (const [alias, canonicalKey] of Object.entries(aliasMap)) {
-      if (normalized.includes(alias) && alias.length >= 4) {
+    const sortedAliases = Object.entries(aliasMap).sort(
+      ([a], [b]) => b.length - a.length,
+    );
+    for (const [alias, canonicalKey] of sortedAliases) {
+      if (alias.length >= 4 && normalized.includes(alias)) {
         return canonicalKey;
       }
     }
@@ -1157,27 +1196,48 @@ function parseLocaleNumber(raw: string): number | null {
   if (!cleaned) {
     return null;
   }
-  const match = cleaned.match(/^-?\d+(?:\.\d+)?/);
-  if (!match) {
+  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) {
     return null;
   }
-  const num = Number(match[0]);
+  const num = Number(cleaned);
   return Number.isFinite(num) ? num : null;
 }
 
-function parseScoreFraction(raw: string): { score: number | null; max: number | null } {
+function parseScoreFraction(
+  raw: string,
+  allowEmbedded = false,
+): { score: number | null; max: number | null } {
   const trimmed = raw.trim();
   if (!trimmed) {
     return { score: null, max: null };
   }
   const slashIdx = trimmed.indexOf('/');
-  if (slashIdx !== -1) {
+  if (slashIdx !== -1 && !allowEmbedded) {
     return {
       score: parseLocaleNumber(trimmed.slice(0, slashIdx)),
       max: parseLocaleNumber(trimmed.slice(slashIdx + 1)),
     };
   }
-  return { score: parseLocaleNumber(trimmed), max: null };
+  const direct = parseLocaleNumber(trimmed);
+  if (direct !== null) {
+    return { score: direct, max: null };
+  }
+  if (allowEmbedded) {
+    const fractionMatch = trimmed.match(
+      /(-?\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)/,
+    );
+    if (fractionMatch) {
+      return {
+        score: parseLocaleNumber(fractionMatch[1]),
+        max: parseLocaleNumber(fractionMatch[2]),
+      };
+    }
+    const numberMatch = trimmed.match(/(-?\d+(?:[.,]\d+)?)(?!\S)/);
+    if (numberMatch) {
+      return { score: parseLocaleNumber(numberMatch[1]), max: null };
+    }
+  }
+  return { score: null, max: null };
 }
 
 function detectRubricCodeFromHints(hints: readonly string[]): RubricCode | null {
@@ -1241,12 +1301,43 @@ function detectClassCodeFromHints(hints: readonly string[]): string | null {
   return null;
 }
 
-function parseOptionalIsoDate(raw: string | undefined): string | null {
+const ISO_DATE_PREFIX_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+export function parseOptionalIsoDate(raw: string | undefined): string | null {
   if (!raw || !raw.trim()) {
     return null;
   }
   const trimmed = raw.trim();
-  const parsed = new Date(trimmed);
+  const match = trimmed.match(ISO_DATE_PREFIX_REGEX);
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  // Verify calendar validity (reject e.g. 2025-02-31 silent rollover)
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  const normalizedIso =
+    match[4] === undefined
+      ? `${match[1]}-${match[2]}-${match[3]}T00:00:00.000Z`
+      : trimmed.includes(' ')
+        ? trimmed.replace(' ', 'T')
+        : trimmed;
+  const parsed = new Date(normalizedIso);
   if (Number.isNaN(parsed.getTime())) {
     return null;
   }
@@ -1323,6 +1414,27 @@ function buildFinalAnnotations(
   return validated.inlineAnnotations;
 }
 
+const FORBIDDEN_RECORD_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+function readStringField(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function sanitizePlainTextPreservingNewlines(input: string): string {
+  if (!input) {
+    return '';
+  }
+  // If string looks like it contains HTML tags, strip them safely; otherwise preserve exact plain-text newlines
+  if (/<[a-zA-Z!/]/.test(input)) {
+    return stripHtmlToPlainText(input);
+  }
+  return stripNullAndControlChars(input).replace(/\r\n?/g, '\n').trim();
+}
+
 function parseJsonBatchStudents(
   payload: Record<string, unknown>,
   rubric: RubricDefinition,
@@ -1355,10 +1467,13 @@ function parseJsonBatchStudents(
     }
 
     const record = item as Record<string, unknown>;
-    const rawStudentCode = String(
-      record.studentCode ?? record.student_code ?? record.code ?? '',
+    const rawStudentCode =
+      readStringField(record.studentCode) ||
+      readStringField(record.student_code) ||
+      readStringField(record.code);
+    const studentCode = normalizeStudentCodeInClass(
+      sanitizeInlineField(rawStudentCode),
     );
-    const studentCode = normalizeStudentCodeInClass(sanitizeInlineField(rawStudentCode));
 
     if (!studentCode || !STUDENT_CODE_IN_CLASS_REGEX.test(studentCode)) {
       errors.push({
@@ -1379,9 +1494,10 @@ function parseJsonBatchStudents(
     }
     seenStudentCodes.add(studentCode);
 
-    const rawName = String(
-      record.fullName ?? record.full_name ?? record.name ?? '',
-    );
+    const rawName =
+      readStringField(record.fullName) ||
+      readStringField(record.full_name) ||
+      readStringField(record.name);
     const fullName = sanitizeInlineField(rawName);
     if (!fullName) {
       errors.push({
@@ -1415,6 +1531,17 @@ function parseJsonBatchStudents(
     let rawAnnotations: RawExtractedAnnotation[] = [];
     const sections: Record<string, string> = {};
 
+    const addSection = (rawKey: string, rawVal: string) => {
+      const cleanKey = sanitizeInlineField(rawKey);
+      if (!cleanKey || FORBIDDEN_RECORD_KEYS.has(cleanKey)) {
+        return;
+      }
+      const cleanVal = sanitizePlainTextPreservingNewlines(rawVal);
+      if (cleanVal) {
+        sections[cleanKey] = cleanVal;
+      }
+    };
+
     const htmlCandidate =
       typeof record.essayHtml === 'string'
         ? record.essayHtml
@@ -1430,7 +1557,7 @@ function parseJsonBatchStudents(
       plainText = extracted.text;
       rawAnnotations = extracted.rawAnnotations;
     } else if (typeof record.content === 'string') {
-      plainText = stripHtmlToPlainText(record.content);
+      plainText = sanitizePlainTextPreservingNewlines(record.content);
     } else if (
       record.content &&
       typeof record.content === 'object' &&
@@ -1438,7 +1565,7 @@ function parseJsonBatchStudents(
     ) {
       const contentObj = record.content as Record<string, unknown>;
       if (typeof contentObj.text === 'string') {
-        plainText = stripHtmlToPlainText(contentObj.text);
+        plainText = sanitizePlainTextPreservingNewlines(contentObj.text);
       }
       if (
         contentObj.sections &&
@@ -1449,7 +1576,7 @@ function parseJsonBatchStudents(
           contentObj.sections as Record<string, unknown>,
         )) {
           if (typeof v === 'string') {
-            sections[sanitizeInlineField(k)] = stripHtmlToPlainText(v);
+            addSection(k, v);
           }
         }
       }
@@ -1464,7 +1591,7 @@ function parseJsonBatchStudents(
         record.sections as Record<string, unknown>,
       )) {
         if (typeof v === 'string') {
-          sections[sanitizeInlineField(k)] = stripHtmlToPlainText(v);
+          addSection(k, v);
         }
       }
     }
@@ -1495,21 +1622,24 @@ function parseJsonBatchStudents(
       Array.isArray(record.inlineAnnotations) ||
       Array.isArray(record.inline_annotations)
     ) {
-      const rawList = (record.inlineAnnotations ??
-        record.inline_annotations) as unknown[];
+      const rawList = Array.isArray(record.inlineAnnotations)
+        ? record.inlineAnnotations
+        : (record.inline_annotations as unknown[]);
       const sanitizedAnns = rawList.map((ann, annIdx) => {
         if (!ann || typeof ann !== 'object' || Array.isArray(ann)) {
           return ann;
         }
         const a = ann as Record<string, unknown>;
         return {
-          id: sanitizeInlineField(String(a.id ?? `ann-${annIdx + 1}`)),
+          id: sanitizeInlineField(readStringField(a.id) || `ann-${annIdx + 1}`),
           start: a.start,
           end: a.end,
           quote: typeof a.quote === 'string' ? a.quote : '',
-          errorCode: normalizeErrorCode(String(a.errorCode ?? a.error_code ?? '')),
-          comment: sanitizeInlineField(String(a.comment ?? '')),
-          suggestion: sanitizeInlineField(String(a.suggestion ?? '')),
+          errorCode: normalizeErrorCode(
+            readStringField(a.errorCode) || readStringField(a.error_code),
+          ),
+          comment: sanitizeInlineField(readStringField(a.comment)),
+          suggestion: sanitizeInlineField(readStringField(a.suggestion)),
         };
       });
       const validated = validateInlineAnnotations(sanitizedAnns, {
@@ -1536,29 +1666,30 @@ function parseJsonBatchStudents(
       for (const c of criteriaRaw) {
         if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
         const cr = c as Record<string, unknown>;
-        const keyCandidate = String(cr.key ?? cr.label ?? '');
+        const keyCandidate =
+          readStringField(cr.key) || readStringField(cr.label);
         const resolvedKey = resolveCriterionKey(rubric, keyCandidate);
         const rubricCriterion = rubric.criteria.find((rc) => rc.key === resolvedKey);
         const scoreVal =
           typeof cr.score === 'number'
             ? cr.score
-            : parseLocaleNumber(String(cr.score ?? ''));
+            : parseLocaleNumber(readStringField(cr.score));
         const maxVal =
           typeof cr.max === 'number'
             ? cr.max
-            : cr.max !== undefined
-              ? parseLocaleNumber(String(cr.max))
+            : typeof cr.max === 'string'
+              ? parseLocaleNumber(cr.max)
               : rubricCriterion?.max ?? null;
 
         mappedCriteria.push({
           key: resolvedKey ?? sanitizeInlineField(keyCandidate),
           label:
-            sanitizeInlineField(String(cr.label ?? '')) ||
+            sanitizeInlineField(readStringField(cr.label)) ||
             rubricCriterion?.label ||
             keyCandidate,
           score: scoreVal ?? Number.NaN,
           max: maxVal ?? Number.NaN,
-          comment: sanitizeInlineField(String(cr.comment ?? '')),
+          comment: sanitizeInlineField(readStringField(cr.comment)),
         });
       }
     } else if (criteriaRaw && typeof criteriaRaw === 'object') {
@@ -1566,7 +1697,7 @@ function parseJsonBatchStudents(
         const resolvedKey = resolveCriterionKey(rubric, k);
         const rubricCriterion = rubric.criteria.find((rc) => rc.key === resolvedKey);
         const scoreVal =
-          typeof v === 'number' ? v : parseLocaleNumber(String(v ?? ''));
+          typeof v === 'number' ? v : parseLocaleNumber(readStringField(v));
         mappedCriteria.push({
           key: resolvedKey ?? sanitizeInlineField(k),
           label: rubricCriterion?.label ?? sanitizeInlineField(k),
@@ -1594,11 +1725,13 @@ function parseJsonBatchStudents(
       ...(Object.keys(sections).length > 0 ? { sections } : {}),
     };
 
-    const modelRewrite = stripHtmlToPlainText(
-      String(record.modelRewrite ?? record.model_rewrite ?? ''),
+    const modelRewrite = sanitizePlainTextPreservingNewlines(
+      readStringField(record.modelRewrite) || readStringField(record.model_rewrite),
     );
-    const overallFeedback = stripHtmlToPlainText(
-      String(record.overallFeedback ?? record.overall_feedback ?? record.feedback ?? ''),
+    const overallFeedback = sanitizePlainTextPreservingNewlines(
+      readStringField(record.overallFeedback) ||
+        readStringField(record.overall_feedback) ||
+        readStringField(record.feedback),
     );
 
     entries.push({
@@ -1627,13 +1760,16 @@ function extractHtmlStudentContent(card: HtmlElementNode): {
 } {
   const sections: Record<string, string> = {};
 
-  // Check for explicit Sentence Upgrade stages or VSTEP Task 1 parts
-  const stageNodes = findElements(
+  // Check for explicit Sentence Upgrade stages or VSTEP Task 1 parts (top-level only to avoid nested duplication)
+  const allStageNodes = findElements(
     card,
     (el) =>
       el.attrs['data-stage'] !== undefined ||
       el.attrs['data-part'] !== undefined ||
       hasClass(el, 'sentence-stage'),
+  );
+  const stageNodes = allStageNodes.filter(
+    (node) => !allStageNodes.some((other) => other !== node && containsNode(other, node)),
   );
 
   for (const stageNode of stageNodes) {
@@ -1643,7 +1779,7 @@ function extractHtmlStudentContent(card: HtmlElementNode): {
         stageNode.attrs['data-label'] ||
         '',
     );
-    if (stageKey) {
+    if (stageKey && !FORBIDDEN_RECORD_KEYS.has(stageKey)) {
       const stageText = extractTextAndAnnotationsFromNode(stageNode).text.trim();
       if (stageText) {
         sections[stageKey] = stageText;
@@ -1745,7 +1881,9 @@ function extractHtmlCriteriaScores(
       const scoreText = extractTextFromFirstMatching(node, (el) =>
         hasAnyClass(el, ['criterion-score', 'score-value']),
       );
-      const parsed = parseScoreFraction(scoreText || extractTextAndAnnotationsFromNode(node).text);
+      const parsed = scoreText
+        ? parseScoreFraction(scoreText, false)
+        : parseScoreFraction(extractTextAndAnnotationsFromNode(node).text, true);
       score = parsed.score;
       if (max === null && parsed.max !== null) {
         max = parsed.max;
@@ -1847,17 +1985,23 @@ function parseHtmlCardStudents(
     seenStudentCodes.add(studentCode);
 
     const rawFullName =
-      card.attrs['data-student-name'] ||
-      extractTextFromFirstMatching(
-        card,
-        (el) =>
-          el.attrs['data-field'] === 'student-name' ||
-          hasClass(el, 'student-name') ||
-          el.tag === 'h2' ||
-          el.tag === 'h3',
+      sanitizeInlineField(card.attrs['data-student-name'] ?? '') ||
+      sanitizeInlineField(
+        extractTextFromFirstMatching(
+          card,
+          (el) =>
+            el.attrs['data-field'] === 'student-name' ||
+            hasClass(el, 'student-name'),
+        ),
+      ) ||
+      sanitizeInlineField(
+        extractTextFromFirstMatching(
+          card,
+          (el) => el.tag === 'h2' || el.tag === 'h3',
+        ),
       );
 
-    const fullName = sanitizeInlineField(rawFullName);
+    const fullName = rawFullName;
     if (!fullName) {
       errors.push({
         code: 'MISSING_STUDENT_NAME',
@@ -2022,7 +2166,7 @@ export function parseLegacyResultHtml(
   // Check for embedded structured JSON payload
   let jsonPayload: Record<string, unknown> | null = null;
   for (const script of jsonScripts) {
-    const trimmed = script.raw.trim();
+    const trimmed = script.raw.replace(/^\uFEFF/, '').trim();
     if (!trimmed) continue;
     try {
       const parsed = JSON.parse(trimmed) as unknown;
@@ -2052,9 +2196,11 @@ export function parseLegacyResultHtml(
       (el) =>
         el.attrs['data-legacy-ref'] !== undefined ||
         el.attrs['data-class-code'] !== undefined ||
-        el.tag === 'main' ||
-        el.tag === 'body',
-    ) ?? root;
+        el.attrs['data-rubric-code'] !== undefined,
+    ) ??
+    findFirstElement(root, (el) => el.tag === 'main') ??
+    findFirstElement(root, (el) => el.tag === 'body') ??
+    root;
 
   const titleFromDom =
     extractTextFromFirstMatching(root, (el) => el.tag === 'h1') ||
@@ -2207,16 +2353,14 @@ export function parseLegacyResultHtml(
       '',
   );
 
-  const className = sanitizeInlineField(
-    options.className ||
-      (typeof jsonPayload?.className === 'string'
-        ? jsonPayload.className
-        : typeof jsonPayload?.class_name === 'string'
-          ? jsonPayload.class_name
-          : '') ||
-      meta['class-name'] ||
-      defaultClassNameForCode(classCode),
-  );
+  const className =
+    sanitizeInlineField(options.className ?? '') ||
+    sanitizeInlineField(
+      readStringField(jsonPayload?.className) ||
+        readStringField(jsonPayload?.class_name),
+    ) ||
+    sanitizeInlineField(meta['class-name'] ?? '') ||
+    defaultClassNameForCode(classCode);
 
   const timeEl = findFirstElement(root, (el) => el.tag === 'time' && Boolean(el.attrs.datetime));
   const rawBatchDate =

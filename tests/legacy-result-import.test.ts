@@ -1,5 +1,6 @@
 // @vitest-environment node
 import {
+  mkdirSync,
   mkdtempSync,
   rmSync,
   symlinkSync,
@@ -43,6 +44,7 @@ import {
   MAX_LEGACY_HTML_BYTES,
   normalizeLegacyClassCode,
   parseLegacyResultHtml,
+  parseOptionalIsoDate,
   stripHtmlToPlainText,
 } from '@/lib/legacy/result-parser';
 import {
@@ -249,7 +251,47 @@ function extractEqFilters(expr: unknown): Record<string, unknown> {
   return filters;
 }
 
-function createPgMockDb(): { db: LegacyImporterDb; store: InMemoryStore } {
+function reorderPgJsonb(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(reorderPgJsonb);
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    // PostgreSQL jsonb orders keys by byte length ascending, then lexicographically
+    const keys = Object.keys(value as Record<string, unknown>).sort((a, b) =>
+      a.length !== b.length ? a.length - b.length : a < b ? -1 : a > b ? 1 : 0,
+    );
+    for (const k of keys) {
+      out[k] = reorderPgJsonb((value as Record<string, unknown>)[k]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function normalizeRowForPgJsonb(tableName: TableName, row: TableRow): TableRow {
+  const copy = { ...row };
+  if (tableName === 'assignments' && 'promptConfig' in copy) {
+    copy.promptConfig = reorderPgJsonb(copy.promptConfig);
+  }
+  if (tableName === 'submissions' && 'content' in copy) {
+    copy.content = reorderPgJsonb(copy.content);
+  }
+  if (tableName === 'grades') {
+    if ('criteriaScores' in copy) {
+      copy.criteriaScores = reorderPgJsonb(copy.criteriaScores);
+    }
+    if ('inlineAnnotations' in copy) {
+      copy.inlineAnnotations = reorderPgJsonb(copy.inlineAnnotations);
+    }
+  }
+  return copy;
+}
+
+function createPgMockDb(options?: {
+  injectJoinCodeCollisions?: number;
+  failOnSubmissionInsertNumber?: number;
+}): { db: LegacyImporterDb; store: InMemoryStore } {
   const store: InMemoryStore = {
     courses: CANONICAL_COURSES.map((c) => ({ ...c })),
     rubrics: CANONICAL_RUBRICS.map((r) => ({
@@ -264,6 +306,8 @@ function createPgMockDb(): { db: LegacyImporterDb; store: InMemoryStore } {
     submissions: [],
     grades: [],
   };
+  let remainingJoinCodeCollisions = options?.injectJoinCodeCollisions ?? 0;
+  let submissionInserts = 0;
 
   const makePgUniqueError = (constraint: string) => {
     const err = new Error(`duplicate key value violates unique constraint "${constraint}"`) as Error & {
@@ -445,71 +489,130 @@ function createPgMockDb(): { db: LegacyImporterDb; store: InMemoryStore } {
     grades: src.grades.map((r) => ({ ...r })),
   });
 
-  const db: LegacyImporterDb = {
-    transaction: (async (callback: (tx: unknown) => Promise<unknown>) => {
-      const draft = cloneStore(store);
+  const createTxRunner = (draftRef: { current: InMemoryStore }) => {
+    let aborted = false;
 
-      const tx = {
-        select: () => ({
-          from: (table: unknown) => {
-            const tableName = TABLE_MAP.get(table);
-            if (!tableName) throw new Error('Unknown table in mock select');
-            return {
-              where: (expr: unknown) => {
-                const filters = extractEqFilters(expr);
-                const matched = draft[tableName].filter((row) =>
-                  Object.entries(filters).every(([k, v]) => row[k] === v),
-                );
-                return {
-                  limit: async (n: number) => matched.slice(0, n),
-                };
-              },
-            };
-          },
-        }),
-        insert: (table: unknown) => {
+    const assertNotAborted = () => {
+      if (aborted) {
+        const err = new Error(
+          'current transaction is aborted, commands ignored until end of transaction block',
+        ) as Error & { code: string };
+        err.code = '25P02';
+        throw err;
+      }
+    };
+
+    const tx = {
+      transaction: async (spCallback: (sp: unknown) => Promise<unknown>) => {
+        assertNotAborted();
+        const savepointSnapshot = cloneStore(draftRef.current);
+        const spRunner = createTxRunner(draftRef);
+        try {
+          return await spCallback(spRunner);
+        } catch (err) {
+          // SAVEPOINT rollback restores state without aborting outer transaction
+          draftRef.current = savepointSnapshot;
+          throw err;
+        }
+      },
+      select: () => ({
+        from: (table: unknown) => {
           const tableName = TABLE_MAP.get(table);
-          if (!tableName) throw new Error('Unknown table in mock insert');
+          if (!tableName) throw new Error('Unknown table in mock select');
           return {
-            values: async (row: TableRow) => {
-              enforceTableConstraints(tableName, draft, row);
-              draft[tableName].push({ ...row });
+            where: (expr: unknown) => {
+              assertNotAborted();
+              const filters = extractEqFilters(expr);
+              const matched = draftRef.current[tableName].filter((row) =>
+                Object.entries(filters).every(([k, v]) => row[k] === v),
+              );
+              return {
+                limit: async (n: number) => matched.slice(0, n),
+              };
             },
           };
         },
-        update: (table: unknown) => {
-          const tableName = TABLE_MAP.get(table);
-          if (!tableName) throw new Error('Unknown table in mock update');
-          return {
-            set: (patch: TableRow) => ({
-              where: async (expr: unknown) => {
+      }),
+      insert: (table: unknown) => {
+        const tableName = TABLE_MAP.get(table);
+        if (!tableName) throw new Error('Unknown table in mock insert');
+        return {
+          values: async (row: TableRow) => {
+            assertNotAborted();
+            try {
+              if (tableName === 'classes' && remainingJoinCodeCollisions > 0) {
+                remainingJoinCodeCollisions -= 1;
+                throw makePgUniqueError('classes_join_code_unique');
+              }
+              if (tableName === 'submissions') {
+                submissionInserts += 1;
+                if (
+                  options?.failOnSubmissionInsertNumber !== undefined &&
+                  submissionInserts === options.failOnSubmissionInsertNumber
+                ) {
+                  throw new Error('Injected mid-batch submission write failure');
+                }
+              }
+              enforceTableConstraints(tableName, draftRef.current, row);
+              draftRef.current[tableName].push(
+                normalizeRowForPgJsonb(tableName, row),
+              );
+            } catch (err) {
+              aborted = true;
+              throw err;
+            }
+          },
+        };
+      },
+      update: (table: unknown) => {
+        const tableName = TABLE_MAP.get(table);
+        if (!tableName) throw new Error('Unknown table in mock update');
+        return {
+          set: (patch: TableRow) => ({
+            where: async (expr: unknown) => {
+              assertNotAborted();
+              try {
                 const filters = extractEqFilters(expr);
-                for (let idx = 0; idx < draft[tableName].length; idx += 1) {
-                  const row = draft[tableName][idx];
+                for (let idx = 0; idx < draftRef.current[tableName].length; idx += 1) {
+                  const row = draftRef.current[tableName][idx];
                   const matches = Object.entries(filters).every(
                     ([k, v]) => row[k] === v,
                   );
                   if (matches) {
-                    const updated = { ...row, ...patch };
+                    const updated = normalizeRowForPgJsonb(tableName, {
+                      ...row,
+                      ...patch,
+                    });
                     enforceTableConstraints(
                       tableName,
-                      draft,
+                      draftRef.current,
                       updated,
                       String(row.id),
                     );
-                    draft[tableName][idx] = updated;
+                    draftRef.current[tableName][idx] = updated;
                   }
                 }
-              },
-            }),
-          };
-        },
-      };
+              } catch (err) {
+                aborted = true;
+                throw err;
+              }
+            },
+          }),
+        };
+      },
+    };
 
+    return tx;
+  };
+
+  const db: LegacyImporterDb = {
+    transaction: (async (callback: (tx: unknown) => Promise<unknown>) => {
+      const draftRef = { current: cloneStore(store) };
+      const tx = createTxRunner(draftRef);
       const result = await callback(tx);
       // Commit draft into live store only when callback succeeds
       (Object.keys(store) as TableName[]).forEach((key) => {
-        store[key] = draft[key];
+        store[key] = draftRef.current[key];
       });
       return result;
     }) as LegacyImporterDb['transaction'],
@@ -870,7 +973,7 @@ describe('Parser security, Unicode offsets, and edge cases', () => {
 // ---------------------------------------------------------------------------
 
 describe('CLI / Importer path traversal and input boundary checks', () => {
-  it('blocks ../ path traversal, symlink escapes, null bytes, URLs, and non-HTML files', () => {
+  it('blocks ../ path traversal, symlink escapes, control chars, URLs, and non-HTML files with exact error codes, while permitting valid ..filename.html', () => {
     const baseDir = createTempWorkspace();
     const outsideDir = createTempWorkspace();
     const outsideFile = path.join(outsideDir, 'secret.html');
@@ -882,28 +985,200 @@ describe('CLI / Importer path traversal and input boundary checks', () => {
     const txtFile = path.join(baseDir, 'notes.txt');
     writeFileSync(txtFile, 'not html', 'utf8');
 
-    expect(() =>
-      resolveSafeLocalPath('../outside.html', baseDir),
-    ).toThrowError(LegacyImportError);
+    // Valid filename starting with ".." inside baseDir must NOT be falsely rejected
+    const doubleDotFile = path.join(baseDir, '..batch.html');
+    writeFileSync(doubleDotFile, CK1_51_PARAGRAPH_HTML, 'utf8');
+    expect(resolveSafeLocalPath('..batch.html', baseDir)).toContain(
+      '..batch.html',
+    );
 
-    expect(() =>
-      resolveSafeLocalPath('escape-link.html', baseDir),
-    ).toThrowError(LegacyImportError);
+    // Symlinked directory ending in .html inside a clean input dir is skipped cleanly
+    const cleanDir = createTempWorkspace();
+    writeFileSync(
+      path.join(cleanDir, '..batch.html'),
+      CK1_51_PARAGRAPH_HTML,
+      'utf8',
+    );
+    const subDir = path.join(cleanDir, 'subdir');
+    mkdirSync(subDir);
+    symlinkSync(subDir, path.join(cleanDir, 'dir-link.html'));
+    const collected = collectLegacyInputSpecs({
+      inputs: ['.'],
+      allowedBaseDir: cleanDir,
+    });
+    expect(collected).toHaveLength(1);
 
-    expect(() =>
-      resolveSafeLocalPath('file\0.html', baseDir),
-    ).toThrowError(LegacyImportError);
+    const expectImportCode = (fn: () => unknown, expectedCode: string) => {
+      try {
+        fn();
+        expect.unreachable(`Expected LegacyImportError(${expectedCode})`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(LegacyImportError);
+        expect((err as LegacyImportError).code).toBe(expectedCode);
+      }
+    };
 
-    expect(() =>
-      resolveSafeLocalPath('https://example.com/result.html', baseDir),
-    ).toThrowError(LegacyImportError);
+    const relativeEscape = path.relative(baseDir, outsideFile);
+    expectImportCode(
+      () => resolveSafeLocalPath(relativeEscape, baseDir),
+      'PATH_TRAVERSAL',
+    );
+    expectImportCode(
+      () => resolveSafeLocalPath('escape-link.html', baseDir),
+      'PATH_TRAVERSAL',
+    );
+    expectImportCode(
+      () => resolveSafeLocalPath('file\0.html', baseDir),
+      'INVALID_PATH',
+    );
+    expectImportCode(
+      () => resolveSafeLocalPath('file\nname.html', baseDir),
+      'INVALID_PATH',
+    );
+    expectImportCode(
+      () => resolveSafeLocalPath('https://example.com/result.html', baseDir),
+      'REMOTE_PATH_FORBIDDEN',
+    );
+    expectImportCode(
+      () =>
+        collectLegacyInputSpecs({
+          inputs: ['notes.txt'],
+          allowedBaseDir: baseDir,
+        }),
+      'INVALID_FILE_TYPE',
+    );
+  });
 
-    expect(() =>
-      collectLegacyInputSpecs({
-        inputs: ['notes.txt'],
-        allowedBaseDir: baseDir,
-      }),
-    ).toThrowError(LegacyImportError);
+  it('handles parser edge cases: <main data-*>, <h2> before .student-name, self-closing unquoted attr, MIME params, BOM, SVG, lone surrogates, multi-stage fallback, Grammar Accuracy, and strict ISO dates', () => {
+    // 1. Multi-stage Sentence Upgrade WITHOUT .essay-content wrapper + nested stage + <main data-*> + <h2> before .student-name + <div data-x=1/> + <svg> + Grammar Accuracy
+    const multiStageHtml = `<!DOCTYPE html>
+    <html>
+    <head><title>Ignored Title</title></head>
+    <body>
+      <svg><title>Icon Title</title><text>SVG Noise</text></svg>
+      <main data-legacy-ref="ch35-multi-stage-fallback" data-class-code="CH35" data-rubric-code="sentence">
+        <h1>CH35 Multi-Stage Sentence Upgrade</h1>
+        <article class="student-result" data-student-code="HV14">
+          <div data-x=1/>
+          <h2>Kết quả chấm bài</h2>
+          <span class="student-name">Hoàng Minh Khôi</span>
+          <div class="sentence-stage" data-stage="stage_1">
+            Students <mark data-code="GR" data-comment="S-V" data-suggestion="study">studies</mark> English.
+            <span data-stage="nested_ignored"></span>
+          </div>
+          <div class="sentence-stage" data-stage="stage_2">
+            University students actively <mark data-code="VOC" data-comment="Word choice" data-suggestion="enhance">upgrade</mark> academic English.
+          </div>
+          <div class="criterion-row" data-criterion="Task Accuracy">Task Accuracy 2.25 / 2.5</div>
+          <div class="criterion-row" data-criterion="Sentence Structure">Sentence Structure 2.0 / 2.5</div>
+          <div class="criterion-row" data-criterion="Lexical Precision">Lexical Precision 2.25 / 2.5</div>
+          <div class="criterion-row" data-criterion="Grammar Accuracy">Grammar Accuracy 2.0 / 2.5</div>
+        </article>
+      </main>
+    </body>
+    </html>`;
+
+    const multi = parseLegacyResultHtml(multiStageHtml);
+    expect(multi.ok).toBe(true);
+    if (multi.ok) {
+      expect(multi.batch.legacyRef).toBe('ch35-multi-stage-fallback');
+      expect(multi.batch.classCode).toBe('CH-35');
+      expect(multi.batch.rubricCode).toBe('sentence');
+      const s = multi.batch.students[0];
+      expect(s.fullName).toBe('Hoàng Minh Khôi');
+      expect(s.content.text).toBe(
+        'Students studies English.\nUniversity students actively upgrade academic English.',
+      );
+      expect(s.inlineAnnotations).toHaveLength(2);
+      expect(s.content.text!.slice(s.inlineAnnotations[0].start, s.inlineAnnotations[0].end)).toBe('studies');
+      expect(s.content.text!.slice(s.inlineAnnotations[1].start, s.inlineAnnotations[1].end)).toBe('upgrade');
+      expect(
+        validateInlineAnnotations(s.inlineAnnotations, {
+          text: s.content.text,
+          rubric: getCanonicalRubricByCode('sentence')!,
+        }).ok,
+      ).toBe(true);
+    }
+
+    // 2. JSON script with charset MIME param, UTF-8 BOM, non-array inlineAnnotations + array inline_annotations, lone surrogates, and prototype keys
+    const loneHigh = String.fromCharCode(0xd800);
+    const jsonMimeHtml = `<html><body>
+      <script type="application/json; charset=utf-8">\uFEFF${JSON.stringify({
+        legacyRef: 'ck1-51-json-edge',
+        classCode: 'CK1-51',
+        className: '<script>evil()</script>',
+        rubricCode: 'paragraph',
+        title: 'CK1-51 JSON Edge',
+        students: [
+          {
+            studentCode: 'HV20',
+            fullName: `Trần ${loneHigh}Lan`,
+            content: 'Line one.\nLine two has error.',
+            sections: { __proto__: 'bad', intro: 'Line one.' },
+            inlineAnnotations: { not: 'an array' },
+            inline_annotations: [
+              {
+                id: 'a1',
+                start: 10,
+                end: 18,
+                quote: 'Line two',
+                errorCode: 'GR',
+                comment: 'Check phrasing',
+                suggestion: 'Second line',
+              },
+            ],
+            criteriaScores: {
+              task_response: 2.0,
+              coherence_cohesion: 2.0,
+              lexical_resource: 2.0,
+              grammar_accuracy: 2.0,
+            },
+          },
+        ],
+      }).replace(/<\//g, '<\\/')}</script>
+    </body></html>`;
+
+    const jsonEdge = parseLegacyResultHtml(jsonMimeHtml);
+    expect(jsonEdge.ok).toBe(true);
+    if (jsonEdge.ok) {
+      expect(jsonEdge.batch.className).toBe('CK1-51 · Tiếng Anh B1');
+      const s = jsonEdge.batch.students[0];
+      expect(s.fullName).toBe('Trần Lan');
+      expect(s.content.text).toBe('Line one.\nLine two has error.');
+      expect(Object.hasOwn(s.content.sections ?? {}, '__proto__')).toBe(false);
+      expect(s.inlineAnnotations).toHaveLength(1);
+    }
+
+    // 3. Non-string fullName in JSON must NOT coerce to "[object Object]"
+    const objNameHtml = `<html><body><script type="application/json">${JSON.stringify({
+      legacyRef: 'ck1-51-bad-name',
+      classCode: 'CK1-51',
+      rubricCode: 'paragraph',
+      title: 'Bad Name',
+      students: [
+        {
+          studentCode: 'HV21',
+          fullName: { bad: true },
+          content: 'Hello world.',
+          criteriaScores: {
+            task_response: 2,
+            coherence_cohesion: 2,
+            lexical_resource: 2,
+            grammar_accuracy: 2,
+          },
+        },
+      ],
+    })}</script></body></html>`;
+    const objNameRes = parseLegacyResultHtml(objNameHtml);
+    expect(objNameRes.ok).toBe(false);
+    if (!objNameRes.ok) {
+      expect(objNameRes.errors.some((e) => e.code === 'MISSING_STUDENT_NAME')).toBe(true);
+    }
+
+    // 4. Strict ISO date parsing rejects "Batch 1" and rolled-over "2025-02-31"
+    expect(parseOptionalIsoDate('Batch 1')).toBeNull();
+    expect(parseOptionalIsoDate('2025-02-31')).toBeNull();
+    expect(parseOptionalIsoDate('2025-10-28')).toBe('2025-10-28T00:00:00.000Z');
   });
 });
 
@@ -996,7 +1271,7 @@ describe('Idempotent transactional legacy importer (NFR5 + Story 3.1 constraints
     }
   });
 
-  it('updates changed feedback/grade cleanly without duplicating rows and respects released AI grade uniqueness', async () => {
+  it('un-releases existing AI grades on both initial insert and update, and preserves live LMS teacher grades (graderId !== null)', async () => {
     const parsed = parseLegacyResultHtml(CK1_51_PARAGRAPH_HTML);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -1004,23 +1279,181 @@ describe('Idempotent transactional legacy importer (NFR5 + Story 3.1 constraints
     const { db, store } = createPgMockDb();
     await importLegacyBatches([parsed.batch], { db });
 
-    // Simulate a revised legacy HTML where teacher feedback changed for HV07
+    // Seed a released AI grade on HV07 submission while removing HV07's teacher grade to exercise the INSERT path
+    const hv07User = store.user.find((u) => u.username === 'ck1_51_hv07')!;
+    const hv07Sub = store.submissions.find((s) => s.studentId === hv07User.id)!;
+    const hv12User = store.user.find((u) => u.username === 'ck1_51_hv12')!;
+    const hv12Sub = store.submissions.find((s) => s.studentId === hv12User.id)!;
+
+    store.grades = store.grades.filter((g) => g.submissionId !== hv07Sub.id);
+    store.grades.push({
+      id: 'ai-grade-hv07',
+      submissionId: hv07Sub.id,
+      graderType: 'ai',
+      graderId: null,
+      totalScore: 7.0,
+      maxScore: 10,
+      criteriaScores: [],
+      inlineAnnotations: [],
+      modelRewrite: '',
+      overallFeedback: 'AI pre-grade',
+      isReleased: true,
+      releasedAt: new Date('2025-10-27T00:00:00Z'),
+    });
+
+    // Re-import: must un-release ai-grade-hv07 before inserting teacher grade (no grades_submission_released_uidx violation)
+    const insertOverAi = await importLegacyBatches([parsed.batch], { db });
+    expect(insertOverAi.totals.grades).toEqual({
+      inserted: 1,
+      updated: 0,
+      skipped: 1,
+    });
+    const aiGradeRow = store.grades.find((g) => g.id === 'ai-grade-hv07')!;
+    expect(aiGradeRow.isReleased).toBe(false);
+    expect(aiGradeRow.releasedAt).toBeNull();
+
+    // Now simulate a live LMS teacher editing HV12's grade (graderId !== null) and an updated legacy feedback for HV07 with another released AI grade on HV07 (teacher grade currently unreleased)
+    const hv12Grade = store.grades.find(
+      (g) => g.submissionId === hv12Sub.id && g.graderType === 'teacher',
+    )!;
+    hv12Grade.graderId = 'teacher-live-1';
+    hv12Grade.overallFeedback = 'Live LMS teacher edit must survive';
+
+    const hv07TeacherGrade = store.grades.find(
+      (g) => g.submissionId === hv07Sub.id && g.graderType === 'teacher',
+    )!;
+    hv07TeacherGrade.isReleased = false;
+    hv07TeacherGrade.releasedAt = null;
+    aiGradeRow.isReleased = true;
+    aiGradeRow.releasedAt = new Date('2025-10-28T00:00:00Z');
+
     const updatedHtml = CK1_51_PARAGRAPH_HTML.replace(
       'Bài viết có bố cục đoạn rõ ràng, chú ý chia động từ ở ngôi thứ ba số ít và dùng collocation học thuật.',
       'Đã cập nhật nhận xét sau khi phúc khảo.',
+    ).replace(
+      'Ý mạch lạc, cần kiểm tra lại chính tả trước khi nộp.',
+      'Attempt to overwrite live teacher edit',
     );
     const reparsed = parseLegacyResultHtml(updatedHtml);
     expect(reparsed.ok).toBe(true);
     if (!reparsed.ok) return;
 
-    const rerun = await importLegacyBatches([reparsed.batch], { db });
-    expect(rerun.totals.grades).toEqual({ inserted: 0, updated: 1, skipped: 1 });
-    expect(store.grades).toHaveLength(2);
-    expect(
-      store.grades.some(
-        (g) => g.overallFeedback === 'Đã cập nhật nhận xét sau khi phúc khảo.',
-      ),
-    ).toBe(true);
+    const updateOverAi = await importLegacyBatches([reparsed.batch], { db });
+    expect(updateOverAi.totals.grades).toEqual({
+      inserted: 0,
+      updated: 1,
+      skipped: 1,
+    });
+    const freshAiGrade = store.grades.find((g) => g.id === 'ai-grade-hv07')!;
+    const freshHv07Teacher = store.grades.find(
+      (g) => g.submissionId === hv07Sub.id && g.graderType === 'teacher',
+    )!;
+    const freshHv12Teacher = store.grades.find(
+      (g) => g.submissionId === hv12Sub.id && g.graderType === 'teacher',
+    )!;
+    expect(freshAiGrade.isReleased).toBe(false);
+    expect(freshAiGrade.releasedAt).toBeNull();
+    expect(freshHv07Teacher.isReleased).toBe(true);
+    expect(freshHv07Teacher.overallFeedback).toBe(
+      'Đã cập nhật nhận xét sau khi phúc khảo.',
+    );
+    expect(freshHv12Teacher.overallFeedback).toBe(
+      'Live LMS teacher edit must survive',
+    );
+  });
+
+  it('retries join_code collisions via SAVEPOINT without aborting transaction and rolls back atomically on mid-batch failure', async () => {
+    const parsed = parseLegacyResultHtml(CK1_51_PARAGRAPH_HTML);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // 1. Two consecutive JOIN_CODE_TAKEN errors must recover via SAVEPOINT (no 25P02 failure)
+    const { db: retryDb, store: retryStore } = createPgMockDb({
+      injectJoinCodeCollisions: 2,
+    });
+    const retryRes = await importLegacyBatches([parsed.batch], { db: retryDb });
+    expect(retryRes.totals.classes.inserted).toBe(1);
+    expect(retryStore.classes).toHaveLength(1);
+    expect(retryStore.grades).toHaveLength(2);
+
+    // 2. Exhausting all join_code attempts throws JOIN_CODE_COLLISION
+    const { db: exhaustedDb, store: exhaustedStore } = createPgMockDb({
+      injectJoinCodeCollisions: 10,
+    });
+    await expect(
+      importLegacyBatches([parsed.batch], { db: exhaustedDb }),
+    ).rejects.toMatchObject({ code: 'JOIN_CODE_COLLISION' });
+    expect(exhaustedStore.classes).toHaveLength(0);
+
+    // 3. Mid-batch write failure on student #2 rolls back entire batch (0 rows committed)
+    const { db: failDb, store: failStore } = createPgMockDb({
+      failOnSubmissionInsertNumber: 2,
+    });
+    await expect(
+      importLegacyBatches([parsed.batch], { db: failDb }),
+    ).rejects.toThrow('Injected mid-batch submission write failure');
+    expect(failStore.classes).toHaveLength(0);
+    expect(failStore.assignments).toHaveLength(0);
+    expect(failStore.user).toHaveLength(0);
+    expect(failStore.submissions).toHaveLength(0);
+    expect(failStore.grades).toHaveLength(0);
+
+    // 4. Pre-write DB guards: COURSE_NOT_FOUND, RUBRIC_NOT_FOUND, DUPLICATE_LEGACY_REF, DATABASE_UNAVAILABLE, CLASS_COURSE_MISMATCH, USER_ROLE_CONFLICT, INVALID_BATCH_DATE
+    await expect(
+      importLegacyBatches([parsed.batch], { db: null, dryRun: false }),
+    ).rejects.toMatchObject({ code: 'DATABASE_UNAVAILABLE' });
+
+    await expect(
+      importLegacyBatches([parsed.batch, parsed.batch], { db: retryDb }),
+    ).rejects.toMatchObject({ code: 'DUPLICATE_LEGACY_REF' });
+
+    await expect(
+      importLegacyBatches([{ ...parsed.batch, batchDate: 'not-a-date' }], {
+        db: null,
+        dryRun: true,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_BATCH_DATE' });
+
+    const { db: noCourseDb, store: noCourseStore } = createPgMockDb();
+    noCourseStore.courses = [];
+    await expect(
+      importLegacyBatches([parsed.batch], { db: noCourseDb }),
+    ).rejects.toMatchObject({ code: 'COURSE_NOT_FOUND' });
+
+    const { db: noRubricDb, store: noRubricStore } = createPgMockDb();
+    noRubricStore.rubrics = [];
+    await expect(
+      importLegacyBatches([parsed.batch], { db: noRubricDb }),
+    ).rejects.toMatchObject({ code: 'RUBRIC_NOT_FOUND' });
+
+    const { db: mismatchDb, store: mismatchStore } = createPgMockDb();
+    mismatchStore.classes.push({
+      id: 'existing-ch-class',
+      courseId: 'course-ch',
+      code: 'CK1-51',
+      name: 'Wrong Course Class',
+      joinCode: 'ABCD-EFGH',
+      term: '',
+      aiDailyQuota: 5,
+      isActive: true,
+    });
+    await expect(
+      importLegacyBatches([parsed.batch], { db: mismatchDb }),
+    ).rejects.toMatchObject({ code: 'CLASS_COURSE_MISMATCH' });
+
+    const { db: roleConflictDb, store: roleConflictStore } = createPgMockDb();
+    roleConflictStore.user.push({
+      id: 'teacher-collision',
+      name: 'Teacher',
+      email: 'teacher@example.com',
+      username: 'ck1_51_hv07',
+      role: 'teacher',
+      preferredLang: 'vi',
+      mustChangePassword: false,
+    });
+    await expect(
+      importLegacyBatches([parsed.batch], { db: roleConflictDb }),
+    ).rejects.toMatchObject({ code: 'USER_ROLE_CONFLICT' });
   });
 
   it('reuses classes and students across multiple batches for the same class (8-batch pattern)', async () => {
@@ -1188,5 +1621,128 @@ describe('CLI runner scripts/import-legacy-results.ts', () => {
     );
     expect(code3).toBe(1);
     expect(err3.join('\n')).toContain('PATH_TRAVERSAL');
+  });
+
+  it('forwards non-default manifest overrides (with UTF-8 BOM) and rejects invalid manifests and CLI flag mistakes', async () => {
+    const baseDir = createTempWorkspace();
+    const subDir = path.join(baseDir, 'exports');
+    mkdirSync(subDir);
+
+    // HTML file without <meta> tags — relies entirely on manifest overrides
+    const minimalHtml = `<!DOCTYPE html><html><body>
+      <article class="student-result" data-student-code="HV01" data-student-name="Nguyễn Bảo Châu">
+        <div class="essay-content">Practice improves writing skills.</div>
+        <div data-criterion="task_response" data-score="2.0" data-max="2.5"></div>
+        <div data-criterion="coherence_cohesion" data-score="2.0" data-max="2.5"></div>
+        <div data-criterion="lexical_resource" data-score="2.0" data-max="2.5"></div>
+        <div data-criterion="grammar_accuracy" data-score="2.0" data-max="2.5"></div>
+      </article>
+    </body></html>`;
+    writeFileSync(path.join(subDir, 'raw.html'), minimalHtml, 'utf8');
+    writeFileSync(
+      path.join(subDir, 'manifest-bom.json'),
+      `\uFEFF${JSON.stringify({
+        batches: [
+          {
+            file: 'raw.html',
+            legacyRef: 'ck1-51-override-batch',
+            classCode: 'CK1-51',
+            rubricCode: 'paragraph',
+            title: 'Manifest Override Title',
+            status: 'open',
+            batchDate: '2025-11-10T10:00:00Z',
+          },
+        ],
+      })}`,
+      'utf8',
+    );
+
+    const { db, store } = createPgMockDb();
+    const out: string[] = [];
+    const code = await runLegacyImportCli(
+      [
+        '--base-dir',
+        'exports',
+        '--manifest',
+        'exports/manifest-bom.json',
+        '--json',
+      ],
+      {
+        db,
+        cwd: baseDir,
+        stdout: (line) => out.push(line),
+        stderr: () => {},
+      },
+    );
+    expect(code).toBe(0);
+    expect(store.assignments).toHaveLength(1);
+    expect(store.assignments[0]).toMatchObject({
+      legacyRef: 'ck1-51-override-batch',
+      title: 'Manifest Override Title',
+      status: 'open',
+    });
+
+    // Negative manifest checks: invalid JSON, invalid schema, duplicate file, and manifest path traversal
+    writeFileSync(path.join(baseDir, 'bad.json'), '{invalid', 'utf8');
+    expect(() =>
+      collectLegacyInputSpecs({ manifestPath: 'bad.json', allowedBaseDir: baseDir }),
+    ).toThrowError(LegacyImportError);
+
+    writeFileSync(
+      path.join(baseDir, 'empty-batches.json'),
+      JSON.stringify({ batches: [] }),
+      'utf8',
+    );
+    expect(() =>
+      collectLegacyInputSpecs({
+        manifestPath: 'empty-batches.json',
+        allowedBaseDir: baseDir,
+      }),
+    ).toThrowError(LegacyImportError);
+
+    writeFileSync(
+      path.join(subDir, 'dup.json'),
+      JSON.stringify({
+        batches: [{ file: 'raw.html' }, { file: 'raw.html' }],
+      }),
+      'utf8',
+    );
+    try {
+      collectLegacyInputSpecs({
+        manifestPath: 'exports/dup.json',
+        allowedBaseDir: baseDir,
+      });
+      expect.unreachable('Expected DUPLICATE_MANIFEST_FILE');
+    } catch (err) {
+      expect((err as LegacyImportError).code).toBe('DUPLICATE_MANIFEST_FILE');
+    }
+
+    writeFileSync(
+      path.join(subDir, 'escape.json'),
+      JSON.stringify({
+        batches: [{ file: '../../etc/passwd' }],
+      }),
+      'utf8',
+    );
+    try {
+      collectLegacyInputSpecs({
+        manifestPath: 'escape.json',
+        allowedBaseDir: subDir,
+      });
+      expect.unreachable('Expected PATH_TRAVERSAL');
+    } catch (err) {
+      expect((err as LegacyImportError).code).toBe('PATH_TRAVERSAL');
+    }
+
+    // CLI flag validation: reject duplicate --manifest / --base-dir and "--input -h"
+    expect(() => parseLegacyImportCliArgs(['--input', '-h'])).toThrowError(
+      LegacyImportError,
+    );
+    expect(() =>
+      parseLegacyImportCliArgs(['--manifest', 'a.json', '--manifest', 'b.json']),
+    ).toThrowError(LegacyImportError);
+    expect(() =>
+      parseLegacyImportCliArgs(['--base-dir', 'a', '--base-dir', 'b']),
+    ).toThrowError(LegacyImportError);
   });
 });

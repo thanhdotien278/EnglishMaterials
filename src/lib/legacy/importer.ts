@@ -38,6 +38,7 @@ import {
   MAX_LEGACY_HTML_BYTES,
   normalizeLegacyClassCode,
   parseLegacyResultHtml,
+  parseOptionalIsoDate,
   type LegacyParseIssue,
   type LegacyParseOptions,
   type ParsedLegacyBatch,
@@ -151,7 +152,11 @@ function isWithinDirectory(candidatePath: string, baseDir: string): boolean {
   if (rel === '') {
     return true;
   }
-  return !rel.startsWith('..') && !path.isAbsolute(rel);
+  return (
+    rel !== '..' &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
 }
 
 /**
@@ -255,13 +260,25 @@ export function collectLegacyInputSpecs(options: {
   inputs?: readonly string[];
   manifestPath?: string;
   allowedBaseDir?: string;
+  resolveFromDir?: string;
 }): LegacyInputSpec[] {
   const allowedBaseDir = options.allowedBaseDir ?? process.cwd();
+  const resolveFromDir = options.resolveFromDir ?? allowedBaseDir;
   const specs: LegacyInputSpec[] = [];
   const seenFiles = new Set<string>();
 
-  const addSpec = (filePath: string, overrides?: LegacyParseOptions) => {
+  const addSpec = (
+    filePath: string,
+    overrides?: LegacyParseOptions,
+    rejectDuplicate = false,
+  ) => {
     if (seenFiles.has(filePath)) {
+      if (rejectDuplicate) {
+        throw new LegacyImportError(
+          'DUPLICATE_MANIFEST_FILE',
+          `Manifest references duplicate file "${path.basename(filePath)}".`,
+        );
+      }
       return;
     }
     if (specs.length >= MAX_IMPORT_FILES) {
@@ -279,6 +296,7 @@ export function collectLegacyInputSpecs(options: {
     const resolvedManifest = resolveSafeLocalPath(
       options.manifestPath,
       allowedBaseDir,
+      resolveFromDir,
     );
     if (path.extname(resolvedManifest).toLowerCase() !== '.json') {
       throw new LegacyImportError(
@@ -302,7 +320,11 @@ export function collectLegacyInputSpecs(options: {
 
     let rawJson: unknown;
     try {
-      rawJson = JSON.parse(readFileSync(resolvedManifest, 'utf8')) as unknown;
+      const manifestText = readFileSync(resolvedManifest, 'utf8').replace(
+        /^\uFEFF/,
+        '',
+      );
+      rawJson = JSON.parse(manifestText) as unknown;
     } catch {
       throw new LegacyImportError(
         'INVALID_MANIFEST_JSON',
@@ -330,24 +352,32 @@ export function collectLegacyInputSpecs(options: {
         allowedBaseDir,
         manifestDir,
       );
-      addSpec(resolvedHtml, {
-        fileName: path.basename(resolvedHtml),
-        legacyRef: entry.legacyRef,
-        classCode: entry.classCode,
-        className: entry.className,
-        courseSlug: entry.courseSlug as LegacyParseOptions['courseSlug'],
-        rubricCode: entry.rubricCode as LegacyParseOptions['rubricCode'],
-        moduleType: entry.moduleType as LegacyParseOptions['moduleType'],
-        title: entry.title,
-        term: entry.term,
-        status: entry.status,
-        batchDate: entry.batchDate,
-      });
+      addSpec(
+        resolvedHtml,
+        {
+          fileName: path.basename(resolvedHtml),
+          legacyRef: entry.legacyRef,
+          classCode: entry.classCode,
+          className: entry.className,
+          courseSlug: entry.courseSlug as LegacyParseOptions['courseSlug'],
+          rubricCode: entry.rubricCode as LegacyParseOptions['rubricCode'],
+          moduleType: entry.moduleType as LegacyParseOptions['moduleType'],
+          title: entry.title,
+          term: entry.term,
+          status: entry.status,
+          batchDate: entry.batchDate,
+        },
+        true,
+      );
     }
   }
 
   for (const rawInput of options.inputs ?? []) {
-    const resolved = resolveSafeLocalPath(rawInput, allowedBaseDir);
+    const resolved = resolveSafeLocalPath(
+      rawInput,
+      allowedBaseDir,
+      resolveFromDir,
+    );
     const stat = statSync(resolved);
 
     if (stat.isFile()) {
@@ -365,6 +395,9 @@ export function collectLegacyInputSpecs(options: {
           continue;
         }
         const safeChild = resolveSafeLocalPath(entryPath, allowedBaseDir, resolved);
+        if (statSync(safeChild).isDirectory()) {
+          continue;
+        }
         addSpec(safeChild, { fileName: path.basename(safeChild) });
       }
     } else {
@@ -385,8 +418,25 @@ export function collectLegacyInputSpecs(options: {
   return specs;
 }
 
-function stableJson(value: unknown): string {
-  return JSON.stringify(value);
+function canonicalizeForJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeForJson);
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const prop = (value as Record<string, unknown>)[key];
+      if (prop !== undefined) {
+        sorted[key] = canonicalizeForJson(prop);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function stableJson(value: unknown): string {
+  return JSON.stringify(canonicalizeForJson(value));
 }
 
 function buildPromptConfig(batch: ParsedLegacyBatch): AssignmentPromptConfig {
@@ -507,6 +557,16 @@ export async function importLegacyBatches(
 
   validateUniqueLegacyRefs(batches);
 
+  // Validate all batch dates up front before dry-run or writing any batch
+  for (const batch of batches) {
+    if (batch.batchDate !== null && !parseOptionalIsoDate(batch.batchDate)) {
+      throw new LegacyImportError(
+        'INVALID_BATCH_DATE',
+        `Batch "${batch.legacyRef}" has an invalid batchDate "${batch.batchDate}".`,
+      );
+    }
+  }
+
   if (options.dryRun) {
     return simulateDryRun(batches);
   }
@@ -526,13 +586,10 @@ export async function importLegacyBatches(
 
   for (const batch of batches) {
     const counts = createEmptyCounts();
-    const batchTimestamp = batch.batchDate ? new Date(batch.batchDate) : now;
-    if (Number.isNaN(batchTimestamp.getTime())) {
-      throw new LegacyImportError(
-        'INVALID_BATCH_DATE',
-        `Batch "${batch.legacyRef}" has an invalid batchDate "${batch.batchDate}".`,
-      );
-    }
+    const parsedBatchIso = batch.batchDate
+      ? parseOptionalIsoDate(batch.batchDate)
+      : null;
+    const batchTimestamp = parsedBatchIso ? new Date(parsedBatchIso) : now;
 
     await db.transaction(async (tx) => {
       const courseRows = await tx
@@ -570,7 +627,7 @@ export async function importLegacyBatches(
       }
 
       // Defensive validation against the live DB rubric definition before any writes
-      for (const student of batch.students) {
+      const validatedStudents = batch.students.map((student) => {
         const criteriaCheck = validateCriteriaScores(
           { maxScore: rubricRow.maxScore, criteria: rubricRow.criteria },
           student.criteriaScores,
@@ -593,9 +650,16 @@ export async function importLegacyBatches(
             annCheck.errors,
           );
         }
-      }
+        return {
+          ...student,
+          criteriaScores: criteriaCheck.criteriaScores,
+          totalScore: criteriaCheck.totalScore,
+          maxScore: criteriaCheck.maxScore,
+          inlineAnnotations: annCheck.inlineAnnotations,
+        };
+      });
 
-      // 1. Class (find or create by unique code)
+      // 1. Class (find or create by unique code, using SAVEPOINT for join_code collision retries)
       const existingClasses = await tx
         .select({
           id: classes.id,
@@ -608,6 +672,12 @@ export async function importLegacyBatches(
 
       let classId: string;
       if (existingClasses[0]) {
+        if (existingClasses[0].courseId !== courseRow.id) {
+          throw new LegacyImportError(
+            'CLASS_COURSE_MISMATCH',
+            `Existing class "${batch.classCode}" belongs to courseId "${existingClasses[0].courseId}", not "${courseRow.id}".`,
+          );
+        }
         classId = existingClasses[0].id;
         counts.classes.skipped += 1;
       } else {
@@ -615,28 +685,33 @@ export async function importLegacyBatches(
         let insertedClass = false;
         for (let attempt = 0; attempt < MAX_JOIN_CODE_ATTEMPTS; attempt += 1) {
           try {
-            await tx.insert(classes).values({
-              id: classId,
-              courseId: courseRow.id,
-              code: batch.classCode,
-              name: batch.className,
-              joinCode: generateJoinCode(),
-              term: batch.term,
-              aiDailyQuota: DEFAULT_AI_DAILY_QUOTA,
-              isActive: true,
-              createdAt: now,
-              updatedAt: now,
+            await tx.transaction(async (sp) => {
+              await sp.insert(classes).values({
+                id: classId,
+                courseId: courseRow.id,
+                code: batch.classCode,
+                name: batch.className,
+                joinCode: generateJoinCode(),
+                term: batch.term,
+                aiDailyQuota: DEFAULT_AI_DAILY_QUOTA,
+                isActive: true,
+                createdAt: now,
+                updatedAt: now,
+              });
             });
             insertedClass = true;
             counts.classes.inserted += 1;
             break;
           } catch (error) {
             const uniqueCode = mapPgUniqueErrorCode(error);
-            if (
-              uniqueCode === 'JOIN_CODE_TAKEN' &&
-              attempt < MAX_JOIN_CODE_ATTEMPTS - 1
-            ) {
-              continue;
+            if (uniqueCode === 'JOIN_CODE_TAKEN') {
+              if (attempt < MAX_JOIN_CODE_ATTEMPTS - 1) {
+                continue;
+              }
+              throw new LegacyImportError(
+                'JOIN_CODE_COLLISION',
+                `Could not generate a unique join_code for class "${batch.classCode}".`,
+              );
             }
             throw error;
           }
@@ -722,27 +797,35 @@ export async function importLegacyBatches(
       }
 
       // 3. Students, Enrollments, Submissions, Grades
-      for (const student of batch.students) {
+      for (const student of validatedStudents) {
         totalStudents += 1;
 
         // 3a. User (lookup by deterministic username first, then legacy email)
         const existingByUsername = await tx
-          .select({ id: user.id })
+          .select({ id: user.id, role: user.role })
           .from(user)
           .where(eq(user.username, student.username))
           .limit(1);
 
-        let studentUserId = existingByUsername[0]?.id;
-        if (!studentUserId) {
+        let existingUser = existingByUsername[0];
+        if (!existingUser) {
           const existingByEmail = await tx
-            .select({ id: user.id })
+            .select({ id: user.id, role: user.role })
             .from(user)
             .where(eq(user.email, student.email))
             .limit(1);
-          studentUserId = existingByEmail[0]?.id;
+          existingUser = existingByEmail[0];
         }
 
-        if (studentUserId) {
+        let studentUserId: string;
+        if (existingUser) {
+          if (existingUser.role !== 'student') {
+            throw new LegacyImportError(
+              'USER_ROLE_CONFLICT',
+              `Account "${student.username}" already exists with non-student role "${existingUser.role}".`,
+            );
+          }
+          studentUserId = existingUser.id;
           counts.users.skipped += 1;
         } else {
           studentUserId = randomUUID();
@@ -876,6 +959,7 @@ export async function importLegacyBatches(
         const existingGrades = await tx
           .select({
             id: grades.id,
+            graderId: grades.graderId,
             totalScore: grades.totalScore,
             maxScore: grades.maxScore,
             criteriaScores: grades.criteriaScores,
@@ -925,6 +1009,9 @@ export async function importLegacyBatches(
             updatedAt: now,
           });
           counts.grades.inserted += 1;
+        } else if (existingGrade.graderId !== null) {
+          // Preserve live LMS grades edited by a specific teacher instead of clobbering on re-import
+          counts.grades.skipped += 1;
         } else {
           const gradeUnchanged =
             Number(existingGrade.totalScore) === student.totalScore &&
@@ -1002,6 +1089,7 @@ export async function importLegacyFiles(options: {
   inputs?: readonly string[];
   manifestPath?: string;
   allowedBaseDir?: string;
+  resolveFromDir?: string;
   dryRun?: boolean;
   db: LegacyImporterDb | null;
   now?: Date;
@@ -1010,6 +1098,7 @@ export async function importLegacyFiles(options: {
     inputs: options.inputs,
     manifestPath: options.manifestPath,
     allowedBaseDir: options.allowedBaseDir,
+    resolveFromDir: options.resolveFromDir,
   });
 
   const parsedBatches: ParsedLegacyBatch[] = [];
