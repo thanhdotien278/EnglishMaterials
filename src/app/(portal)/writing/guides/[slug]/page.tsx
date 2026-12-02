@@ -31,19 +31,19 @@ export default async function WritingGuideDetailPage({
   }
 
   const session = await getServerSession();
-
-  if (!guide.isPublic && !session) {
-    redirect(buildLoginRedirectUrl(`/writing/guides/${guide.slug}`));
-  }
-
   const viewerScope = await getViewerGuideScope(session);
   const decision = evaluateWritingGuideAccess(viewerScope, guide);
 
   if (!decision.allowed) {
+    if (decision.reason === 'unauthenticated') {
+      redirect(buildLoginRedirectUrl(`/writing/guides/${guide.slug}`));
+    }
     return (
       <WritingGuideLockedView
         title={guide.title}
+        viewerRole={viewerScope.role}
         requiredCourseSlugs={guide.requiredCourseSlugs ?? []}
+        requiredClassCodes={guide.requiredClassCodes ?? []}
       />
     );
   }
@@ -67,6 +67,7 @@ export default async function WritingGuideDetailPage({
 
   return (
     <WritingGuideReaderClient
+      key={guide.slug}
       guide={guide}
       prevGuide={prevGuide}
       nextGuide={nextGuide}

@@ -1,20 +1,26 @@
 'use client';
 
-import { ArrowLeft, Lock, User } from 'lucide-react';
+import { ArrowLeft, Lock, User, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
+import type { UserRole } from '@/lib/navigation';
 
 interface WritingGuideLockedViewProps {
   title: string;
-  requiredCourseSlugs: readonly string[];
+  viewerRole?: UserRole;
+  requiredCourseSlugs?: readonly string[];
+  requiredClassCodes?: readonly string[];
 }
 
 export function WritingGuideLockedView({
   title,
-  requiredCourseSlugs,
+  viewerRole = 'student',
+  requiredCourseSlugs = [],
+  requiredClassCodes = [],
 }: WritingGuideLockedViewProps) {
   const { t } = useLanguage();
+  const isTeacher = viewerRole === 'teacher';
 
   return (
     <section
@@ -39,7 +45,9 @@ export function WritingGuideLockedView({
       </p>
 
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-        {t('writing.guides.lockedDesc')}
+        {isTeacher
+          ? t('writing.guides.lockedTeacherDesc')
+          : t('writing.guides.lockedDesc')}
       </p>
 
       {requiredCourseSlugs.length > 0 && (
@@ -51,13 +59,31 @@ export function WritingGuideLockedView({
         </p>
       )}
 
+      {requiredClassCodes.length > 0 && (
+        <p className="mt-1.5 text-xs font-medium text-foreground">
+          {t('writing.guides.lockedClassesLabel')}:{' '}
+          <span className="font-bold uppercase">
+            {requiredClassCodes.join(' / ')}
+          </span>
+        </p>
+      )}
+
       <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
         <Link
-          href="/profile"
+          href={isTeacher ? '/teacher/classes' : '/profile'}
+          data-testid="writing-guide-locked-action"
           className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <User className="h-4 w-4" aria-hidden="true" />
-          <span>{t('writing.guides.lockedJoinAction')}</span>
+          {isTeacher ? (
+            <Users className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <User className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>
+            {isTeacher
+              ? t('writing.guides.teacherClassRequiredCta')
+              : t('writing.guides.lockedJoinAction')}
+          </span>
         </Link>
         <Link
           href="/writing/guides"

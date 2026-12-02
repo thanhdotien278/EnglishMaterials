@@ -17,6 +17,7 @@ export default async function WritingGuidesPage() {
     <WritingGuidesHubClient
       guides={guides}
       isAuthenticated={Boolean(session)}
+      viewerRole={viewerScope.role}
     />
   );
 }

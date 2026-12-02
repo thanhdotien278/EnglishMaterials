@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/components/providers/app-providers';
+import { useLanguage } from '@/components/providers/language-provider';
 import {
   CLAUSE_ROLE_ORDER,
   CLAUSE_ROLE_STYLES,
   ClauseHighlighter,
 } from '@/components/writing/clause-highlighter';
+import { WritingGuideReaderClient } from '@/components/writing/writing-guide-reader-client';
 import type { AppSession } from '@/lib/auth';
 import { getWritingGuideBySlug } from '@/lib/writing/guides-catalog';
 
@@ -136,6 +138,79 @@ describe('ClauseHighlighter component', () => {
     fireEvent.click(screen.getByTestId('clause-highlighter-toggle'));
     expect(container).toHaveAttribute('data-highlight-enabled', 'true');
     expect(screen.getByTestId('clause-segment-sp1')).toBeInTheDocument();
+  });
+
+  it('resets selected segment & role filter when controlled parent disables highlighting and closes detail panel on Escape', () => {
+    const guide = getWritingGuideBySlug('sentences-and-paragraphs')!;
+    const model = guide.steps.flatMap((s) => s.models ?? [])[0];
+
+    function ControlledHarness() {
+      const [enabled, setEnabled] = useState(true);
+      const { setLocale } = useLanguage();
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="parent-toggle"
+            onClick={() => setEnabled((prev) => !prev)}
+          >
+            toggle
+          </button>
+          <button
+            type="button"
+            data-testid="switch-en"
+            onClick={() => setLocale('en')}
+          >
+            EN
+          </button>
+          <ClauseHighlighter
+            modelId={model.id}
+            title={model.title}
+            segments={model.segments}
+            enabled={enabled}
+            onToggle={setEnabled}
+          />
+        </div>
+      );
+    }
+
+    render(
+      <AppProviders>
+        <ControlledHarness />
+      </AppProviders>,
+    );
+
+    // Select segment and role filter, then close via Escape and check focus returns
+    const segBtn = screen.getByTestId('clause-segment-sp1');
+    segBtn.focus();
+    fireEvent.click(segBtn);
+    expect(screen.getByTestId('clause-detail-panel')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('clause-detail-panel')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(segBtn);
+
+    // Re-open segment and activate a role filter, then parent disables and re-enables
+    fireEvent.click(segBtn);
+    fireEvent.click(screen.getByTestId('clause-legend-complex_clause'));
+    expect(screen.getByTestId('clause-detail-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('clause-segment-sp1').className).toContain(
+      'opacity-35',
+    );
+
+    fireEvent.click(screen.getByTestId('parent-toggle'));
+    expect(screen.queryByTestId('clause-detail-panel')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('parent-toggle'));
+    expect(screen.queryByTestId('clause-detail-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('clause-segment-sp1').className).not.toContain(
+      'opacity-35',
+    );
+
+    // Language switch updates legend label to English
+    fireEvent.click(screen.getByTestId('switch-en'));
+    expect(screen.getByTestId('clause-legend-topic_sentence')).toHaveTextContent(
+      /^Topic Sentence$/,
+    );
   });
 });
 
@@ -274,5 +349,113 @@ describe('/writing/guides Hub & /writing/guides/[slug] Reader Server Components'
         params: Promise.resolve({ slug: 'does-not-exist' }),
       }),
     ).rejects.toThrow('NEXT_NOT_FOUND');
+  });
+
+  it('handles teacher/admin access, independent model toggles on nine-paragraph-types, category/empty filters, and TOC reset across guide changes', async () => {
+    const { default: WritingGuidesPage } = await import(
+      '@/app/(portal)/writing/guides/page'
+    );
+    const { default: WritingGuideDetailPage } = await import(
+      '@/app/(portal)/writing/guides/[slug]/page'
+    );
+
+    // Unassigned teacher on hub sees teacher-classes CTA (not profile join-class CTA)
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    mockListClassesForUser.mockResolvedValueOnce({ status: 'ok', classes: [] });
+    const teacherHubTree = await WritingGuidesPage();
+    const { unmount: unmountHub } = render(
+      <AppProviders>{teacherHubTree}</AppProviders>,
+    );
+    expect(
+      screen.getByTestId('guide-teacher-classes-ck1-ch-exam-writing-clinic'),
+    ).toHaveAttribute('href', '/teacher/classes');
+
+    // Category filter + empty state + clear filters
+    fireEvent.click(screen.getByTestId('guides-category-essay'));
+    expect(screen.getByTestId('guides-results-count')).toHaveTextContent('1');
+    fireEvent.change(screen.getByTestId('guides-search-input'), {
+      target: { value: 'zzzz-no-match' },
+    });
+    expect(screen.getByTestId('guides-results-count')).toHaveTextContent('0');
+    fireEvent.click(screen.getByTestId('guides-clear-filters'));
+    expect(screen.getByTestId('guides-results-count')).toHaveTextContent('6');
+    unmountHub();
+
+    // Unassigned teacher on class-gated guide sees teacher-specific locked CTA
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    mockListClassesForUser.mockResolvedValueOnce({ status: 'ok', classes: [] });
+    const teacherLockedTree = await WritingGuideDetailPage({
+      params: Promise.resolve({ slug: 'ck1-ch-exam-writing-clinic' }),
+    });
+    const { unmount: unmountLocked } = render(
+      <AppProviders>{teacherLockedTree}</AppProviders>,
+    );
+    expect(screen.getByTestId('writing-guide-locked-action')).toHaveAttribute(
+      'href',
+      '/teacher/classes',
+    );
+    unmountLocked();
+
+    // Admin accesses class-gated guide directly
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const adminTree = await WritingGuideDetailPage({
+      params: Promise.resolve({ slug: 'ck1-ch-exam-writing-clinic' }),
+    });
+    const { unmount: unmountAdmin } = render(
+      <AppProviders>{adminTree}</AppProviders>,
+    );
+    expect(screen.getByTestId('writing-guide-reader')).toBeInTheDocument();
+    unmountAdmin();
+
+    // Multi-model guide: toggling one model locally does not disable the other, global toggle syncs both
+    mockGetServerSession.mockResolvedValueOnce(null);
+    const nineTypesTree = await WritingGuideDetailPage({
+      params: Promise.resolve({ slug: 'nine-paragraph-types' }),
+    });
+    const { unmount: unmountNine } = render(
+      <AppProviders>{nineTypesTree}</AppProviders>,
+    );
+    const highlighters = screen.getAllByTestId('clause-highlighter');
+    expect(highlighters).toHaveLength(2);
+    fireEvent.click(
+      within(highlighters[0]).getByTestId('clause-highlighter-toggle'),
+    );
+    expect(highlighters[0]).toHaveAttribute('data-highlight-enabled', 'false');
+    expect(highlighters[1]).toHaveAttribute('data-highlight-enabled', 'true');
+
+    fireEvent.click(screen.getByTestId('guide-global-highlight-toggle'));
+    expect(highlighters[0]).toHaveAttribute('data-highlight-enabled', 'false');
+    expect(highlighters[1]).toHaveAttribute('data-highlight-enabled', 'false');
+    unmountNine();
+
+    // Keyed WritingGuideReaderClient resets activeStepId when switching guides
+    const vstepGuide = getWritingGuideBySlug('vstep-writing')!;
+    const essayGuide = getWritingGuideBySlug('essays-step-by-step')!;
+    const { rerender } = render(
+      <AppProviders>
+        <WritingGuideReaderClient
+          key={vstepGuide.slug}
+          guide={vstepGuide}
+          prevGuide={null}
+          nextGuide={{ slug: essayGuide.slug, title: essayGuide.title }}
+        />
+      </AppProviders>,
+    );
+    expect(
+      screen.getByTestId('guide-toc-step-vstep-overview'),
+    ).toHaveAttribute('aria-current', 'step');
+    rerender(
+      <AppProviders>
+        <WritingGuideReaderClient
+          key={essayGuide.slug}
+          guide={essayGuide}
+          prevGuide={{ slug: vstepGuide.slug, title: vstepGuide.title }}
+          nextGuide={null}
+        />
+      </AppProviders>,
+    );
+    expect(
+      screen.getByTestId('guide-toc-step-essay-4-step-process'),
+    ).toHaveAttribute('aria-current', 'step');
   });
 });

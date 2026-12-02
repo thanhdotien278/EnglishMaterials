@@ -1,13 +1,13 @@
 'use client';
 
 import { Eye, EyeOff, Info, Sparkles, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { cn } from '@/lib/utils';
-import type { ClauseRole, ClauseSegment } from '@/lib/writing/guides-catalog';
+import type { ClauseRole, ClauseSegment } from '@/lib/writing/guides-types';
 
 export const CLAUSE_ROLE_ORDER: readonly ClauseRole[] = [
   'topic_sentence',
@@ -74,6 +74,7 @@ export const CLAUSE_ROLE_STYLES: Record<ClauseRole, ClauseRoleStyle> = {
 };
 
 export interface ClauseHighlighterProps {
+  modelId?: string;
   title: string;
   subtitle?: string;
   prompt?: string;
@@ -86,6 +87,7 @@ export interface ClauseHighlighterProps {
 }
 
 export function ClauseHighlighter({
+  modelId,
   title,
   subtitle,
   prompt,
@@ -97,6 +99,7 @@ export function ClauseHighlighter({
   className,
 }: ClauseHighlighterProps) {
   const { locale, t } = useLanguage();
+  const panelId = useId();
   const [internalEnabled, setInternalEnabled] = useState(defaultEnabled);
   const [activeRoleFilter, setActiveRoleFilter] = useState<ClauseRole | null>(
     null,
@@ -104,9 +107,18 @@ export function ClauseHighlighter({
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
     null,
   );
+  const triggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   const isControlled = typeof enabled === 'boolean';
   const isEnabled = isControlled ? enabled : internalEnabled;
+
+  // Clear local selection/filter even when `enabled` turns false from a parent control.
+  useEffect(() => {
+    if (!isEnabled) {
+      setSelectedSegmentId(null);
+      setActiveRoleFilter(null);
+    }
+  }, [isEnabled]);
 
   function handleToggle() {
     const next = !isEnabled;
@@ -131,9 +143,28 @@ export function ClauseHighlighter({
     );
   }, [isEnabled, segments, selectedSegmentId]);
 
+  useEffect(() => {
+    if (!selectedSegment) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        const segmentIdToFocus = selectedSegment.id;
+        setSelectedSegmentId(null);
+        triggerRefs.current.get(segmentIdToFocus)?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedSegment]);
+
+  const effectiveRoleFilter = isEnabled ? activeRoleFilter : null;
+
   return (
     <div
       data-testid="clause-highlighter"
+      data-model-id={modelId}
       data-highlight-enabled={isEnabled ? 'true' : 'false'}
       className={cn(
         'rounded-xl border border-border bg-surface p-4 shadow-xs sm:p-5',
@@ -199,7 +230,7 @@ export function ClauseHighlighter({
             data-testid="clause-highlighter-legend"
             className="flex flex-wrap items-center gap-1.5"
           >
-            {activeRoleFilter && (
+            {effectiveRoleFilter && (
               <Button
                 type="button"
                 size="sm"
@@ -212,7 +243,7 @@ export function ClauseHighlighter({
             )}
             {CLAUSE_ROLE_ORDER.map((role) => {
               const style = CLAUSE_ROLE_STYLES[role];
-              const isRoleActive = activeRoleFilter === role;
+              const isRoleActive = effectiveRoleFilter === role;
 
               return (
                 <button
@@ -227,7 +258,7 @@ export function ClauseHighlighter({
                     'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     style.badge,
                     isRoleActive && 'ring-2 ring-ring ring-offset-1',
-                    activeRoleFilter && !isRoleActive && 'opacity-60',
+                    effectiveRoleFilter && !isRoleActive && 'opacity-60',
                   )}
                 >
                   <span
@@ -258,15 +289,24 @@ export function ClauseHighlighter({
           const style = CLAUSE_ROLE_STYLES[segment.role];
           const isSelected = selectedSegment?.id === segment.id;
           const isDimmed =
-            activeRoleFilter !== null && activeRoleFilter !== segment.role;
+            effectiveRoleFilter !== null &&
+            effectiveRoleFilter !== segment.role;
 
           return (
             <button
               key={segment.id}
+              ref={(node) => {
+                if (node) {
+                  triggerRefs.current.set(segment.id, node);
+                } else {
+                  triggerRefs.current.delete(segment.id);
+                }
+              }}
               type="button"
               data-testid={`clause-segment-${segment.id}`}
               data-clause-role={segment.role}
-              aria-pressed={isSelected}
+              aria-expanded={isSelected}
+              aria-controls={isSelected ? panelId : undefined}
               onClick={() =>
                 setSelectedSegmentId((prev) =>
                   prev === segment.id ? null : segment.id,
@@ -287,8 +327,10 @@ export function ClauseHighlighter({
 
       {selectedSegment && selectedSegment.role && (
         <div
+          id={panelId}
           role="region"
           aria-live="polite"
+          aria-label={t('writing.clause.detailTitle')}
           data-testid="clause-detail-panel"
           className="mt-3.5 rounded-xl border border-primary/30 bg-surface-subtle/75 p-3.5 text-sm"
         >
@@ -318,7 +360,11 @@ export function ClauseHighlighter({
               type="button"
               variant="ghost"
               size="icon"
-              onClick={() => setSelectedSegmentId(null)}
+              onClick={() => {
+                const segmentIdToFocus = selectedSegment.id;
+                setSelectedSegmentId(null);
+                triggerRefs.current.get(segmentIdToFocus)?.focus();
+              }}
               aria-label={t('writing.clause.closeDetail')}
               data-testid="clause-detail-close"
               className="h-7 w-7 shrink-0"

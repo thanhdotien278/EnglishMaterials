@@ -18,7 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ClauseHighlighter } from '@/components/writing/clause-highlighter';
 import { cn } from '@/lib/utils';
-import type { WritingGuideDefinition } from '@/lib/writing/guides-catalog';
+import type { WritingGuideDefinition } from '@/lib/writing/guides-types';
 
 export interface GuideNavLink {
   slug: string;
@@ -38,11 +38,26 @@ export function WritingGuideReaderClient({
 }: WritingGuideReaderClientProps) {
   const { locale, t } = useLanguage();
   const [highlightEnabled, setHighlightEnabled] = useState(true);
+  const [modelOverrides, setModelOverrides] = useState<Record<string, boolean>>(
+    {},
+  );
   const [activeStepId, setActiveStepId] = useState(guide.steps[0]?.id ?? '');
 
   const subtitle = locale === 'en' ? guide.subtitleEn : guide.subtitleVi;
   const description =
     locale === 'en' ? guide.descriptionEn : guide.descriptionVi;
+
+  function handleGlobalHighlightToggle() {
+    setHighlightEnabled((prev) => !prev);
+    setModelOverrides({});
+  }
+
+  function handleModelHighlightToggle(modelId: string, nextEnabled: boolean) {
+    setModelOverrides((prev) => ({
+      ...prev,
+      [modelId]: nextEnabled,
+    }));
+  }
 
   function jumpToStep(stepId: string) {
     setActiveStepId(stepId);
@@ -100,7 +115,7 @@ export function WritingGuideReaderClient({
             variant={highlightEnabled ? 'default' : 'outline'}
             size="sm"
             aria-pressed={highlightEnabled}
-            onClick={() => setHighlightEnabled((prev) => !prev)}
+            onClick={handleGlobalHighlightToggle}
             data-testid="guide-global-highlight-toggle"
             className="shrink-0"
           >
@@ -287,6 +302,7 @@ export function WritingGuideReaderClient({
                 {step.models?.map((model) => (
                   <ClauseHighlighter
                     key={model.id}
+                    modelId={model.id}
                     title={model.title}
                     subtitle={
                       locale === 'en' ? model.subtitleEn : model.subtitleVi
@@ -294,8 +310,10 @@ export function WritingGuideReaderClient({
                     prompt={model.promptEn}
                     wordCount={model.wordCount}
                     segments={model.segments}
-                    enabled={highlightEnabled}
-                    onToggle={setHighlightEnabled}
+                    enabled={modelOverrides[model.id] ?? highlightEnabled}
+                    onToggle={(nextEnabled) =>
+                      handleModelHighlightToggle(model.id, nextEnabled)
+                    }
                   />
                 ))}
               </section>

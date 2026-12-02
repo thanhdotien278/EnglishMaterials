@@ -19,13 +19,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StateFeedback } from '@/components/ui/state-feedback';
 import type { MessageKey } from '@/lib/i18n/messages';
+import type { UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 import {
   filterWritingGuides,
   WRITING_GUIDE_CATEGORIES,
   type WritingGuideCategory,
   type WritingGuideSummary,
-} from '@/lib/writing/guides-catalog';
+} from '@/lib/writing/guides-types';
 
 const CATEGORY_LABEL_KEYS: Record<WritingGuideCategory, MessageKey> = {
   vstep: 'writing.guides.category.vstep',
@@ -40,12 +41,16 @@ const FOCUS_RING_CLASS =
 interface WritingGuidesHubClientProps {
   guides: WritingGuideSummary[];
   isAuthenticated: boolean;
+  viewerRole?: UserRole;
 }
 
 export function WritingGuidesHubClient({
   guides,
   isAuthenticated,
+  viewerRole,
 }: WritingGuidesHubClientProps) {
+  const effectiveRole: UserRole =
+    viewerRole ?? (isAuthenticated ? 'student' : 'guest');
   const { locale, t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<
     WritingGuideCategory | 'all'
@@ -371,6 +376,18 @@ export function WritingGuidesHubClient({
                       >
                         <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{t('writing.guides.signInToUnlock')}</span>
+                      </Link>
+                    ) : effectiveRole === 'teacher' ? (
+                      <Link
+                        href="/teacher/classes"
+                        data-testid={`guide-teacher-classes-${guide.slug}`}
+                        className={cn(
+                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent-gold/30 bg-accent-gold-bg px-3 text-xs font-semibold text-accent-gold-text transition-opacity hover:opacity-90',
+                          FOCUS_RING_CLASS,
+                        )}
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('writing.guides.teacherClassRequiredCta')}</span>
                       </Link>
                     ) : (
                       <Link

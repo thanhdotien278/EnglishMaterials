@@ -1,117 +1,19 @@
-import type { CourseSlug } from '@/lib/courses/catalog';
+import {
+  countWordsFromSegments,
+  type GuideAnnotatedModel,
+  type WritingGuideDefinition,
+} from './guides-types';
 
-export type ClauseRole =
-  | 'topic_sentence'
-  | 'supporting_idea'
-  | 'example'
-  | 'complex_clause'
-  | 'linking_device';
+export * from './guides-types';
 
-export type WritingGuideCategory = 'vstep' | 'academic' | 'paragraph' | 'essay';
-
-export interface ClauseSegment {
-  id: string;
-  text: string;
-  role?: ClauseRole;
-  noteVi?: string;
-  noteEn?: string;
+function defineModel(
+  model: Omit<GuideAnnotatedModel, 'wordCount'>,
+): GuideAnnotatedModel {
+  return {
+    ...model,
+    wordCount: countWordsFromSegments(model.segments),
+  };
 }
-
-export interface GuideFrameItem {
-  badge: string;
-  label: string;
-  labelVi?: string;
-  formula: string;
-  explanationVi: string;
-  explanationEn: string;
-  exampleEn: string;
-}
-
-export interface GuideStructureFrame {
-  id: string;
-  titleVi: string;
-  titleEn: string;
-  subtitleVi: string;
-  subtitleEn: string;
-  items: readonly GuideFrameItem[];
-}
-
-export interface GuideAnnotatedModel {
-  id: string;
-  title: string;
-  subtitleVi: string;
-  subtitleEn: string;
-  promptEn: string;
-  wordCount: number;
-  segments: readonly ClauseSegment[];
-}
-
-export interface GuideStep {
-  id: string;
-  order: number;
-  titleVi: string;
-  titleEn: string;
-  summaryVi: string;
-  summaryEn: string;
-  keyPointsVi: readonly string[];
-  keyPointsEn: readonly string[];
-  frames?: readonly GuideStructureFrame[];
-  models?: readonly GuideAnnotatedModel[];
-}
-
-export interface WritingGuideDefinition {
-  slug: string;
-  title: string;
-  subtitleVi: string;
-  subtitleEn: string;
-  descriptionVi: string;
-  descriptionEn: string;
-  level: string;
-  category: WritingGuideCategory;
-  estimatedMinutes: number;
-  isPublic: boolean;
-  requiredCourseSlugs?: readonly CourseSlug[];
-  requiredClassCodes?: readonly string[];
-  highlightsVi: readonly string[];
-  highlightsEn: readonly string[];
-  steps: readonly GuideStep[];
-}
-
-export type WritingGuideLockReason = 'unauthenticated' | 'class_required' | null;
-
-export interface WritingGuideSummary {
-  slug: string;
-  title: string;
-  subtitleVi: string;
-  subtitleEn: string;
-  descriptionVi: string;
-  descriptionEn: string;
-  level: string;
-  category: WritingGuideCategory;
-  estimatedMinutes: number;
-  isPublic: boolean;
-  requiredCourseSlugs: readonly CourseSlug[];
-  requiredClassCodes: readonly string[];
-  highlightsVi: readonly string[];
-  highlightsEn: readonly string[];
-  stepCount: number;
-  modelCount: number;
-  locked: boolean;
-  lockReason: WritingGuideLockReason;
-}
-
-export interface WritingGuideFilter {
-  category?: WritingGuideCategory | 'all';
-  publicOnly?: boolean;
-  query?: string;
-}
-
-export const WRITING_GUIDE_CATEGORIES: readonly WritingGuideCategory[] = [
-  'vstep',
-  'academic',
-  'paragraph',
-  'essay',
-];
 
 export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
   {
@@ -245,6 +147,75 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
             ],
           },
         ],
+        models: [
+          defineModel({
+            id: 'vstep-task1-model-email',
+            title: 'Model Email · Advice on Improving Academic Speaking',
+            subtitleVi: 'Bấm vào từng cụm màu để xem vai trò câu và mẹo ghi điểm VSTEP Task 1',
+            subtitleEn: 'Click any highlighted segment to inspect its rhetorical role in Task 1',
+            promptEn:
+              'Your friend wants to improve her English speaking confidence before a university seminar. Write an email giving advice on daily practice, pronunciation, and handling anxiety.',
+            segments: [
+              { id: 'v1', text: 'Dear Mai, I was thrilled to hear about your upcoming university seminar next month. ' },
+              {
+                id: 'v2',
+                text: 'I am writing to share three practical strategies that can boost your speaking confidence quickly before the presentation.',
+                role: 'topic_sentence',
+                noteVi: 'Câu nêu mục đích rõ ràng giúp định hướng toàn bộ nội dung thư Task 1.',
+                noteEn: 'Clear purpose statement framing all bullet points in the Task 1 email.',
+              },
+              { id: 'v3', text: ' ' },
+              {
+                id: 'v4',
+                text: 'First of all,',
+                role: 'linking_device',
+                noteVi: 'Từ nối mở đầu giúp phân tách mạch lạc luận điểm thứ nhất.',
+                noteEn: 'Sequencing linker introducing the first recommendation cleanly.',
+              },
+              { id: 'v5', text: ' ' },
+              {
+                id: 'v6',
+                text: 'building a short daily speaking routine helps reduce hesitation during live academic discussions.',
+                role: 'supporting_idea',
+                noteVi: 'Ý hỗ trợ trực tiếp giải thích lợi ích của việc luyện tập hằng ngày.',
+                noteEn: 'Supporting idea explaining why daily practice reduces hesitation.',
+              },
+              { id: 'v7', text: ' ' },
+              {
+                id: 'v8',
+                text: 'For instance, recording a two-minute summary of a science article every evening allows you to spot grammar slips immediately.',
+                role: 'example',
+                noteVi: 'Ví dụ cụ thể minh họa cách tự luyện thực tế.',
+                noteEn: 'Concrete example showing how to execute the daily routine.',
+              },
+              { id: 'v9', text: ' ' },
+              {
+                id: 'v10',
+                text: 'In addition,',
+                role: 'linking_device',
+                noteVi: 'Từ nối bổ sung chuyển sang giải pháp phát âm.',
+                noteEn: 'Additive linker transitioning smoothly to pronunciation practice.',
+              },
+              { id: 'v11', text: ' ' },
+              {
+                id: 'v12',
+                text: 'although many learners worry excessively about having a native accent, focusing on clear word stress and natural pacing is far more effective for academic listeners.',
+                role: 'complex_clause',
+                noteVi: 'Câu phức nhượng bộ (although...) giúp nâng band điểm Ngữ pháp.',
+                noteEn: 'Concessive complex clause raising grammatical range.',
+              },
+              { id: 'v13', text: ' ' },
+              {
+                id: 'v14',
+                text: 'Finally,',
+                role: 'linking_device',
+                noteVi: 'Từ nối khép lại ý cuối về kiểm soát lo âu.',
+                noteEn: 'Final sequencing transition introducing anxiety management.',
+              },
+              { id: 'v15', text: ' practicing slow, deep breathing for two minutes before stepping onto the stage keeps your voice steady and calm. Please let me know if you would like to rehearse your slides together this Saturday afternoon. Best wishes, Lan' },
+            ],
+          }),
+        ],
       },
       {
         id: 'vstep-task2-strategy',
@@ -264,74 +235,55 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           'Blend complex clauses (although, because, which) with natural cohesive devices to elevate Grammar and Cohesion.',
         ],
         models: [
-          {
-            id: 'vstep-task1-model-email',
-            title: 'Model Email · Advice on Improving Academic Speaking',
-            subtitleVi: 'Bấm vào từng cụm màu để xem vai trò câu và mẹo ghi điểm VSTEP',
-            subtitleEn: 'Click any highlighted segment to inspect its rhetorical role',
+          defineModel({
+            id: 'vstep-task2-model-body',
+            title: 'Task 2 Body Paragraph Model · Public Transport Investment',
+            subtitleVi: 'Bấm vào từng cụm màu để xem cấu trúc lập luận VSTEP Task 2',
+            subtitleEn: 'Click any highlighted segment to inspect VSTEP Task 2 argumentation',
             promptEn:
-              'Your friend wants to improve her English speaking confidence before a university seminar. Write an email giving advice on daily practice, pronunciation, and handling anxiety.',
-            wordCount: 138,
+              'Some people believe governments should invest more in public transportation rather than expanding roads for private cars. To what extent do you agree or disagree?',
             segments: [
-              { id: 'v1', text: 'Dear Mai, I was thrilled to hear about your upcoming seminar. ' },
               {
-                id: 'v2',
-                text: 'I am writing to share three practical strategies that can boost your speaking confidence quickly.',
+                id: 'vt1',
+                text: 'Expanding reliable public transit delivers far greater long-term benefits for urban mobility than widening highways.',
                 role: 'topic_sentence',
-                noteVi: 'Câu nêu mục đích rõ ràng giúp định hướng toàn bộ nội dung thư Task 1.',
-                noteEn: 'Clear purpose statement framing all bullet points in the Task 1 email.',
+                noteVi: 'Câu chủ đề nêu rõ lập trường ủng hộ giao thông công cộng.',
+                noteEn: 'Topic sentence establishing a clear pro-transit stance.',
               },
-              { id: 'v3', text: ' ' },
+              { id: 'vt2', text: ' ' },
               {
-                id: 'v4',
-                text: 'First of all,',
+                id: 'vt3',
+                text: 'First and foremost,',
                 role: 'linking_device',
-                noteVi: 'Từ nối mở đầu giúp phân tách mạch lạc luận điểm thứ nhất.',
-                noteEn: 'Sequencing linker introducing the first recommendation cleanly.',
+                noteVi: 'Từ nối mở đầu luận điểm chính về sức chứa vận tải.',
+                noteEn: 'Sequencing linker introducing the core capacity argument.',
               },
-              { id: 'v5', text: ' ' },
+              { id: 'vt4', text: ' ' },
               {
-                id: 'v6',
-                text: 'building a short daily speaking routine helps reduce hesitation during live discussions.',
+                id: 'vt5',
+                text: 'modern metro lines and dedicated bus corridors transport thousands of commuters per hour while occupying a fraction of road space.',
                 role: 'supporting_idea',
-                noteVi: 'Ý hỗ trợ trực tiếp giải thích lợi ích của việc luyện tập hằng ngày.',
-                noteEn: 'Supporting idea explaining why daily practice reduces hesitation.',
+                noteVi: 'Ý hỗ trợ phân tích hiệu suất không gian đô thị.',
+                noteEn: 'Supporting idea explaining spatial efficiency.',
               },
-              { id: 'v7', text: ' ' },
+              { id: 'vt6', text: ' ' },
               {
-                id: 'v8',
-                text: 'For instance, recording a two-minute summary of an article every evening allows you to spot grammar slips immediately.',
-                role: 'example',
-                noteVi: 'Ví dụ cụ thể minh họa cách tự luyện thực tế.',
-                noteEn: 'Concrete example showing how to execute the daily routine.',
-              },
-              { id: 'v9', text: ' ' },
-              {
-                id: 'v10',
-                text: 'In addition,',
-                role: 'linking_device',
-                noteVi: 'Từ nối bổ sung chuyển sang giải pháp phát âm.',
-                noteEn: 'Additive linker transitioning smoothly to pronunciation practice.',
-              },
-              { id: 'v11', text: ' ' },
-              {
-                id: 'v12',
-                text: 'although many learners worry about having a native accent, focusing on clear word stress is far more effective for academic listeners.',
+                id: 'vt7',
+                text: 'Whereas adding extra highway lanes often induces more private car ownership,',
                 role: 'complex_clause',
-                noteVi: 'Câu phức nhượng bộ (although...) giúp nâng band điểm Ngữ pháp.',
-                noteEn: 'Concessive complex clause raising grammatical range.',
+                noteVi: 'Câu phức đối chiếu (Whereas...) làm rõ điểm yếu của việc mở rộng đường.',
+                noteEn: 'Contrastive complex clause highlighting induced car demand.',
               },
-              { id: 'v13', text: ' ' },
+              { id: 'vt8', text: ' integrated transit networks permanently ease peak-hour congestion. ' },
               {
-                id: 'v14',
-                text: 'Finally,',
-                role: 'linking_device',
-                noteVi: 'Từ nối khép lại ý cuối về kiểm soát lo âu.',
-                noteEn: 'Final sequencing transition introducing anxiety management.',
+                id: 'vt9',
+                text: 'For example, cities that linked suburban rail stations with affordable feeder buses saw noticeable drops in downtown traffic.',
+                role: 'example',
+                noteVi: 'Ví dụ thực tế minh họa hiệu quả kết nối đa phương thức.',
+                noteEn: 'Concrete urban policy example supporting the claim.',
               },
-              { id: 'v15', text: ' practicing deep breathing before stepping onto the stage keeps your pace steady. Let me know if you want to rehearse with me this weekend. Best, Lan' },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -449,13 +401,12 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           'Leverage concessive clauses (Whereas, While, Even though) to build balanced contrast.',
         ],
         models: [
-          {
+          defineModel({
             id: 'handbook-cohesion-model',
             title: 'Annotated Model · Remote Work & Urban Sustainability',
             subtitleVi: 'Minh họa kết hợp Hedging, câu phức và từ nối học thuật',
             subtitleEn: 'Illustrating hedging, complex subordination, and cohesion',
             promptEn: 'Discuss how flexible remote work policies affect urban sustainability and workplace collaboration.',
-            wordCount: 108,
             segments: [
               {
                 id: 'ah1',
@@ -497,7 +448,7 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteEn: 'Specific empirical example reinforcing the argument.',
               },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -673,17 +624,16 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           'Toggle clause highlighting on and off to test your recognition of each functional sentence component.',
         ],
         models: [
-          {
+          defineModel({
             id: 'eight-slot-model-paragraph',
             title: '8-Slot Model · Benefits of Peer Review in Writing Classes',
-            subtitleVi: 'Đoạn văn hoàn chỉnh theo đúng trình tự 8 slot',
-            subtitleEn: 'Full paragraph mapped cleanly onto the 8-slot frame',
+            subtitleVi: 'Đoạn văn hoàn chỉnh theo đúng trình tự 8 slot (Slot 1 – Slot 8)',
+            subtitleEn: 'Full paragraph mapped cleanly onto all 8 functional slots',
             promptEn: 'Explain why structured peer review improves student academic writing.',
-            wordCount: 142,
             segments: [
               {
                 id: 'sp1',
-                text: 'Structured peer review significantly accelerates academic writing improvement among university students.',
+                text: 'Structured peer review significantly accelerates academic writing improvement among university students across disciplines.',
                 role: 'topic_sentence',
                 noteVi: 'Slot 1 · Topic Sentence nêu rõ chủ đề (peer review) và tác động tích cực.',
                 noteEn: 'Slot 1 · Topic Sentence stating the core claim.',
@@ -699,7 +649,7 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
               { id: 'sp4', text: ' ' },
               {
                 id: 'sp5',
-                text: 'reading classmates’ drafts trains learners to notice unclear thesis statements and weak transitions.',
+                text: 'reading classmates’ early drafts trains learners to spot unclear thesis statements and weak paragraph transitions.',
                 role: 'supporting_idea',
                 noteVi: 'Slot 2 · Supporting Idea 1.',
                 noteEn: 'Slot 2 · First supporting argument.',
@@ -707,18 +657,18 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
               { id: 'sp6', text: ' ' },
               {
                 id: 'sp7',
-                text: 'Because students evaluate criteria from a reader’s perspective,',
+                text: 'Because students evaluate rubric criteria from an authentic reader’s perspective,',
                 role: 'complex_clause',
-                noteVi: 'Slot 3 · Mệnh đề nguyên nhân giải thích cơ chế nhận thức.',
-                noteEn: 'Slot 3 · Causal complex clause explaining reader awareness.',
+                noteVi: 'Slot 3 · Explanation 1 dùng mệnh đề nguyên nhân giải thích cơ chế nhận thức.',
+                noteEn: 'Slot 3 · Explanation 1 using a causal clause for reader awareness.',
               },
-              { id: 'sp8', text: ' they transfer that critical eye back into their own revisions. ' },
+              { id: 'sp8', text: ' they quickly transfer that critical eye back into their own subsequent revisions. ' },
               {
                 id: 'sp9',
-                text: 'For example, learners who annotate two peer essays often eliminate redundant sentences before submitting their final copy.',
+                text: 'For example, learners who annotate two peer essays routinely eliminate redundant sentences before submitting their final copy.',
                 role: 'example',
-                noteVi: 'Slot 4 · Ví dụ minh họa cho nhánh 1.',
-                noteEn: 'Slot 4 · Concrete classroom example.',
+                noteVi: 'Slot 4 · Example 1 minh họa cho nhánh 1.',
+                noteEn: 'Slot 4 · Concrete classroom example for Idea 1.',
               },
               { id: 'sp10', text: ' ' },
               {
@@ -731,17 +681,25 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
               { id: 'sp12', text: ' ' },
               {
                 id: 'sp13',
-                text: 'timely feedback from peers builds confidence in revising multiple drafts.',
+                text: 'timely constructive feedback from peers builds lasting confidence in revising multiple drafts.',
                 role: 'supporting_idea',
                 noteVi: 'Slot 5 · Supporting Idea 2.',
                 noteEn: 'Slot 5 · Second supporting idea.',
               },
               { id: 'sp14', text: ' ' },
               {
+                id: 'sp14b',
+                text: 'In particular, receiving concrete suggestions before final grading reduces writing anxiety and clarifies exactly which grammar patterns need repair.',
+                role: 'supporting_idea',
+                noteVi: 'Slot 6 · Explanation 2 làm rõ cơ chế tâm lý và nhận diện lỗi từ phản hồi sớm.',
+                noteEn: 'Slot 6 · Explanation 2 clarifying how early feedback lowers anxiety and targets errors.',
+              },
+              { id: 'sp14c', text: ' ' },
+              {
                 id: 'sp15',
-                text: 'For instance, workshops pairing novice and senior writers routinely yield higher coherence scores on Attempt 2.',
+                text: 'For instance, workshops pairing novice and senior writers consistently yield higher coherence scores on Attempt 2 submissions.',
                 role: 'example',
-                noteVi: 'Slot 7 · Ví dụ về tiến bộ điểm ở Attempt 2.',
+                noteVi: 'Slot 7 · Example 2 về tiến bộ điểm ở Attempt 2.',
                 noteEn: 'Slot 7 · Specific revision outcome example.',
               },
               { id: 'sp16', text: ' ' },
@@ -752,9 +710,9 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteVi: 'Từ nối mở đầu câu kết Slot 8.',
                 noteEn: 'Concluding linker introducing Slot 8.',
               },
-              { id: 'sp18', text: ' guided peer review fosters both analytical reading and independent self-editing.' },
+              { id: 'sp18', text: ' guided peer review fosters both sharper analytical reading and independent academic self-editing.' },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -918,13 +876,12 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           'Notice how causal verbs (trigger, exacerbate, alleviate) avoid repeating "because".',
         ],
         models: [
-          {
+          defineModel({
             id: 'model-cause-effect',
             title: 'Cause & Effect Model · Urban Light Pollution',
             subtitleVi: 'Phân tích nguyên nhân và hệ quả sinh thái',
             subtitleEn: 'Tracing drivers and ecological effects',
             promptEn: 'Write a Cause & Effect paragraph explaining how excessive artificial lighting affects urban ecosystems.',
-            wordCount: 98,
             segments: [
               {
                 id: 'np1',
@@ -966,14 +923,13 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteEn: 'Quantified field survey example.',
               },
             ],
-          },
-          {
+          }),
+          defineModel({
             id: 'model-problem-solution',
             title: 'Problem & Solution Model · Antibiotic Misuse',
             subtitleVi: 'Mô tả vấn đề y tế công cộng và biện pháp kiểm soát',
             subtitleEn: 'Public health challenge and actionable remedies',
             promptEn: 'Write a Problem & Solution paragraph on reducing non-prescription antibiotic use.',
-            wordCount: 95,
             segments: [
               {
                 id: 'ps1',
@@ -1015,7 +971,7 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteEn: 'Contextualized healthcare example.',
               },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -1169,14 +1125,13 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           'Never introduce brand-new arguments in the conclusion; synthesize the claims already proven.',
         ],
         models: [
-          {
+          defineModel({
             id: 'essay-model-discussion',
             title: 'Essay Body Model · Standardized Testing vs Continuous Assessment',
             subtitleVi: 'Đoạn thân bài mẫu cho dạng đề Discussion (Balanced View)',
             subtitleEn: 'Sample body paragraph for a Discussion essay prompt',
             promptEn:
               'Some educators prefer standardized final exams, whereas others favor continuous coursework assessment. Discuss both views and give your opinion.',
-            wordCount: 118,
             segments: [
               {
                 id: 'es1',
@@ -1218,7 +1173,7 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteEn: 'Medical education example illustrating blended assessment.',
               },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -1307,14 +1262,13 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
           },
         ],
         models: [
-          {
+          defineModel({
             id: 'clinic-upgraded-model',
             title: 'Class Clinic Model · Balancing Clinical Work and Study',
             subtitleVi: 'Bản mẫu đã hiệu chỉnh theo Rubric VSTEP B1–B2 của lớp CK1/CH',
             subtitleEn: 'Calibrated model response aligned with the CK1/CH rubric',
             promptEn:
               'Discuss effective ways for postgraduate medical students to balance hospital shifts with English exam preparation.',
-            wordCount: 102,
             segments: [
               {
                 id: 'ck1',
@@ -1356,7 +1310,7 @@ export const WRITING_GUIDES: readonly WritingGuideDefinition[] = [
                 noteEn: 'Cohort-relevant example contrasting spaced review with cramming.',
               },
             ],
-          },
+          }),
         ],
       },
     ],
@@ -1371,60 +1325,4 @@ export function getWritingGuideBySlug(
     return null;
   }
   return WRITING_GUIDES.find((guide) => guide.slug === normalized) ?? null;
-}
-
-export function filterWritingGuides<
-  T extends Pick<
-    WritingGuideDefinition,
-    | 'slug'
-    | 'title'
-    | 'subtitleVi'
-    | 'subtitleEn'
-    | 'descriptionVi'
-    | 'descriptionEn'
-    | 'level'
-    | 'category'
-    | 'isPublic'
-    | 'highlightsVi'
-    | 'highlightsEn'
-  >,
->(guides: readonly T[], filters: WritingGuideFilter): T[] {
-  const category =
-    filters.category && filters.category !== 'all' ? filters.category : null;
-  const publicOnly = Boolean(filters.publicOnly);
-  const normalizedQuery = (filters.query ?? '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
-  const tokens = normalizedQuery ? normalizedQuery.split(' ') : [];
-
-  return guides.filter((guide) => {
-    if (category && guide.category !== category) {
-      return false;
-    }
-    if (publicOnly && !guide.isPublic) {
-      return false;
-    }
-    if (tokens.length === 0) {
-      return true;
-    }
-
-    const haystack = [
-      guide.slug,
-      guide.title,
-      guide.subtitleVi,
-      guide.subtitleEn,
-      guide.descriptionVi,
-      guide.descriptionEn,
-      guide.level,
-      guide.category,
-      ...guide.highlightsVi,
-      ...guide.highlightsEn,
-    ]
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .toLowerCase();
-
-    return tokens.every((token) => haystack.includes(token));
-  });
 }

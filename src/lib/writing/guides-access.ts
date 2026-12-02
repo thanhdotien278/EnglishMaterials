@@ -5,7 +5,7 @@ import { normalizeRole, type UserRole } from '@/lib/navigation';
 import type {
   WritingGuideDefinition,
   WritingGuideSummary,
-} from './guides-catalog';
+} from './guides-types';
 
 export interface WritingGuideViewerScope {
   role: UserRole;
@@ -99,6 +99,8 @@ export function evaluateWritingGuideAccess(
 /**
  * Resolves the server-side class/course scope for the current session.
  * Never trusts client inputs; fails closed on DB errors.
+ * Archived classes (`isActive = false`) remain readable for active enrollments and assigned teachers,
+ * matching `isStudentEnrolledInClassInDb` and `listClassesForUser` across the portal.
  */
 export async function getViewerGuideScope(
   session: AppSession | null,

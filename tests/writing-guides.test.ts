@@ -6,6 +6,7 @@ import {
   projectGuidesForHub,
 } from '@/lib/writing/guides-access';
 import {
+  countWordsFromSegments,
   filterWritingGuides,
   getWritingGuideBySlug,
   WRITING_GUIDES,
@@ -85,15 +86,42 @@ describe('Writing Guides catalog & structural frames', () => {
     expect(sixEssaysFrame?.items).toHaveLength(6);
 
     const vstepGuide = getWritingGuideBySlug('vstep-writing');
-    const vstepEmailFrame = vstepGuide?.steps
-      .flatMap((s) => s.frames ?? [])
-      .find((f) => f.id === 'vstep-task1-email-structure');
+    const vstepEmailStep = vstepGuide?.steps.find(
+      (s) => s.id === 'vstep-task1-email-frame',
+    );
+    const vstepEmailFrame = vstepEmailStep?.frames?.find(
+      (f) => f.id === 'vstep-task1-email-structure',
+    );
     expect(vstepEmailFrame?.items.length).toBeGreaterThanOrEqual(5);
+
+    const vstepEmailModel = vstepEmailStep?.models?.find(
+      (m) => m.id === 'vstep-task1-model-email',
+    );
+    expect(vstepEmailModel).toBeDefined();
+    expect(vstepEmailModel!.wordCount).toBeGreaterThanOrEqual(120);
+
+    const vstepTask2Step = vstepGuide?.steps.find(
+      (s) => s.id === 'vstep-task2-strategy',
+    );
+    expect(vstepTask2Step?.models?.some((m) => m.id === 'vstep-task2-model-body')).toBe(true);
+
+    const eightSlotModel = paragraphGuide?.steps
+      .flatMap((s) => s.models ?? [])
+      .find((m) => m.id === 'eight-slot-model-paragraph');
+    expect(eightSlotModel).toBeDefined();
+    expect(eightSlotModel!.wordCount).toBeGreaterThanOrEqual(130);
+    const slotNotes = eightSlotModel!.segments
+      .map((seg) => seg.noteEn ?? '')
+      .join(' ');
+    for (const slot of ['Slot 1', 'Slot 2', 'Slot 3', 'Slot 4', 'Slot 5', 'Slot 6', 'Slot 7', 'Slot 8']) {
+      expect(slotNotes).toContain(slot);
+    }
 
     for (const guide of WRITING_GUIDES) {
       const models = guide.steps.flatMap((s) => s.models ?? []);
       expect(models.length).toBeGreaterThan(0);
       for (const model of models) {
+        expect(model.wordCount).toBe(countWordsFromSegments(model.segments));
         const roles = new Set(
           model.segments.map((seg) => seg.role).filter(Boolean),
         );
@@ -180,6 +208,14 @@ describe('Writing Guides server-side access control & projection', () => {
       ),
     ).toEqual({ allowed: true });
 
+    // Student matching by requiredClassCodes (including archived class read continuity)
+    expect(
+      evaluateWritingGuideAccess(
+        { role: 'student', enrolledClassCodes: ['CK1-51'] },
+        { isPublic: false, requiredClassCodes: ['ck1-51'] },
+      ),
+    ).toEqual({ allowed: true });
+
     // Admin bypasses class gating; misconfigured private guide without requirements fails closed for non-admin
     expect(evaluateWritingGuideAccess({ role: 'admin' }, classGuide)).toEqual({
       allowed: true,
@@ -202,11 +238,13 @@ describe('Writing Guides server-side access control & projection', () => {
       {
         courseSlug: 'ck1',
         classCode: 'CK1-51',
+        classIsActive: false,
         status: 'active',
       },
       {
         courseSlug: 'ielts',
         classCode: 'IELTS-01',
+        classIsActive: true,
         status: 'dropped',
       },
     ]);
