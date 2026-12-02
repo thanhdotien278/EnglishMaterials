@@ -58,6 +58,9 @@ interface MockTxOptions {
 function createMockTransactionDb(options: MockTxOptions) {
   let selectIndex = 0;
   const insertedValues: unknown[] = [];
+  const updatedCalls: Array<{ values: unknown; where: unknown }> = [];
+  const whereArgs: unknown[] = [];
+  const leftJoinArgs: Array<{ table: unknown; on: unknown }> = [];
 
   const tx = {
     select: vi.fn(() => {
@@ -66,8 +69,14 @@ function createMockTransactionDb(options: MockTxOptions) {
       const chain: Record<string, unknown> = {};
       chain.from = vi.fn(() => chain);
       chain.innerJoin = vi.fn(() => chain);
-      chain.leftJoin = vi.fn(() => chain);
-      chain.where = vi.fn(() => chain);
+      chain.leftJoin = vi.fn((table: unknown, on: unknown) => {
+        leftJoinArgs.push({ table, on });
+        return chain;
+      });
+      chain.where = vi.fn((cond: unknown) => {
+        whereArgs.push(cond);
+        return chain;
+      });
       chain.limit = vi.fn(() =>
         Promise.resolve(currentCall === 0 ? options.sourceRows : []),
       );
@@ -85,6 +94,17 @@ function createMockTransactionDb(options: MockTxOptions) {
         return Promise.resolve(undefined);
       }),
     })),
+    update: vi.fn(() => ({
+      set: vi.fn((vals: unknown) => ({
+        where: vi.fn((cond: unknown) => {
+          updatedCalls.push({ values: vals, where: cond });
+          if (options.insertError) {
+            return Promise.reject(options.insertError);
+          }
+          return Promise.resolve(undefined);
+        }),
+      })),
+    })),
   };
 
   const db = {
@@ -93,7 +113,7 @@ function createMockTransactionDb(options: MockTxOptions) {
     ),
   };
 
-  return { db, tx, insertedValues };
+  return { db, tx, insertedValues, updatedCalls, whereArgs, leftJoinArgs };
 }
 
 function createSequentialSelectDb(rowBatches: unknown[][]) {
@@ -179,6 +199,54 @@ describe('Pure revision & score progression helpers (src/lib/results/revisions.t
         null,
       ),
     ).toBeNull();
+
+    // Scale mismatch on total maxScore -> null
+    expect(
+      computeAttemptProgression(
+        { totalScore: 80, maxScore: 100, criteriaScores: [] },
+        { totalScore: 8, maxScore: 10, criteriaScores: [] },
+      ),
+    ).toBeNull();
+
+    // Prototype pollution keys and mismatched criterion max values are safely skipped
+    const safeProgression = computeAttemptProgression(
+      {
+        totalScore: 8,
+        maxScore: 10,
+        criteriaScores: [
+          { key: '__proto__', label: 'Bad', score: 2, max: 2.5 },
+          { key: 'constructor', label: 'Bad2', score: 2, max: 2.5 },
+          { key: 'mismatched', label: 'Scale Changed', score: 3, max: 5 },
+          {
+            key: 'nan_max',
+            label: 'Fallback Max',
+            score: 2,
+            max: Number.NaN,
+          },
+        ],
+      },
+      {
+        totalScore: 7,
+        maxScore: 10,
+        criteriaScores: [
+          { key: '__proto__', label: 'Bad', score: 1, max: 2.5 },
+          { key: 'constructor', label: 'Bad2', score: 1, max: 2.5 },
+          { key: 'mismatched', label: 'Scale Changed', score: 2, max: 2.5 },
+          {
+            key: 'nan_max',
+            label: 'Fallback Max',
+            score: 1.5,
+            max: Number.NaN,
+          },
+        ],
+      },
+    );
+    expect(safeProgression).not.toBeNull();
+    expect(Object.hasOwn(safeProgression!.criteria, '__proto__')).toBe(false);
+    expect(Object.hasOwn(safeProgression!.criteria, 'constructor')).toBe(false);
+    expect(Object.hasOwn(safeProgression!.criteria, 'mismatched')).toBe(false);
+    expect(safeProgression!.criteria.nan_max.max).toBe(0);
+    expect(safeProgression!.criteria.nan_max.formattedDelta).toBe('+0.5');
   });
 
   it('counts words accurately, validates revision schema bounds, and maps API error codes', () => {
@@ -598,6 +666,114 @@ describe('POST /api/my-results/[submissionId]/revisions route security & respons
     expect(inserted.attemptNo).toBe(2);
     expect(inserted.wordCount).toBe(4);
   });
+
+  it('whitelists non-object/non-string Zod errors to VALIDATION_ERROR and forwards service error codes with Cache-Control: no-store', async () => {
+    const { POST } = await import(
+      '@/app/api/my-results/[submissionId]/revisions/route'
+    );
+
+    // Non-object JSON & non-string title -> code MUST be whitelisted 'VALIDATION_ERROR'
+    for (const badBody of [null, 123, { text: 'Valid essay', title: 999 }]) {
+      mockGetServerSession.mockResolvedValueOnce(makeStudentSession('student-1'));
+      const res = await POST(
+        new Request('http://localhost:3000/api/my-results/sub-1/revisions', {
+          method: 'POST',
+          headers: {
+            origin: 'http://localhost:3000',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(badBody),
+        }),
+        { params: Promise.resolve({ submissionId: 'sub-1' }) },
+      );
+      expect(res.status).toBe(400);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      const payload = await res.json();
+      expect(payload.error).toBe('VALIDATION_ERROR');
+      expect(payload.code).toBe('VALIDATION_ERROR');
+    }
+
+    // Forward 403, 404, 409, and 503 with Cache-Control: no-store
+    const serviceErrorCases: Array<{
+      db: unknown;
+      expectedStatus: number;
+      expectedError: string;
+    }> = [
+      {
+        db: createMockTransactionDb({
+          sourceRows: [
+            {
+              submissionId: 'sub-1',
+              studentId: 'student-1',
+              assignmentId: 'asg-1',
+              submissionClassId: 'cls-1',
+              assignmentClassId: 'cls-1',
+              attemptNo: 1,
+              submissionStatus: 'released',
+              allowRevision: false,
+              maxAttempts: 2,
+              assignmentStatus: 'open',
+              gradeId: 'grade-1',
+              gradeIsReleased: true,
+            },
+          ],
+        }).db,
+        expectedStatus: 403,
+        expectedError: 'REVISION_NOT_ALLOWED',
+      },
+      {
+        db: createMockTransactionDb({ sourceRows: [] }).db,
+        expectedStatus: 404,
+        expectedError: 'SUBMISSION_NOT_FOUND',
+      },
+      {
+        db: createMockTransactionDb({
+          sourceRows: [
+            {
+              submissionId: 'sub-1',
+              studentId: 'student-1',
+              assignmentId: 'asg-1',
+              submissionClassId: 'cls-1',
+              assignmentClassId: 'cls-1',
+              attemptNo: 1,
+              submissionStatus: 'released',
+              allowRevision: true,
+              maxAttempts: 3,
+              assignmentStatus: 'open',
+              gradeId: null,
+              gradeIsReleased: null,
+            },
+          ],
+        }).db,
+        expectedStatus: 409,
+        expectedError: 'SUBMISSION_NOT_RELEASED',
+      },
+      {
+        db: null,
+        expectedStatus: 503,
+        expectedError: 'DATABASE_UNAVAILABLE',
+      },
+    ];
+
+    for (const tc of serviceErrorCases) {
+      mockGetServerSession.mockResolvedValueOnce(makeStudentSession('student-1'));
+      mockGetDb.mockReturnValueOnce(tc.db);
+      const res = await POST(
+        new Request('http://localhost:3000/api/my-results/sub-1/revisions', {
+          method: 'POST',
+          headers: {
+            origin: 'http://localhost:3000',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ text: 'Valid revised text.' }),
+        }),
+        { params: Promise.resolve({ submissionId: 'sub-1' }) },
+      );
+      expect(res.status).toBe(tc.expectedStatus);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toEqual({ error: tc.expectedError });
+    }
+  });
 });
 
 describe('Extended results queries: in-memory list scoreDelta & detail sibling attempts progression', () => {
@@ -791,5 +967,377 @@ describe('Extended results queries: in-memory list scoreDelta & detail sibling a
     expect(res.detail.progression?.totalDelta).toBe(0.7);
     expect(res.detail.progression?.criteria.task_response.formattedDelta).toBe('+0.5');
     expect(res.detail.progression?.criteria.grammar.formattedDelta).toBe('-0.25');
+  });
+
+  it('validates direct service input, verifies createSubmissionRevision SQL predicates, rejects stale attempt revision, and promotes existing draft at nextAttemptNo', async () => {
+    // Direct validation without going through route
+    await expect(
+      createSubmissionRevision('sub-1', 'student-1', { text: '   ' }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 400,
+      code: 'REVISION_TEXT_REQUIRED',
+    });
+
+    const sourceRow = {
+      submissionId: 'sub-1',
+      studentId: 'student-1',
+      assignmentId: 'asg-1',
+      submissionClassId: 'cls-ck1',
+      assignmentClassId: 'cls-ck1',
+      attemptNo: 1,
+      submissionStatus: 'released' as const,
+      allowRevision: true,
+      maxAttempts: 3,
+      assignmentStatus: 'open' as const,
+      gradeId: 'grade-1',
+      gradeIsReleased: true,
+    };
+
+    // Stale older attempt (source.attemptNo = 1 < latestAttemptNo = 2) -> 409 REVISION_CONFLICT
+    mockGetDb.mockReturnValueOnce(
+      createMockTransactionDb({
+        sourceRows: [sourceRow],
+        siblingRows: [
+          {
+            submissionId: 'sub-2',
+            attemptNo: 2,
+            submissionStatus: 'released',
+            gradeId: 'grade-2',
+            gradeIsReleased: true,
+          },
+          {
+            submissionId: 'sub-1',
+            attemptNo: 1,
+            submissionStatus: 'released',
+            gradeId: 'grade-1',
+            gradeIsReleased: true,
+          },
+        ],
+      }).db,
+    );
+    await expect(
+      createSubmissionRevision('sub-1', 'student-1', { text: 'Stale revision' }),
+    ).resolves.toEqual({ ok: false, status: 409, code: 'REVISION_CONFLICT' });
+
+    // Existing draft at nextAttemptNo (attemptNo = 2) is promoted via UPDATE (no INSERT)
+    const draftMock = createMockTransactionDb({
+      sourceRows: [sourceRow],
+      siblingRows: [
+        {
+          submissionId: 'sub-draft-2',
+          attemptNo: 2,
+          submissionStatus: 'draft',
+          gradeId: null,
+          gradeIsReleased: null,
+        },
+        {
+          submissionId: 'sub-1',
+          attemptNo: 1,
+          submissionStatus: 'released',
+          gradeId: 'grade-1',
+          gradeIsReleased: true,
+        },
+      ],
+    });
+    mockGetDb.mockReturnValueOnce(draftMock.db);
+
+    const promoted = await createSubmissionRevision('sub-1', 'student-1', {
+      text: 'Promoted draft essay body.',
+      title: 'Promoted Title',
+    });
+    expect(promoted.ok).toBe(true);
+    if (!promoted.ok) {
+      throw new Error('Expected promoted draft to succeed');
+    }
+    expect(promoted.data.submissionId).toBe('sub-draft-2');
+    expect(promoted.data.attemptNo).toBe(2);
+    expect(promoted.data.wordCount).toBe(4);
+    expect(draftMock.tx.insert).not.toHaveBeenCalled();
+    expect(draftMock.updatedCalls).toHaveLength(1);
+    const updatedSet = draftMock.updatedCalls[0].values as Record<string, unknown>;
+    expect(updatedSet.status).toBe('submitted');
+    expect(updatedSet.wordCount).toBe(4);
+    expect(updatedSet.submittedAt).toBeInstanceOf(Date);
+
+    // Assert SQL predicates on createSubmissionRevision leftJoin & where
+    const sourceJoinSql = compileSql(draftMock.leftJoinArgs[0].on);
+    expect(sourceJoinSql.sql).toContain('"grades"."is_released" = $1');
+    expect(sourceJoinSql.params).toEqual([true]);
+
+    const siblingJoinSql = compileSql(draftMock.leftJoinArgs[1].on);
+    expect(siblingJoinSql.sql).toContain('"grades"."is_released" = $1');
+    expect(siblingJoinSql.params).toEqual([true]);
+
+    const siblingWhereSql = compileSql(draftMock.whereArgs[1]);
+    expect(siblingWhereSql.sql).toContain('"submissions"."assignment_id" = $1');
+    expect(siblingWhereSql.sql).toContain('"submissions"."student_id" = $2');
+    expect(siblingWhereSql.params).toEqual(['asg-1', 'student-1']);
+  });
+
+  it('skips listStudentResults scoreDelta on mismatched maxScore and enforces all canSubmitRevision guards, sibling masking, and priorReleasedEntry bounds', async () => {
+    // 1. listStudentResults ignores delta when maxScore differs between attempts
+    const baseListRow = {
+      assignmentId: 'asg-scale',
+      assignmentTitle: 'Mixed Scale Assignment',
+      moduleType: 'paragraph',
+      wordCount: 140,
+      classId: 'cls-1',
+      classCode: 'CK1-51',
+      className: 'CK1-51',
+      courseId: 'c-1',
+      courseSlug: 'ck1',
+      courseTitleVi: 'CK1',
+      courseTitleEn: 'CK1',
+      rubricTitle: 'Rubric',
+      rubricMaxScore: 10,
+      gradeGraderType: 'teacher' as const,
+      gradeInlineAnnotations: [],
+      submissionStatus: 'released' as const,
+      submittedAt: new Date('2026-12-01T08:00:00.000Z'),
+      gradeIsReleased: true,
+      gradeReleasedAt: new Date('2026-12-01T12:00:00.000Z'),
+    };
+    mockGetDb.mockReturnValueOnce(
+      createSequentialSelectDb([
+        [
+          {
+            ...baseListRow,
+            submissionId: 's-2',
+            attemptNo: 2,
+            gradeId: 'g-2',
+            gradeTotalScore: 85,
+            gradeMaxScore: 100,
+          },
+          {
+            ...baseListRow,
+            submissionId: 's-1',
+            attemptNo: 1,
+            gradeId: 'g-1',
+            gradeTotalScore: 8,
+            gradeMaxScore: 10,
+          },
+        ],
+      ]).db,
+    );
+    const listRes = await listStudentResults('student-1');
+    expect(listRes.status).toBe('ok');
+    if (listRes.status === 'ok') {
+      expect(listRes.items[0].scoreDelta).toBeNull();
+      expect(listRes.items[0].previousAttemptNo).toBeNull();
+    }
+
+    // Helper for getStudentSubmissionDetail base row
+    const baseDetail = {
+      submissionId: 'sub-1',
+      studentId: 'student-1',
+      assignmentId: 'asg-1',
+      assignmentTitle: 'CK1 Paragraph 1',
+      assignmentStatus: 'open' as const,
+      moduleType: 'paragraph',
+      allowRevision: true,
+      maxAttempts: 3,
+      attemptNo: 1,
+      wordCount: 150,
+      durationSec: 1200,
+      submissionStatus: 'released' as const,
+      submittedAt: new Date('2026-12-01T08:00:00.000Z'),
+      content: { text: 'Essay text.' },
+      promptConfig: {},
+      classId: 'cls-1',
+      classCode: 'CK1-51',
+      className: 'CK1-51',
+      studentCodeInClass: 'HV07',
+      courseId: 'c-1',
+      courseSlug: 'ck1',
+      courseTitleVi: 'CK1',
+      courseTitleEn: 'CK1',
+      rubricId: 'rubric-paragraph',
+      rubricCode: 'paragraph',
+      rubricTitle: 'Academic Paragraph Rubric',
+      rubricMaxScore: 10,
+      rubricCriteria: [],
+      rubricErrorCodes: [],
+      gradeId: 'grade-1',
+      gradeIsReleased: true,
+      gradeGraderType: 'teacher' as const,
+      gradeTotalScore: 7.5,
+      gradeMaxScore: 10,
+      gradeCriteriaScores: [
+        { key: 'task_response', label: 'Task Response', score: 2, max: 2.5 },
+      ],
+      gradeInlineAnnotations: [],
+      gradeModelRewrite: '',
+      gradeOverallFeedback: '',
+      gradeReleasedAt: new Date('2026-12-01T10:00:00.000Z'),
+    };
+
+    // 2. All disqualifying guards for canSubmitRevision === false
+    const guardScenarios: Array<{
+      label: string;
+      row: Record<string, unknown>;
+      siblings: unknown[];
+    }> = [
+      {
+        label: 'allowRevision false',
+        row: { ...baseDetail, allowRevision: false },
+        siblings: [baseDetail],
+      },
+      {
+        label: 'assignmentStatus draft',
+        row: { ...baseDetail, assignmentStatus: 'draft' },
+        siblings: [baseDetail],
+      },
+      {
+        label: 'current grade unreleased',
+        row: { ...baseDetail, gradeIsReleased: false },
+        siblings: [{ ...baseDetail, gradeIsReleased: false }],
+      },
+      {
+        label: 'pending sibling exists (also masks sibling score)',
+        row: { ...baseDetail },
+        siblings: [
+          baseDetail,
+          {
+            submissionId: 'sub-2',
+            attemptNo: 2,
+            submissionStatus: 'ai_graded',
+            submittedAt: new Date('2026-12-02T08:00:00.000Z'),
+            gradeId: 'grade-secret',
+            gradeIsReleased: false,
+            gradeTotalScore: 9.9,
+            gradeMaxScore: 10,
+            gradeCriteriaScores: [],
+            gradeReleasedAt: null,
+          },
+        ],
+      },
+      {
+        label: 'latestAttemptNo >= maxAttempts',
+        row: { ...baseDetail, maxAttempts: 1 },
+        siblings: [baseDetail],
+      },
+      {
+        label: 'viewing older Attempt 1 when Attempt 2 is released',
+        row: { ...baseDetail, attemptNo: 1, maxAttempts: 3 },
+        siblings: [
+          baseDetail,
+          {
+            submissionId: 'sub-2',
+            attemptNo: 2,
+            submissionStatus: 'released',
+            submittedAt: new Date('2026-12-02T08:00:00.000Z'),
+            gradeId: 'grade-2',
+            gradeIsReleased: true,
+            gradeTotalScore: 8.5,
+            gradeMaxScore: 10,
+            gradeCriteriaScores: [],
+            gradeReleasedAt: new Date('2026-12-02T10:00:00.000Z'),
+          },
+        ],
+      },
+    ];
+
+    for (const scenario of guardScenarios) {
+      mockGetDb.mockReturnValueOnce(
+        createSequentialSelectDb([[scenario.row], scenario.siblings]).db,
+      );
+      const detailRes = await getStudentSubmissionDetail(
+        String(scenario.row.submissionId),
+        'student-1',
+      );
+      expect(detailRes.status).toBe('ok');
+      if (detailRes.status !== 'ok') {
+        throw new Error(`Expected ok for ${scenario.label}`);
+      }
+      expect(detailRes.detail.canSubmitRevision).toBe(false);
+
+      if (scenario.label.includes('masks sibling score')) {
+        const maskedSibling = detailRes.detail.attempts.find(
+          (a) => a.submissionId === 'sub-2',
+        );
+        expect(maskedSibling?.resultStatus).toBe('pending');
+        expect(maskedSibling?.totalScore).toBeNull();
+      }
+      if (scenario.label.includes('older Attempt 1')) {
+        expect(detailRes.detail.progression).toBeNull();
+        expect(detailRes.detail.previousReleasedAttempt).toBeNull();
+      }
+    }
+
+    // 3. Attempt 3 with released Attempts 1 & 2 compares against Attempt 2 (not Attempt 1)
+    mockGetDb.mockReturnValueOnce(
+      createSequentialSelectDb([
+        [
+          {
+            ...baseDetail,
+            submissionId: 'sub-3',
+            attemptNo: 3,
+            maxAttempts: 4,
+            gradeId: 'grade-3',
+            gradeTotalScore: 9.0,
+            gradeCriteriaScores: [
+              { key: 'task_response', label: 'Task Response', score: 2.5, max: 2.5 },
+            ],
+          },
+        ],
+        [
+          {
+            submissionId: 'sub-1',
+            attemptNo: 1,
+            submissionStatus: 'released',
+            submittedAt: new Date('2026-11-28T08:00:00.000Z'),
+            gradeId: 'grade-1',
+            gradeIsReleased: true,
+            gradeTotalScore: 6.0,
+            gradeMaxScore: 10,
+            gradeCriteriaScores: [
+              { key: 'task_response', label: 'Task Response', score: 1.5, max: 2.5 },
+            ],
+            gradeReleasedAt: new Date('2026-11-28T10:00:00.000Z'),
+          },
+          {
+            submissionId: 'sub-2',
+            attemptNo: 2,
+            submissionStatus: 'released',
+            submittedAt: new Date('2026-11-30T08:00:00.000Z'),
+            gradeId: 'grade-2',
+            gradeIsReleased: true,
+            gradeTotalScore: 8.25,
+            gradeMaxScore: 10,
+            gradeCriteriaScores: [
+              { key: 'task_response', label: 'Task Response', score: 2.0, max: 2.5 },
+            ],
+            gradeReleasedAt: new Date('2026-11-30T10:00:00.000Z'),
+          },
+          // Deliberately stale sibling row for sub-3 should be reconciled with row's snapshot
+          {
+            submissionId: 'sub-3',
+            attemptNo: 3,
+            submissionStatus: 'submitted',
+            submittedAt: new Date('2026-12-01T08:00:00.000Z'),
+            gradeId: null,
+            gradeIsReleased: null,
+            gradeTotalScore: null,
+            gradeMaxScore: null,
+            gradeCriteriaScores: null,
+            gradeReleasedAt: null,
+          },
+        ],
+      ]).db,
+    );
+
+    const attempt3Res = await getStudentSubmissionDetail('sub-3', 'student-1');
+    expect(attempt3Res.status).toBe('ok');
+    if (attempt3Res.status !== 'ok') {
+      throw new Error('Expected ok');
+    }
+    expect(attempt3Res.detail.previousReleasedAttempt?.attemptNo).toBe(2);
+    expect(attempt3Res.detail.progression?.totalDelta).toBe(0.75);
+    expect(attempt3Res.detail.progression?.criteria.task_response.formattedDelta).toBe(
+      '+0.5',
+    );
+    expect(attempt3Res.detail.hasPendingAttempt).toBe(false);
+    expect(attempt3Res.detail.canSubmitRevision).toBe(true);
   });
 });

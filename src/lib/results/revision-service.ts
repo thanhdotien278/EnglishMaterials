@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   assignments,
@@ -10,7 +10,12 @@ import {
   type SubmissionStatus,
 } from '@/db/schema';
 import { extractPgError } from '@/lib/classes/validation';
-import { countWords, type CreateRevisionInput } from './revisions';
+import {
+  countWords,
+  createRevisionSchema,
+  KNOWN_REVISION_VALIDATION_CODES,
+  type CreateRevisionInput,
+} from './revisions';
 
 export interface CreatedRevisionSubmission {
   submissionId: string;
@@ -23,6 +28,10 @@ export interface CreatedRevisionSubmission {
 }
 
 export type CreateRevisionErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'REVISION_TEXT_REQUIRED'
+  | 'REVISION_TEXT_TOO_LONG'
+  | 'REVISION_TITLE_TOO_LONG'
   | 'FORBIDDEN'
   | 'SUBMISSION_NOT_FOUND'
   | 'ASSIGNMENT_NOT_AVAILABLE'
@@ -40,7 +49,7 @@ export type CreateSubmissionRevisionResult =
     }
   | {
       ok: false;
-      status: 403 | 404 | 409 | 503;
+      status: 400 | 403 | 404 | 409 | 503;
       code: CreateRevisionErrorCode;
     };
 
@@ -86,6 +95,23 @@ export async function createSubmissionRevision(
   if (!trimmedStudentId) {
     return { ok: false, status: 403, code: 'FORBIDDEN' };
   }
+
+  const parsedInput = createRevisionSchema.safeParse(input);
+  if (!parsedInput.success) {
+    const rawCode = parsedInput.error.issues[0]?.message;
+    const code: CreateRevisionErrorCode =
+      rawCode &&
+      KNOWN_REVISION_VALIDATION_CODES.has(
+        rawCode as
+          | 'REVISION_TEXT_REQUIRED'
+          | 'REVISION_TEXT_TOO_LONG'
+          | 'REVISION_TITLE_TOO_LONG',
+      )
+        ? (rawCode as CreateRevisionErrorCode)
+        : 'VALIDATION_ERROR';
+    return { ok: false, status: 400, code };
+  }
+  const validatedInput = parsedInput.data;
 
   const db = getDb();
   if (!db) {
@@ -164,13 +190,15 @@ export async function createSubmissionRevision(
           and(
             eq(submissions.assignmentId, source.assignmentId),
             eq(submissions.studentId, trimmedStudentId),
-            ne(submissions.status, 'draft'),
           ),
         )
         .orderBy(desc(submissions.attemptNo))) as SiblingAttemptRow[];
 
+      const nonDraftSiblings = siblingRows.filter(
+        (row) => row.submissionStatus !== 'draft',
+      );
       const maxAttempts = Math.max(1, source.maxAttempts ?? 1);
-      const latestAttemptNo = siblingRows.reduce(
+      const latestAttemptNo = nonDraftSiblings.reduce(
         (max, row) => Math.max(max, row.attemptNo),
         source.attemptNo,
       );
@@ -179,42 +207,67 @@ export async function createSubmissionRevision(
         return { ok: false, status: 403, code: 'MAX_ATTEMPTS_REACHED' };
       }
 
-      const hasPendingAttempt = siblingRows.some(
+      const hasPendingAttempt = nonDraftSiblings.some(
         (row) => !(row.gradeId && row.gradeIsReleased === true),
       );
       if (hasPendingAttempt) {
         return { ok: false, status: 409, code: 'PENDING_REVISION_EXISTS' };
       }
 
-      const newSubmissionId = randomUUID();
+      if (source.attemptNo < latestAttemptNo) {
+        return { ok: false, status: 409, code: 'REVISION_CONFLICT' };
+      }
+
       const nextAttemptNo = latestAttemptNo + 1;
       const resolvedClassId =
         source.submissionClassId ?? source.assignmentClassId ?? null;
-      const wordCount = countWords(input.text);
+      const wordCount = countWords(validatedInput.text);
       const now = new Date();
-      const content: SubmissionContent = input.title
-        ? { text: input.text, title: input.title }
-        : { text: input.text };
+      const content: SubmissionContent = validatedInput.title
+        ? { text: validatedInput.text, title: validatedInput.title }
+        : { text: validatedInput.text };
 
-      await tx.insert(submissions).values({
-        id: newSubmissionId,
-        assignmentId: source.assignmentId,
-        studentId: trimmedStudentId,
-        classId: resolvedClassId,
-        attemptNo: nextAttemptNo,
-        content,
-        wordCount,
-        durationSec: 0,
-        status: 'submitted',
-        submittedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const existingDraft = siblingRows.find(
+        (row) =>
+          row.submissionStatus === 'draft' && row.attemptNo === nextAttemptNo,
+      );
+
+      let resultSubmissionId: string;
+      if (existingDraft) {
+        resultSubmissionId = existingDraft.submissionId;
+        await tx
+          .update(submissions)
+          .set({
+            content,
+            wordCount,
+            classId: resolvedClassId,
+            status: 'submitted',
+            submittedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(submissions.id, existingDraft.submissionId));
+      } else {
+        resultSubmissionId = randomUUID();
+        await tx.insert(submissions).values({
+          id: resultSubmissionId,
+          assignmentId: source.assignmentId,
+          studentId: trimmedStudentId,
+          classId: resolvedClassId,
+          attemptNo: nextAttemptNo,
+          content,
+          wordCount,
+          durationSec: 0,
+          status: 'submitted',
+          submittedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
 
       return {
         ok: true,
         data: {
-          submissionId: newSubmissionId,
+          submissionId: resultSubmissionId,
           assignmentId: source.assignmentId,
           classId: resolvedClassId,
           attemptNo: nextAttemptNo,
@@ -226,7 +279,11 @@ export async function createSubmissionRevision(
     });
   } catch (error) {
     const pgError = extractPgError(error);
-    if (pgError.code === '23505') {
+    if (
+      pgError.code === '23505' &&
+      (!pgError.constraint ||
+        pgError.constraint.includes('submissions_assignment_student_attempt'))
+    ) {
       return { ok: false, status: 409, code: 'REVISION_CONFLICT' };
     }
     console.error('[results] Failed to create submission revision:', error);

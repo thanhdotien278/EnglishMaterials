@@ -113,6 +113,7 @@ export function RevisionWorkspace({
 
     setIsSubmitting(true);
     setFormError(null);
+    let didSucceed = false;
 
     try {
       const response = await fetch(
@@ -153,6 +154,7 @@ export function RevisionWorkspace({
         return;
       }
 
+      didSucceed = true;
       onNotify({
         variant: 'success',
         message: t('results.revisionSubmitSuccess'),
@@ -160,12 +162,15 @@ export function RevisionWorkspace({
       router.push(
         `/my-results/${encodeURIComponent(createdSubmissionId)}`,
       );
+      router.refresh();
     } catch {
       const message = t('results.revisionErrorGeneric');
       setFormError(message);
       onNotify({ variant: 'error', message });
     } finally {
-      setIsSubmitting(false);
+      if (!didSucceed) {
+        setIsSubmitting(false);
+      }
     }
   }
 
@@ -236,35 +241,48 @@ export function RevisionWorkspace({
               </p>
             ) : (
               <ul className="mt-3 max-h-64 space-y-2.5 overflow-y-auto pr-1">
-                {annotations.map((ann, idx) => (
-                  <li
-                    key={`${ann.id}-${idx}`}
-                    className="rounded-lg border border-border bg-surface p-3 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline">{ann.errorCode}</Badge>
-                      {ann.quote && (
-                        <span
-                          lang="en"
-                          className="font-mono font-semibold text-foreground"
-                        >
-                          &ldquo;{ann.quote}&rdquo;
-                        </span>
+                {annotations.map((ann, idx) => {
+                  const resolvedQuote =
+                    typeof ann.quote === 'string' && ann.quote.trim().length > 0
+                      ? ann.quote
+                      : typeof originalText === 'string' &&
+                          Number.isInteger(ann.start) &&
+                          Number.isInteger(ann.end) &&
+                          ann.start >= 0 &&
+                          ann.end <= originalText.length &&
+                          ann.start < ann.end
+                        ? originalText.slice(ann.start, ann.end)
+                        : '';
+                  return (
+                    <li
+                      key={`${ann.id}-${idx}`}
+                      className="rounded-lg border border-border bg-surface p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline">{ann.errorCode}</Badge>
+                        {resolvedQuote && (
+                          <span
+                            lang="en"
+                            className="font-mono font-semibold text-foreground"
+                          >
+                            &ldquo;{resolvedQuote}&rdquo;
+                          </span>
+                        )}
+                      </div>
+                      {ann.comment && (
+                        <p className="mt-1.5 leading-relaxed text-foreground">
+                          {ann.comment}
+                        </p>
                       )}
-                    </div>
-                    {ann.comment && (
-                      <p className="mt-1.5 leading-relaxed text-foreground">
-                        {ann.comment}
-                      </p>
-                    )}
-                    {ann.suggestion && (
-                      <p className="mt-1 font-medium text-success-text">
-                        <span>{t('annotator.suggestionLabel')}: </span>
-                        <span lang="en">{ann.suggestion}</span>
-                      </p>
-                    )}
-                  </li>
-                ))}
+                      {ann.suggestion && (
+                        <p className="mt-1 font-medium text-success-text">
+                          <span>{t('annotator.suggestionLabel')}: </span>
+                          <span lang="en">{ann.suggestion}</span>
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
 
@@ -320,7 +338,12 @@ export function RevisionWorkspace({
               value={draftTitle}
               maxLength={MAX_REVISION_TITLE_LENGTH}
               disabled={isSubmitting}
-              onChange={(event) => setDraftTitle(event.target.value)}
+              onChange={(event) => {
+                setDraftTitle(event.target.value);
+                if (formError) {
+                  setFormError(null);
+                }
+              }}
               placeholder={t('results.revisionTitlePlaceholder')}
               data-testid="revision-title-input"
             />

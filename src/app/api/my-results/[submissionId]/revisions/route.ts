@@ -1,3 +1,4 @@
+import { revalidatePath } from 'next/cache';
 import { NextResponse } from 'next/server';
 import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import {
@@ -7,7 +8,10 @@ import {
   toAuthErrorResponse,
 } from '@/lib/rbac';
 import { createSubmissionRevision } from '@/lib/results/revision-service';
-import { createRevisionSchema } from '@/lib/results/revisions';
+import {
+  createRevisionSchema,
+  KNOWN_REVISION_VALIDATION_CODES,
+} from '@/lib/results/revisions';
 
 interface RevisionRouteContext {
   params: Promise<{ submissionId: string }>;
@@ -43,11 +47,21 @@ export async function POST(request: Request, context: RevisionRouteContext) {
 
   const parsed = createRevisionSchema.safeParse(rawBody);
   if (!parsed.success) {
-    const firstIssue = parsed.error.issues[0];
+    const rawCode = parsed.error.issues[0]?.message;
+    const safeCode =
+      rawCode &&
+      KNOWN_REVISION_VALIDATION_CODES.has(
+        rawCode as
+          | 'REVISION_TEXT_REQUIRED'
+          | 'REVISION_TEXT_TOO_LONG'
+          | 'REVISION_TITLE_TOO_LONG',
+      )
+        ? rawCode
+        : 'VALIDATION_ERROR';
     return NextResponse.json(
       {
         error: 'VALIDATION_ERROR',
-        code: firstIssue?.message ?? 'VALIDATION_ERROR',
+        code: safeCode,
         issues: parsed.error.issues.map((issue) => ({
           path: issue.path.join('.'),
           message: issue.message,
@@ -69,6 +83,13 @@ export async function POST(request: Request, context: RevisionRouteContext) {
       { error: result.code },
       { status: result.status, headers: NO_STORE_HEADERS },
     );
+  }
+
+  try {
+    revalidatePath('/my-results');
+    revalidatePath(`/my-results/${encodeURIComponent(submissionId.trim())}`);
+  } catch {
+    // Ignore outside Next.js request context (e.g. unit test runtimes).
   }
 
   return NextResponse.json(

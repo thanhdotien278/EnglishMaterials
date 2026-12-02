@@ -43,6 +43,7 @@ export default async function StudentResultDetailPage({
 
   return (
     <ResultDetailClient
+      key={result.detail.submissionId}
       detail={result.detail}
       studentName={access.session.user.name}
       studentCode={result.detail.studentCodeInClass ?? access.session.user.studentCode}

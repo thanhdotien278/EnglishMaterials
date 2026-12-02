@@ -708,7 +708,11 @@ export async function listStudentResults(
       for (let i = 1; i < group.length; i += 1) {
         const prev = group[i - 1];
         const cur = group[i];
-        if (prev.grade && cur.grade) {
+        if (
+          prev.grade &&
+          cur.grade &&
+          prev.grade.maxScore === cur.grade.maxScore
+        ) {
           cur.scoreDelta = roundScore(
             cur.grade.totalScore - prev.grade.totalScore,
             2,
@@ -941,29 +945,36 @@ export async function getStudentSubmissionDetail(
       })
       .sort((a, b) => a.summary.attemptNo - b.summary.attemptNo);
 
-    if (!normalizedSiblings.some((s) => s.summary.submissionId === row.submissionId)) {
-      normalizedSiblings.push({
-        summary: {
-          submissionId: row.submissionId,
-          attemptNo: row.attemptNo,
-          submissionStatus: row.submissionStatus,
-          resultStatus: grade ? 'released' : 'pending',
-          submittedAt: toNullableIsoString(row.submittedAt),
-          totalScore: grade ? grade.totalScore : null,
-          maxScore: grade ? grade.maxScore : null,
-          releasedAt: grade ? grade.releasedAt : null,
-        },
-        releasedGrade: grade
-          ? {
-              totalScore: grade.totalScore,
-              maxScore: grade.maxScore,
-              criteriaScores: grade.criteriaScores,
-              releasedAt: grade.releasedAt,
-            }
-          : null,
-      });
-      normalizedSiblings.sort((a, b) => a.summary.attemptNo - b.summary.attemptNo);
+    const currentSnapshotEntry = {
+      summary: {
+        submissionId: row.submissionId,
+        attemptNo: row.attemptNo,
+        submissionStatus: row.submissionStatus,
+        resultStatus: (grade ? 'released' : 'pending') as StudentResultStatus,
+        submittedAt: toNullableIsoString(row.submittedAt),
+        totalScore: grade ? grade.totalScore : null,
+        maxScore: grade ? grade.maxScore : null,
+        releasedAt: grade ? grade.releasedAt : null,
+      } satisfies StudentSubmissionAttemptSummary,
+      releasedGrade: grade
+        ? {
+            totalScore: grade.totalScore,
+            maxScore: grade.maxScore,
+            criteriaScores: grade.criteriaScores,
+            releasedAt: grade.releasedAt,
+          }
+        : null,
+    };
+
+    const existingCurrentIndex = normalizedSiblings.findIndex(
+      (s) => s.summary.submissionId === row.submissionId,
+    );
+    if (existingCurrentIndex >= 0) {
+      normalizedSiblings[existingCurrentIndex] = currentSnapshotEntry;
+    } else {
+      normalizedSiblings.push(currentSnapshotEntry);
     }
+    normalizedSiblings.sort((a, b) => a.summary.attemptNo - b.summary.attemptNo);
 
     const attempts = normalizedSiblings.map((item) => item.summary);
     const latestAttemptNo = attempts.reduce(
@@ -987,6 +998,7 @@ export async function getStudentSubmissionDetail(
       assignmentStatus !== 'draft' &&
       isGradeReleased &&
       !hasPendingAttempt &&
+      row.attemptNo === latestAttemptNo &&
       latestAttemptNo < maxAttempts;
 
     const priorReleasedEntry = grade

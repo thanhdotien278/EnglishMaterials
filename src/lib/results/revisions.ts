@@ -5,6 +5,18 @@ import type { MessageKey } from '@/lib/i18n/messages';
 export const MAX_REVISION_TEXT_LENGTH = 50_000;
 export const MAX_REVISION_TITLE_LENGTH = 200;
 
+export const KNOWN_REVISION_VALIDATION_CODES = new Set([
+  'REVISION_TEXT_REQUIRED',
+  'REVISION_TEXT_TOO_LONG',
+  'REVISION_TITLE_TOO_LONG',
+] as const);
+
+const PROTOTYPE_POLLUTION_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 export type DeltaDirection = 'up' | 'down' | 'same';
 
 export interface GradeScoreSnapshot {
@@ -100,15 +112,30 @@ export function computeAttemptProgression(
 
   const currentTotalScore = roundScore(currentGrade.totalScore, 2);
   const previousTotalScore = roundScore(previousGrade.totalScore, 2);
-  const maxScore = Number.isFinite(currentGrade.maxScore)
+  const hasCurrentMax = Number.isFinite(currentGrade.maxScore);
+  const hasPreviousMax = Number.isFinite(previousGrade.maxScore);
+  if (
+    hasCurrentMax &&
+    hasPreviousMax &&
+    roundScore(currentGrade.maxScore, 2) !== roundScore(previousGrade.maxScore, 2)
+  ) {
+    return null;
+  }
+
+  const maxScore = hasCurrentMax
     ? roundScore(currentGrade.maxScore, 2)
-    : 10;
+    : hasPreviousMax
+      ? roundScore(previousGrade.maxScore, 2)
+      : 10;
   const totalDelta = roundScore(currentTotalScore - previousTotalScore, 2);
 
   const prevCriteriaMap = new Map<string, CriterionScore>();
   for (const prevItem of previousGrade.criteriaScores ?? []) {
-    if (prevItem && typeof prevItem.key === 'string' && prevItem.key.trim()) {
-      prevCriteriaMap.set(prevItem.key.trim(), prevItem);
+    if (prevItem && typeof prevItem.key === 'string') {
+      const key = prevItem.key.trim();
+      if (key && !PROTOTYPE_POLLUTION_KEYS.has(key)) {
+        prevCriteriaMap.set(key, prevItem);
+      }
     }
   }
 
@@ -118,7 +145,7 @@ export function computeAttemptProgression(
       continue;
     }
     const key = curItem.key.trim();
-    if (!key) {
+    if (!key || PROTOTYPE_POLLUTION_KEYS.has(key)) {
       continue;
     }
     const prevItem = prevCriteriaMap.get(key);
@@ -126,6 +153,15 @@ export function computeAttemptProgression(
       !prevItem ||
       !Number.isFinite(curItem.score) ||
       !Number.isFinite(prevItem.score)
+    ) {
+      continue;
+    }
+    const hasCurCriterionMax = Number.isFinite(curItem.max);
+    const hasPrevCriterionMax = Number.isFinite(prevItem.max);
+    if (
+      hasCurCriterionMax &&
+      hasPrevCriterionMax &&
+      roundScore(curItem.max, 2) !== roundScore(prevItem.max, 2)
     ) {
       continue;
     }
@@ -137,7 +173,11 @@ export function computeAttemptProgression(
       label: curItem.label || prevItem.label || key,
       currentScore,
       previousScore,
-      max: Number.isFinite(curItem.max) ? roundScore(curItem.max, 2) : prevItem.max,
+      max: hasCurCriterionMax
+        ? roundScore(curItem.max, 2)
+        : hasPrevCriterionMax
+          ? roundScore(prevItem.max, 2)
+          : 0,
       delta,
       formattedDelta: formatScoreDelta(delta),
       direction: getDeltaDirection(delta),
@@ -162,7 +202,10 @@ export const createRevisionSchema = z.object({
     .transform((value) => value.trim())
     .pipe(z.string().min(1, 'REVISION_TEXT_REQUIRED')),
   title: z
-    .union([z.string(), z.null()])
+    .union([
+      z.string().max(MAX_REVISION_TITLE_LENGTH + 200, 'REVISION_TITLE_TOO_LONG'),
+      z.null(),
+    ])
     .optional()
     .transform((value) => {
       if (typeof value !== 'string') {

@@ -37,7 +37,10 @@ export function AttemptSwitcher({
           <History className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           <span>{t('results.attemptHistoryTitle')}</span>
         </div>
-        <span className="text-xs font-medium text-muted-foreground">
+        <span
+          aria-label={`${t('results.attemptHistoryTitle')}: ${attempts.length}/${displayedCap}`}
+          className="text-xs font-medium text-muted-foreground"
+        >
           {attempts.length}/{displayedCap}
         </span>
       </div>

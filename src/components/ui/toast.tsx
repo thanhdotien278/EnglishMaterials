@@ -48,7 +48,7 @@ export function Toast({
       aria-live={variant === 'error' ? 'assertive' : 'polite'}
       data-testid={testId}
       className={cn(
-        'fixed right-4 bottom-4 left-4 z-50 flex items-start gap-3 rounded-xl border p-3.5 text-sm shadow-lg sm:left-auto sm:max-w-md',
+        'fixed right-4 bottom-4 left-4 z-50 flex items-start gap-3 rounded-xl border p-3.5 text-sm shadow-lg print:hidden sm:left-auto sm:max-w-md',
         variant === 'error'
           ? 'border-destructive/30 bg-destructive-bg text-destructive-text'
           : 'border-success-text/20 bg-success-bg text-success-text',

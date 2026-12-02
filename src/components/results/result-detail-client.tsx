@@ -16,7 +16,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnnotatedEssayViewer } from '@/components/grading/annotated-essay-viewer';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
@@ -63,6 +63,11 @@ export function ResultDetailClient({
   const [isRevisionOpen, setIsRevisionOpen] = useState(false);
   const [toast, setToast] = useState<RevisionToastNotification | null>(null);
   const dismissToast = useCallback(() => setToast(null), []);
+
+  useEffect(() => {
+    setIsRevisionOpen(false);
+    setToast(null);
+  }, [detail.submissionId]);
 
   const isReleased = detail.resultStatus === 'released' && detail.grade !== null;
   const nextAttemptNo = detail.latestAttemptNo + 1;
@@ -144,6 +149,7 @@ export function ResultDetailClient({
       {/* Side-by-side Revision Workspace (print:hidden) */}
       {isRevisionOpen && detail.canSubmitRevision && isReleased && detail.grade && (
         <RevisionWorkspace
+          key={detail.submissionId}
           submissionId={detail.submissionId}
           nextAttemptNo={nextAttemptNo}
           maxAttempts={detail.maxAttempts}
@@ -411,7 +417,10 @@ export function ResultDetailClient({
                   const pct = safeMax > 0 ? (safeScore / safeMax) * 100 : 0;
                   const meta = rubricCriteriaMap.get(criterion.key);
                   const criterionDelta =
-                    detail.progression?.criteria[criterion.key];
+                    detail.progression &&
+                    Object.hasOwn(detail.progression.criteria, criterion.key)
+                      ? detail.progression.criteria[criterion.key]
+                      : undefined;
 
                   return (
                     <div
@@ -438,6 +447,7 @@ export function ResultDetailClient({
                             <span
                               data-testid={`criterion-delta-${criterion.key}`}
                               title={`${t('results.progressionPreviousScore')}: ${formatScoreValue(criterionDelta.previousScore)}`}
+                              aria-label={`${t('results.progressionLabel')}: ${criterionDelta.formattedDelta} (${t('results.progressionPreviousScore')}: ${formatScoreValue(criterionDelta.previousScore)})`}
                               className={cn(
                                 'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-bold',
                                 getDeltaBadgeClasses(criterionDelta.direction),
