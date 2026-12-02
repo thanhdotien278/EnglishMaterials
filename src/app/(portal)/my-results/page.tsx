@@ -1,6 +1,6 @@
 import { ForbiddenView } from '@/components/rbac/forbidden-view';
 import { MyResultsClient } from '@/components/results/my-results-client';
-import { StateFeedback } from '@/components/ui/state-feedback';
+import { ResultsErrorFeedback } from '@/components/results/results-error-feedback';
 import { requirePageAccess } from '@/lib/rbac';
 import { listStudentResults } from '@/lib/results/queries';
 
@@ -14,7 +14,7 @@ export default async function MyResultsPage() {
 
   const result = await listStudentResults(access.session.user.id);
   if (result.status === 'db_error') {
-    return <StateFeedback kind="error" />;
+    return <ResultsErrorFeedback variant="list" />;
   }
 
   return (

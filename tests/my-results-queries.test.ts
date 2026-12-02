@@ -1,3 +1,5 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   computeStudentResultsSummary,
@@ -12,6 +14,12 @@ vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
 
+const pgDialect = new PgDialect();
+
+function compileSql(expr: unknown): { sql: string; params: unknown[] } {
+  return pgDialect.sqlToQuery(expr as SQL);
+}
+
 interface MockDbOptions {
   rows?: unknown[];
   error?: Error;
@@ -24,6 +32,8 @@ function createMockSelectDb(options: MockDbOptions = {}) {
     where: 0,
     orderBy: 0,
     limit: 0,
+    leftJoinArgs: [] as Array<{ table: unknown; on: unknown }>,
+    whereArgs: [] as unknown[],
   };
 
   const chain: Record<string, unknown> = {};
@@ -32,12 +42,14 @@ function createMockSelectDb(options: MockDbOptions = {}) {
     calls.innerJoin += 1;
     return chain;
   });
-  chain.leftJoin = vi.fn(() => {
+  chain.leftJoin = vi.fn((table: unknown, on: unknown) => {
     calls.leftJoin += 1;
+    calls.leftJoinArgs.push({ table, on });
     return chain;
   });
-  chain.where = vi.fn(() => {
+  chain.where = vi.fn((condition: unknown) => {
     calls.where += 1;
+    calls.whereArgs.push(condition);
     return chain;
   });
   chain.orderBy = vi.fn(() => {
@@ -67,7 +79,7 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     vi.clearAllMocks();
   });
 
-  it('lists student results, computes summary metrics & filters, and masks any grade with is_released = false', async () => {
+  it('lists student results with verified SQL predicates, summary metrics & filters, and masks any grade with is_released = false', async () => {
     const now = new Date('2026-12-02T10:00:00.000Z');
     const mockRows = [
       {
@@ -103,6 +115,16 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
             errorCode: 'GR',
             comment: 'Agreement issue',
             suggestion: 'There are',
+          },
+          // Invalid negative/inverted offset should be ignored from annotationCount
+          {
+            id: 'ann-invalid',
+            start: 10,
+            end: 4,
+            quote: 'bad',
+            errorCode: 'GR',
+            comment: 'Invalid span',
+            suggestion: '',
           },
         ],
       },
@@ -180,6 +202,18 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     expect(calls.innerJoin).toBe(3);
     expect(calls.leftJoin).toBe(2);
     expect(calls.where).toBe(1);
+
+    // Assert actual Drizzle SQL predicates & bound parameters (security gate)
+    const whereCompiled = compileSql(calls.whereArgs[0]);
+    expect(whereCompiled.sql).toContain('"submissions"."student_id" = $1');
+    expect(whereCompiled.sql).toContain('"submissions"."status" <> $2');
+    expect(whereCompiled.params).toEqual(['student-1', 'draft']);
+
+    const gradesJoinCompiled = compileSql(calls.leftJoinArgs[1].on);
+    expect(gradesJoinCompiled.sql).toContain('"grades"."submission_id" = "submissions"."id"');
+    expect(gradesJoinCompiled.sql).toContain('"grades"."is_released" = $1');
+    expect(gradesJoinCompiled.params).toEqual([true]);
+
     expect(result.status).toBe('ok');
     if (result.status !== 'ok') {
       throw new Error('Expected ok status');
@@ -260,6 +294,7 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
           classId: 'cls-1',
           classCode: 'CK1-51',
           className: 'CK1-51',
+          studentCodeInClass: 'HV01',
           courseId: 'c-1',
           courseSlug: 'ck1',
           courseTitleVi: 'CK1',
@@ -315,7 +350,7 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     });
   });
 
-  it('returns grade: null for owner submission when grade is_released = false (never leaks draft scores/rewrite/feedback)', async () => {
+  it('returns grade: null when grade is_released = false and falls back to sections when text is whitespace-only', async () => {
     const { db } = createMockSelectDb({
       rows: [
         {
@@ -332,15 +367,20 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
           submissionStatus: 'teacher_reviewed',
           submittedAt: new Date('2026-12-01T08:00:00.000Z'),
           content: {
+            text: '   \n\t  ',
             sections: {
               topic: 'My city is lively.',
               body: 'It has many parks.',
             },
           },
-          promptConfig: { prompt: 'Describe your city.' },
+          promptConfig: {
+            prompt: 'Describe your city.',
+            metadata: { secretAnswerKey: 'DO_NOT_LEAK' },
+          },
           classId: 'cls-1',
           classCode: 'CK1-51',
           className: 'CK1-51',
+          studentCodeInClass: 'HV07',
           courseId: 'c-1',
           courseSlug: 'ck1',
           courseTitleVi: 'CK1',
@@ -387,12 +427,15 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     expect(res.detail.resultStatus).toBe('pending');
     expect(res.detail.grade).toBeNull();
     expect(res.detail.essayText).toBe('My city is lively.\n\nIt has many parks.');
+    expect(res.detail.promptConfig).toEqual({ prompt: 'Describe your city.' });
+    expect('metadata' in res.detail.promptConfig).toBe(false);
+    expect(res.detail.studentCodeInClass).toBe('HV07');
     expect(res.detail.allowRevision).toBe(true);
     expect(res.detail.maxAttempts).toBe(2);
   });
 
-  it('returns complete released submission detail for its owner and handles db_error', async () => {
-    const { db } = createMockSelectDb({
+  it('returns complete released submission detail, verifies SQL predicates, sanitizes malformed JSONB, and handles db_error', async () => {
+    const { db, calls } = createMockSelectDb({
       rows: [
         {
           submissionId: 'sub-rel',
@@ -414,10 +457,12 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
           promptConfig: {
             instructionsVi: 'Viết đoạn văn 120-150 từ.',
             prompt: 'Discuss the benefits of reading.',
+            metadata: { internalRubricHint: 'secret' },
           },
           classId: 'cls-1',
           classCode: 'CK1-51',
           className: 'CK1-51',
+          studentCodeInClass: 'HV09',
           courseId: 'c-1',
           courseSlug: 'ck1',
           courseTitleVi: 'Tiếng Anh Cơ bản 1',
@@ -441,6 +486,19 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
               max: 2.5,
               comment: 'Clear topic sentence.',
             },
+            // Duplicate key and extreme out-of-range values should be safely sanitized
+            {
+              key: 'task_response',
+              label: 'Duplicate',
+              score: 1,
+              max: 2.5,
+            },
+            {
+              key: 'grammar',
+              label: 'Grammar',
+              score: 99,
+              max: 2.5,
+            },
           ],
           gradeInlineAnnotations: [
             {
@@ -452,6 +510,16 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
               comment: 'Subject-verb agreement and plural noun needed.',
               suggestion: 'has many benefits',
             },
+            // Duplicate id should be deduplicated
+            {
+              id: 'ann-1',
+              start: 0,
+              end: 7,
+              quote: 'Reading',
+              errorCode: 'VOC',
+              comment: 'Duplicate id test',
+              suggestion: 'Regular reading',
+            },
           ],
           gradeModelRewrite: 'Reading books offers numerous benefits for university students.',
           gradeOverallFeedback: 'Bài viết mạch lạc, cần chú ý chia động từ.',
@@ -462,6 +530,17 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     mockGetDb.mockReturnValue(db);
 
     const res = await getStudentSubmissionDetail('sub-rel', 'student-1');
+
+    // Assert detail SQL predicates
+    const detailWhereCompiled = compileSql(calls.whereArgs[0]);
+    expect(detailWhereCompiled.sql).toContain('"submissions"."id" = $1');
+    expect(detailWhereCompiled.params).toEqual(['sub-rel']);
+
+    const detailGradesJoinCompiled = compileSql(calls.leftJoinArgs[2].on);
+    expect(detailGradesJoinCompiled.sql).toContain('"grades"."submission_id" = "submissions"."id"');
+    expect(detailGradesJoinCompiled.sql).toContain('"grades"."is_released" = $1');
+    expect(detailGradesJoinCompiled.params).toEqual([true]);
+
     expect(res.status).toBe('ok');
     if (res.status !== 'ok') {
       throw new Error('Expected ok');
@@ -469,10 +548,21 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
 
     expect(res.detail.resultStatus).toBe('released');
     expect(res.detail.essayTitle).toBe('Benefits of Reading');
+    expect(res.detail.studentCodeInClass).toBe('HV09');
+    expect(res.detail.promptConfig).toEqual({
+      instructionsVi: 'Viết đoạn văn 120-150 từ.',
+      prompt: 'Discuss the benefits of reading.',
+    });
     expect(res.detail.grade?.totalScore).toBe(8.25);
     expect(res.detail.grade?.maxScore).toBe(10);
-    expect(res.detail.grade?.criteriaScores).toHaveLength(1);
-    expect(res.detail.grade?.inlineAnnotations).toHaveLength(1);
+    // Criteria deduplicated & clamped safely
+    expect(res.detail.grade?.criteriaScores).toHaveLength(2);
+    expect(res.detail.grade?.criteriaScores[1].score).toBe(2.5);
+    // Annotation IDs deduplicated
+    expect(res.detail.grade?.inlineAnnotations.map((a) => a.id)).toEqual([
+      'ann-1',
+      'ann-1-2',
+    ]);
     expect(res.detail.grade?.modelRewrite).toContain('numerous benefits');
     expect(res.detail.grade?.overallFeedback).toContain('mạch lạc');
 
@@ -483,37 +573,67 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
     ).resolves.toEqual({ status: 'db_error' });
   });
 
-  it('computes summary accurately when all items are pending', () => {
-    const pendingItems: StudentResultListItem[] = [
-      {
-        submissionId: 'sub-p1',
-        assignmentId: 'asg-1',
-        assignmentTitle: 'Pending Task',
-        moduleType: 'paragraph',
-        attemptNo: 1,
-        wordCount: 100,
-        submissionStatus: 'submitted',
-        resultStatus: 'pending',
-        submittedAt: '2026-12-01T08:00:00.000Z',
-        classId: null,
-        classCode: null,
-        className: null,
-        courseId: 'c-1',
-        courseSlug: 'ck1',
-        courseTitleVi: 'CK1',
-        courseTitleEn: 'CK1',
-        rubricTitle: 'Academic Paragraph Rubric',
-        rubricMaxScore: 10,
-        grade: null,
-      },
-    ];
+  it('normalizes mixed rubric maxScores fairly and handles all-pending / non-finite edge cases in summary', () => {
+    const base: Omit<StudentResultListItem, 'submissionId' | 'resultStatus' | 'grade'> = {
+      assignmentId: 'asg-1',
+      assignmentTitle: 'Task',
+      moduleType: 'paragraph',
+      attemptNo: 1,
+      wordCount: 100,
+      submissionStatus: 'released',
+      submittedAt: '2026-12-01T08:00:00.000Z',
+      classId: null,
+      classCode: null,
+      className: null,
+      courseId: 'c-1',
+      courseSlug: 'ck1',
+      courseTitleVi: 'CK1',
+      courseTitleEn: 'CK1',
+      rubricTitle: 'Academic Paragraph Rubric',
+      rubricMaxScore: 10,
+    };
 
-    const summary = computeStudentResultsSummary(pendingItems);
-    expect(summary.totalSubmissions).toBe(1);
-    expect(summary.completedCount).toBe(0);
-    expect(summary.pendingCount).toBe(1);
-    expect(summary.averageScore).toBeNull();
-    expect(summary.recentlyReleasedCount).toBe(0);
-    expect(summary.latestReleased).toBeNull();
+    const pendingSummary = computeStudentResultsSummary([
+      { ...base, submissionId: 'sub-p1', resultStatus: 'pending', grade: null },
+    ]);
+    expect(pendingSummary.completedCount).toBe(0);
+    expect(pendingSummary.averageScore).toBeNull();
+    expect(pendingSummary.latestReleased).toBeNull();
+
+    // Mixed scale: 8/10 (80%) and 60/100 (60%) => average 70% => 7 / 10
+    const mixedSummary = computeStudentResultsSummary(
+      [
+        {
+          ...base,
+          submissionId: 'sub-10',
+          resultStatus: 'released',
+          grade: {
+            id: 'g-1',
+            graderType: 'teacher',
+            totalScore: 8,
+            maxScore: 10,
+            releasedAt: '2026-12-01T08:00:00.000Z',
+            annotationCount: 0,
+          },
+        },
+        {
+          ...base,
+          submissionId: 'sub-100',
+          resultStatus: 'released',
+          grade: {
+            id: 'g-2',
+            graderType: 'teacher',
+            totalScore: 60,
+            maxScore: 100,
+            releasedAt: '2026-12-01T09:00:00.000Z',
+            annotationCount: 0,
+          },
+        },
+      ],
+      new Date('2026-12-02T10:00:00.000Z'),
+    );
+    expect(mixedSummary.averageScore).toBe(7);
+    expect(mixedSummary.averageMaxScore).toBe(10);
+    expect(mixedSummary.recentlyReleasedCount).toBe(2);
   });
 });

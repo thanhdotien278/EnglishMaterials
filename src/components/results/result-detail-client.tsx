@@ -312,13 +312,14 @@ export function ResultDetailClient({
             ) : (
               <div className="mt-4 space-y-4">
                 {detail.grade.criteriaScores.map((criterion) => {
-                  const pct =
-                    criterion.max > 0
-                      ? Math.max(
-                          0,
-                          Math.min(100, (criterion.score / criterion.max) * 100),
-                        )
+                  const safeMax =
+                    Number.isFinite(criterion.max) && criterion.max > 0
+                      ? criterion.max
                       : 0;
+                  const safeScore = Number.isFinite(criterion.score)
+                    ? Math.max(0, Math.min(safeMax, criterion.score))
+                    : 0;
+                  const pct = safeMax > 0 ? (safeScore / safeMax) * 100 : 0;
                   const meta = rubricCriteriaMap.get(criterion.key);
 
                   return (
@@ -342,10 +343,10 @@ export function ResultDetailClient({
                           )}
                         </div>
                         <p className="text-sm font-bold text-primary">
-                          {formatScoreValue(criterion.score)}
+                          {formatScoreValue(safeScore)}
                           <span className="font-normal text-muted-foreground">
                             {' '}
-                            / {formatScoreValue(criterion.max)}
+                            / {formatScoreValue(safeMax)}
                           </span>
                         </p>
                       </div>
@@ -354,8 +355,8 @@ export function ResultDetailClient({
                         role="progressbar"
                         aria-label={criterion.label}
                         aria-valuemin={0}
-                        aria-valuemax={criterion.max}
-                        aria-valuenow={criterion.score}
+                        aria-valuemax={safeMax}
+                        aria-valuenow={safeScore}
                         className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
                       >
                         <div
@@ -392,10 +393,10 @@ export function ResultDetailClient({
           />
 
           {/* Teacher Overall Feedback & Model Rewrite */}
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-6 lg:grid-cols-2 print:grid-cols-1">
             <section
               data-testid="overall-feedback-section"
-              className="print-avoid-break rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6"
+              className="rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6"
             >
               <div className="flex items-center gap-2 border-b border-border pb-3">
                 <MessageSquareText
@@ -419,7 +420,7 @@ export function ResultDetailClient({
 
             <section
               data-testid="model-rewrite-section"
-              className="print-avoid-break rounded-2xl border border-accent-gold/30 bg-surface p-5 shadow-xs sm:p-6"
+              className="rounded-2xl border border-accent-gold/30 bg-surface p-5 shadow-xs sm:p-6"
             >
               <div className="flex items-center gap-2 border-b border-border pb-3">
                 <Sparkles

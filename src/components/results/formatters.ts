@@ -7,11 +7,15 @@ const MODULE_LABEL_KEYS: Record<string, MessageKey> = {
   essay: 'results.module.essay',
 };
 
+const DISPLAY_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
 export function getModuleTypeLabel(
   moduleType: string,
   t: (key: MessageKey) => string,
 ): string {
-  const key = MODULE_LABEL_KEYS[moduleType];
+  const key = Object.hasOwn(MODULE_LABEL_KEYS, moduleType)
+    ? MODULE_LABEL_KEYS[moduleType]
+    : undefined;
   return key ? t(key) : moduleType;
 }
 
@@ -19,7 +23,9 @@ export function formatScoreValue(value: number): string {
   if (!Number.isFinite(value)) {
     return '0';
   }
-  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0$/, '');
+  const rounded = Math.round(value * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return String(normalized);
 }
 
 export function formatResultDate(
@@ -35,6 +41,7 @@ export function formatResultDate(
   }
   try {
     return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'vi-VN', {
+      timeZone: DISPLAY_TIME_ZONE,
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',

@@ -176,7 +176,10 @@ export function MyResultsClient({
             >
               {summary.recentlyReleasedCount}
             </p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t('results.statRecentSub')}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
               {summary.latestReleased
                 ? `${t('results.statRecentLatestPrefix')} ${summary.latestReleased.assignmentTitle}`
                 : t('results.statRecentNone')}
@@ -216,7 +219,7 @@ export function MyResultsClient({
         <>
           {/* Filter Bar */}
           <section
-            aria-label={t('results.filterClassLabel')}
+            aria-label={t('results.filtersBarLabel')}
             className="space-y-3 rounded-xl border border-border bg-surface p-4 shadow-xs"
           >
             <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">

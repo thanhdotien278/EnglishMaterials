@@ -48,77 +48,77 @@ interface ColorClasses {
 const ERROR_COLOR_CLASSES: Record<RubricErrorColor, ColorClasses> = {
   red: {
     highlight:
-      'bg-red-100/90 text-red-950 decoration-red-600 hover:bg-red-200/90 dark:bg-red-950/70 dark:text-red-100 dark:decoration-red-400 dark:hover:bg-red-900/80',
+      'bg-red-100/90 text-red-950 decoration-red-600 hover:bg-red-200/90 dark:bg-red-950/70 dark:text-red-100 dark:decoration-red-400 dark:hover:bg-red-900/80 print:bg-red-100 print:text-red-950 print:decoration-red-700',
     highlightActive: 'ring-2 ring-red-600 dark:ring-red-400',
     badge:
-      'border-red-300 bg-red-100 text-red-900 dark:border-red-800 dark:bg-red-950/80 dark:text-red-100',
-    dot: 'bg-red-600 dark:bg-red-400',
+      'border-red-300 bg-red-100 text-red-900 dark:border-red-800 dark:bg-red-950/80 dark:text-red-100 print:border-red-400 print:bg-red-100 print:text-red-950',
+    dot: 'bg-red-600 dark:bg-red-400 print:bg-red-700',
   },
   amber: {
     highlight:
-      'bg-amber-100/95 text-amber-950 decoration-amber-600 hover:bg-amber-200/90 dark:bg-amber-950/70 dark:text-amber-100 dark:decoration-amber-400 dark:hover:bg-amber-900/80',
+      'bg-amber-100/95 text-amber-950 decoration-amber-600 hover:bg-amber-200/90 dark:bg-amber-950/70 dark:text-amber-100 dark:decoration-amber-400 dark:hover:bg-amber-900/80 print:bg-amber-100 print:text-amber-950 print:decoration-amber-700',
     highlightActive: 'ring-2 ring-amber-600 dark:ring-amber-400',
     badge:
-      'border-amber-300 bg-amber-100 text-amber-950 dark:border-amber-800 dark:bg-amber-950/80 dark:text-amber-100',
-    dot: 'bg-amber-600 dark:bg-amber-400',
+      'border-amber-300 bg-amber-100 text-amber-950 dark:border-amber-800 dark:bg-amber-950/80 dark:text-amber-100 print:border-amber-400 print:bg-amber-100 print:text-amber-950',
+    dot: 'bg-amber-600 dark:bg-amber-400 print:bg-amber-700',
   },
   violet: {
     highlight:
-      'bg-violet-100/90 text-violet-950 decoration-violet-600 hover:bg-violet-200/90 dark:bg-violet-950/70 dark:text-violet-100 dark:decoration-violet-400 dark:hover:bg-violet-900/80',
+      'bg-violet-100/90 text-violet-950 decoration-violet-600 hover:bg-violet-200/90 dark:bg-violet-950/70 dark:text-violet-100 dark:decoration-violet-400 dark:hover:bg-violet-900/80 print:bg-violet-100 print:text-violet-950 print:decoration-violet-700',
     highlightActive: 'ring-2 ring-violet-600 dark:ring-violet-400',
     badge:
-      'border-violet-300 bg-violet-100 text-violet-900 dark:border-violet-800 dark:bg-violet-950/80 dark:text-violet-100',
-    dot: 'bg-violet-600 dark:bg-violet-400',
+      'border-violet-300 bg-violet-100 text-violet-900 dark:border-violet-800 dark:bg-violet-950/80 dark:text-violet-100 print:border-violet-400 print:bg-violet-100 print:text-violet-950',
+    dot: 'bg-violet-600 dark:bg-violet-400 print:bg-violet-700',
   },
   rose: {
     highlight:
-      'bg-rose-100/90 text-rose-950 decoration-rose-600 hover:bg-rose-200/90 dark:bg-rose-950/70 dark:text-rose-100 dark:decoration-rose-400 dark:hover:bg-rose-900/80',
+      'bg-rose-100/90 text-rose-950 decoration-rose-600 hover:bg-rose-200/90 dark:bg-rose-950/70 dark:text-rose-100 dark:decoration-rose-400 dark:hover:bg-rose-900/80 print:bg-rose-100 print:text-rose-950 print:decoration-rose-700',
     highlightActive: 'ring-2 ring-rose-600 dark:ring-rose-400',
     badge:
-      'border-rose-300 bg-rose-100 text-rose-900 dark:border-rose-800 dark:bg-rose-950/80 dark:text-rose-100',
-    dot: 'bg-rose-600 dark:bg-rose-400',
+      'border-rose-300 bg-rose-100 text-rose-900 dark:border-rose-800 dark:bg-rose-950/80 dark:text-rose-100 print:border-rose-400 print:bg-rose-100 print:text-rose-950',
+    dot: 'bg-rose-600 dark:bg-rose-400 print:bg-rose-700',
   },
   sky: {
     highlight:
-      'bg-sky-100/90 text-sky-950 decoration-sky-600 hover:bg-sky-200/90 dark:bg-sky-950/70 dark:text-sky-100 dark:decoration-sky-400 dark:hover:bg-sky-900/80',
+      'bg-sky-100/90 text-sky-950 decoration-sky-600 hover:bg-sky-200/90 dark:bg-sky-950/70 dark:text-sky-100 dark:decoration-sky-400 dark:hover:bg-sky-900/80 print:bg-sky-100 print:text-sky-950 print:decoration-sky-700',
     highlightActive: 'ring-2 ring-sky-600 dark:ring-sky-400',
     badge:
-      'border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-800 dark:bg-sky-950/80 dark:text-sky-100',
-    dot: 'bg-sky-600 dark:bg-sky-400',
+      'border-sky-300 bg-sky-100 text-sky-900 dark:border-sky-800 dark:bg-sky-950/80 dark:text-sky-100 print:border-sky-400 print:bg-sky-100 print:text-sky-950',
+    dot: 'bg-sky-600 dark:bg-sky-400 print:bg-sky-700',
   },
   orange: {
     highlight:
-      'bg-orange-100/90 text-orange-950 decoration-orange-600 hover:bg-orange-200/90 dark:bg-orange-950/70 dark:text-orange-100 dark:decoration-orange-400 dark:hover:bg-orange-900/80',
+      'bg-orange-100/90 text-orange-950 decoration-orange-600 hover:bg-orange-200/90 dark:bg-orange-950/70 dark:text-orange-100 dark:decoration-orange-400 dark:hover:bg-orange-900/80 print:bg-orange-100 print:text-orange-950 print:decoration-orange-700',
     highlightActive: 'ring-2 ring-orange-600 dark:ring-orange-400',
     badge:
-      'border-orange-300 bg-orange-100 text-orange-900 dark:border-orange-800 dark:bg-orange-950/80 dark:text-orange-100',
-    dot: 'bg-orange-600 dark:bg-orange-400',
+      'border-orange-300 bg-orange-100 text-orange-900 dark:border-orange-800 dark:bg-orange-950/80 dark:text-orange-100 print:border-orange-400 print:bg-orange-100 print:text-orange-950',
+    dot: 'bg-orange-600 dark:bg-orange-400 print:bg-orange-700',
   },
   indigo: {
     highlight:
-      'bg-indigo-100/90 text-indigo-950 decoration-indigo-600 hover:bg-indigo-200/90 dark:bg-indigo-950/70 dark:text-indigo-100 dark:decoration-indigo-400 dark:hover:bg-indigo-900/80',
+      'bg-indigo-100/90 text-indigo-950 decoration-indigo-600 hover:bg-indigo-200/90 dark:bg-indigo-950/70 dark:text-indigo-100 dark:decoration-indigo-400 dark:hover:bg-indigo-900/80 print:bg-indigo-100 print:text-indigo-950 print:decoration-indigo-700',
     highlightActive: 'ring-2 ring-indigo-600 dark:ring-indigo-400',
     badge:
-      'border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-100',
-    dot: 'bg-indigo-600 dark:bg-indigo-400',
+      'border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/80 dark:text-indigo-100 print:border-indigo-400 print:bg-indigo-100 print:text-indigo-950',
+    dot: 'bg-indigo-600 dark:bg-indigo-400 print:bg-indigo-700',
   },
   emerald: {
     highlight:
-      'bg-emerald-100/90 text-emerald-950 decoration-emerald-600 hover:bg-emerald-200/90 dark:bg-emerald-950/70 dark:text-emerald-100 dark:decoration-emerald-400 dark:hover:bg-emerald-900/80',
+      'bg-emerald-100/90 text-emerald-950 decoration-emerald-600 hover:bg-emerald-200/90 dark:bg-emerald-950/70 dark:text-emerald-100 dark:decoration-emerald-400 dark:hover:bg-emerald-900/80 print:bg-emerald-100 print:text-emerald-950 print:decoration-emerald-700',
     highlightActive: 'ring-2 ring-emerald-600 dark:ring-emerald-400',
     badge:
-      'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-100',
-    dot: 'bg-emerald-600 dark:bg-emerald-400',
+      'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-100 print:border-emerald-400 print:bg-emerald-100 print:text-emerald-950',
+    dot: 'bg-emerald-600 dark:bg-emerald-400 print:bg-emerald-700',
   },
 };
 
 const FALLBACK_COLOR_CLASSES: ColorClasses = {
   highlight:
-    'bg-purple-100/90 text-purple-950 decoration-purple-600 hover:bg-purple-200/90 dark:bg-purple-950/70 dark:text-purple-100 dark:decoration-purple-400 dark:hover:bg-purple-900/80',
+    'bg-purple-100/90 text-purple-950 decoration-purple-600 hover:bg-purple-200/90 dark:bg-purple-950/70 dark:text-purple-100 dark:decoration-purple-400 dark:hover:bg-purple-900/80 print:bg-purple-100 print:text-purple-950 print:decoration-purple-700',
   highlightActive: 'ring-2 ring-purple-600 dark:ring-purple-400',
   badge:
-    'border-purple-300 bg-purple-100 text-purple-900 dark:border-purple-800 dark:bg-purple-950/80 dark:text-purple-100',
-  dot: 'bg-purple-600 dark:bg-purple-400',
+    'border-purple-300 bg-purple-100 text-purple-900 dark:border-purple-800 dark:bg-purple-950/80 dark:text-purple-100 print:border-purple-400 print:bg-purple-100 print:text-purple-950',
+  dot: 'bg-purple-600 dark:bg-purple-400 print:bg-purple-700',
 };
 
 function isHighSurrogate(codeUnit: number): boolean {
@@ -197,7 +197,6 @@ export function buildAnnotatedSegments(
       return;
     }
 
-    // Completely out of bounds on either side
     if (rawEnd <= 0 || rawStart >= safeText.length) {
       if (ann.comment?.trim() || ann.quote?.trim()) {
         unplaced.push(ann);
@@ -298,6 +297,10 @@ export function buildAnnotatedSegments(
   };
 }
 
+function normalizeCodeKey(code: unknown): string {
+  return typeof code === 'string' ? code.trim().toUpperCase() : '';
+}
+
 export interface AnnotatedEssayViewerProps {
   text: string;
   annotations: readonly InlineAnnotation[];
@@ -321,12 +324,13 @@ export function AnnotatedEssayViewer({
   const errorCodeMap = useMemo(() => {
     const map = new Map<string, RubricErrorCode>();
     for (const code of STANDARD_ERROR_CODES) {
-      map.set(code.code.toUpperCase(), code);
+      map.set(normalizeCodeKey(code.code), code);
     }
     if (Array.isArray(errorCodes)) {
       for (const code of errorCodes) {
-        if (code?.code) {
-          map.set(code.code.toUpperCase(), code);
+        const normalized = normalizeCodeKey(code?.code);
+        if (normalized) {
+          map.set(normalized, code);
         }
       }
     }
@@ -353,7 +357,7 @@ export function AnnotatedEssayViewer({
     const seen = new Set<string>();
     const list: string[] = [];
     for (const ann of [...placedAnnotations, ...unplacedAnnotations]) {
-      const normalized = ann.errorCode.trim().toUpperCase();
+      const normalized = normalizeCodeKey(ann.errorCode);
       if (normalized && !seen.has(normalized)) {
         seen.add(normalized);
         list.push(normalized);
@@ -368,31 +372,34 @@ export function AnnotatedEssayViewer({
   );
 
   useEffect(() => {
-    if (!activeSegmentKey) {
+    if (!activeSegment) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        const keyToFocus = activeSegmentKey;
+        const keyToFocus = activeSegment.key;
         setActiveSegmentKey(null);
         triggerRefs.current.get(keyToFocus)?.focus();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeSegmentKey]);
+  }, [activeSegment]);
 
-  function getColorClasses(code: string): ColorClasses {
-    const def = errorCodeMap.get(code.trim().toUpperCase());
+  function getColorClasses(code: unknown): ColorClasses {
+    const def = errorCodeMap.get(normalizeCodeKey(code));
     if (def && def.color in ERROR_COLOR_CLASSES) {
       return ERROR_COLOR_CLASSES[def.color];
     }
     return FALLBACK_COLOR_CLASSES;
   }
 
-  function getErrorCodeLabel(code: string): string {
-    const normalized = code.trim().toUpperCase();
+  function getErrorCodeLabel(code: unknown): string {
+    const normalized = normalizeCodeKey(code);
+    if (!normalized) {
+      return 'NOTE';
+    }
     const def = errorCodeMap.get(normalized);
     if (!def) {
       return normalized;
@@ -400,6 +407,25 @@ export function AnnotatedEssayViewer({
     const localized = locale === 'en' ? def.label : def.labelVi;
     return `${def.code} · ${localized}`;
   }
+
+  function resolveAnnotationQuote(ann: InlineAnnotation): string {
+    if (typeof ann.quote === 'string' && ann.quote.trim().length > 0) {
+      return ann.quote;
+    }
+    if (
+      typeof text === 'string' &&
+      Number.isInteger(ann.start) &&
+      Number.isInteger(ann.end) &&
+      ann.start >= 0 &&
+      ann.end <= text.length &&
+      ann.start < ann.end
+    ) {
+      return text.slice(ann.start, ann.end);
+    }
+    return '';
+  }
+
+  const seenPrimaryTestIds = new Set<string>();
 
   return (
     <section
@@ -422,7 +448,7 @@ export function AnnotatedEssayViewer({
               </Badge>
             )}
           </div>
-          {allOrderedAnnotations.length > 0 && (
+          {placedAnnotations.length > 0 && (
             <p className="text-xs text-muted-foreground print:hidden">
               {t('annotator.instruction')}
             </p>
@@ -488,8 +514,13 @@ export function AnnotatedEssayViewer({
               const isSelected = activeSegment?.key === segment.key;
               const colorClasses = getColorClasses(primary.errorCode);
               const codesSummary = segment.annotations
-                .map((ann) => ann.errorCode)
+                .map((ann) => normalizeCodeKey(ann.errorCode) || 'NOTE')
                 .join(', ');
+
+              const testId = seenPrimaryTestIds.has(primary.id)
+                ? `annotation-trigger-${primary.id}-${segment.start}`
+                : `annotation-trigger-${primary.id}`;
+              seenPrimaryTestIds.add(primary.id);
 
               return (
                 <button
@@ -502,9 +533,9 @@ export function AnnotatedEssayViewer({
                     }
                   }}
                   type="button"
-                  data-testid={`annotation-trigger-${primary.id}`}
+                  data-testid={testId}
                   data-annotation-id={primary.id}
-                  data-error-code={primary.errorCode}
+                  data-error-code={normalizeCodeKey(primary.errorCode)}
                   data-overlap-count={segment.annotations.length}
                   aria-expanded={isSelected}
                   aria-controls={isSelected ? panelId : undefined}
@@ -547,6 +578,7 @@ export function AnnotatedEssayViewer({
         <div
           id={panelId}
           role="region"
+          aria-live="polite"
           aria-label={t('annotator.panelTitle')}
           data-testid="annotation-detail-panel"
           className="mt-4 rounded-xl border-2 border-primary/35 bg-surface-subtle/70 p-4 shadow-sm print:hidden"
@@ -586,11 +618,11 @@ export function AnnotatedEssayViewer({
           )}
 
           <div className="mt-3 space-y-3">
-            {activeSegment.annotations.map((ann) => {
+            {activeSegment.annotations.map((ann, idx) => {
               const colorClasses = getColorClasses(ann.errorCode);
               return (
                 <div
-                  key={ann.id}
+                  key={`${ann.id}-${idx}`}
                   data-testid={`annotation-detail-item-${ann.id}`}
                   className="rounded-lg border border-border bg-surface p-3.5"
                 >
@@ -628,8 +660,15 @@ export function AnnotatedEssayViewer({
                       <dt className="text-xs font-semibold text-muted-foreground">
                         {t('annotator.commentLabel')}
                       </dt>
-                      <dd className="mt-0.5 text-sm leading-relaxed text-foreground">
-                        {ann.comment}
+                      <dd
+                        className={cn(
+                          'mt-0.5 text-sm leading-relaxed',
+                          ann.comment
+                            ? 'text-foreground'
+                            : 'italic text-muted-foreground',
+                        )}
+                      >
+                        {ann.comment || t('annotator.noComment')}
                       </dd>
                     </div>
                     <div>
@@ -656,6 +695,54 @@ export function AnnotatedEssayViewer({
         </div>
       )}
 
+      {/* On-screen fallback for out-of-range / unplaced annotations */}
+      {unplacedAnnotations.length > 0 && (
+        <div
+          data-testid="unplaced-annotations-list"
+          className="mt-4 space-y-2.5 rounded-xl border border-border bg-surface-subtle/40 p-4 print:hidden"
+        >
+          <h3 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            {t('annotator.unplacedTitle')}
+          </h3>
+          <ul className="space-y-2">
+            {unplacedAnnotations.map((ann, idx) => {
+              const colorClasses = getColorClasses(ann.errorCode);
+              return (
+                <li
+                  key={`unplaced-${ann.id}-${idx}`}
+                  className="rounded-lg border border-border bg-surface p-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+                        colorClasses.badge,
+                      )}
+                    >
+                      {getErrorCodeLabel(ann.errorCode)}
+                    </span>
+                    {ann.quote && (
+                      <span lang="en" className="font-mono font-semibold text-foreground">
+                        &ldquo;{ann.quote}&rdquo;
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-foreground">
+                    {ann.comment || t('annotator.noComment')}
+                  </p>
+                  {ann.suggestion && (
+                    <p className="mt-1 font-medium text-success-text">
+                      <span className="font-semibold">{t('annotator.suggestionLabel')}: </span>
+                      <span lang="en">{ann.suggestion}</span>
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* Full annotation ledger for Print / PDF (UX-DR7) */}
       {allOrderedAnnotations.length > 0 && (
         <div
@@ -668,6 +755,7 @@ export function AnnotatedEssayViewer({
           <ol className="mt-3 space-y-2.5">
             {allOrderedAnnotations.map((ann, idx) => {
               const colorClasses = getColorClasses(ann.errorCode);
+              const quoteText = resolveAnnotationQuote(ann);
               return (
                 <li
                   key={`${ann.id}-${idx}`}
@@ -683,18 +771,16 @@ export function AnnotatedEssayViewer({
                     >
                       {getErrorCodeLabel(ann.errorCode)}
                     </span>
-                    {ann.quote && (
+                    {quoteText && (
                       <span lang="en" className="font-mono font-semibold text-foreground">
-                        &ldquo;{ann.quote}&rdquo;
+                        &ldquo;{quoteText}&rdquo;
                       </span>
                     )}
                   </div>
-                  {ann.comment && (
-                    <p className="mt-1.5 text-foreground">
-                      <span className="font-semibold">{t('annotator.commentLabel')}: </span>
-                      {ann.comment}
-                    </p>
-                  )}
+                  <p className="mt-1.5 text-foreground">
+                    <span className="font-semibold">{t('annotator.commentLabel')}: </span>
+                    {ann.comment || t('annotator.noComment')}
+                  </p>
                   {ann.suggestion && (
                     <p className="mt-1 text-foreground">
                       <span className="font-semibold">{t('annotator.suggestionLabel')}: </span>

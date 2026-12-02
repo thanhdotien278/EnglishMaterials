@@ -6,13 +6,19 @@ import {
   buildAnnotatedSegments,
 } from '@/components/grading/annotated-essay-viewer';
 import { AppProviders } from '@/components/providers/app-providers';
-import { LanguageToggle } from '@/components/shell/language-toggle';
-import { AppShell } from '@/components/shell/app-shell';
+import {
+  formatResultDate,
+  formatScoreValue,
+  getModuleTypeLabel,
+} from '@/components/results/formatters';
 import { MyResultsClient } from '@/components/results/my-results-client';
 import { ResultDetailClient } from '@/components/results/result-detail-client';
+import { AppShell } from '@/components/shell/app-shell';
+import { LanguageToggle } from '@/components/shell/language-toggle';
 import type { AppSession } from '@/lib/auth';
 import type { InlineAnnotation } from '@/lib/grading/rubric';
 import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
+import { getMessage } from '@/lib/i18n/messages';
 import type {
   StudentResultListItem,
   StudentResultsListResult,
@@ -27,9 +33,12 @@ const mockRedirect = vi.fn((url: string): never => {
 const mockNotFound = vi.fn((): never => {
   throw new Error('NEXT_NOT_FOUND');
 });
-const mockListStudentResults = vi.fn<() => Promise<StudentResultsListResult>>();
-const mockGetStudentSubmissionDetail =
-  vi.fn<() => Promise<StudentSubmissionDetailResult>>();
+const mockListStudentResults = vi.fn<
+  (studentId: string) => Promise<StudentResultsListResult>
+>();
+const mockGetStudentSubmissionDetail = vi.fn<
+  (submissionId: string, studentId: string) => Promise<StudentSubmissionDetailResult>
+>();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -67,10 +76,9 @@ vi.mock('@/lib/results/queries', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/results/queries')>();
   return {
     ...actual,
-    listStudentResults: (...args: unknown[]) =>
-      mockListStudentResults(...(args as [])),
-    getStudentSubmissionDetail: (...args: unknown[]) =>
-      mockGetStudentSubmissionDetail(...(args as [])),
+    listStudentResults: (studentId: string) => mockListStudentResults(studentId),
+    getStudentSubmissionDetail: (submissionId: string, studentId: string) =>
+      mockGetStudentSubmissionDetail(submissionId, studentId),
   };
 });
 
@@ -170,6 +178,7 @@ function makeReleasedDetail(
     classId: 'cls-ck1',
     classCode: 'CK1-51',
     className: 'General English 1 - K51',
+    studentCodeInClass: 'HV07',
     courseId: 'course-ck1',
     courseSlug: 'ck1',
     courseTitleVi: 'Tiếng Anh Cơ bản 1 (CK1)',
@@ -238,6 +247,31 @@ function makeReleasedDetail(
   };
 }
 
+describe('Results formatters — decimal rounding, hydration-safe timezone, prototype safety', () => {
+  it('formats scores cleanly without trailing .0 or -0 and formats dates deterministically in Asia/Ho_Chi_Minh', () => {
+    expect(formatScoreValue(8)).toBe('8');
+    expect(formatScoreValue(8.004)).toBe('8');
+    expect(formatScoreValue(8.999)).toBe('9');
+    expect(formatScoreValue(-0.001)).toBe('0');
+    expect(formatScoreValue(8.5)).toBe('8.5');
+    expect(formatScoreValue(8.25)).toBe('8.25');
+    expect(formatScoreValue(Number.NaN)).toBe('0');
+
+    // 18:00 UTC on Dec 1 is 01:00 ICT on Dec 2 in Asia/Ho_Chi_Minh
+    expect(formatResultDate('2026-12-01T18:00:00.000Z', 'vi')).toBe('02/12/2026');
+    expect(formatResultDate('invalid-date', 'vi')).toBeNull();
+    expect(formatResultDate(null, 'en')).toBeNull();
+
+    // Prototype property names fall back safely instead of resolving Object.prototype
+    expect(
+      getModuleTypeLabel('toString', (key) => getMessage('vi', key)),
+    ).toBe('toString');
+    expect(
+      getModuleTypeLabel('paragraph', (key) => getMessage('en', key)),
+    ).toBe('Academic Paragraph');
+  });
+});
+
 describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cases', () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -283,7 +317,7 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
     );
   });
 
-  it('opens detail panel via mouse click or keyboard and closes on Escape while restoring focus', () => {
+  it('opens detail panel via mouse click or keyboard-focusable button and closes on Escape while restoring focus', () => {
     const detail = makeReleasedDetail();
 
     render(
@@ -296,6 +330,8 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
     );
 
     const trigger = screen.getByTestId('annotation-trigger-ann-gr-1');
+    expect(trigger.tagName).toBe('BUTTON');
+    expect(trigger).toHaveAttribute('type', 'button');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('annotation-detail-panel')).not.toBeInTheDocument();
 
@@ -315,18 +351,15 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(document.activeElement).toBe(trigger);
 
-    // Re-open via native button click (Enter/Space on <button> dispatches click in browsers)
+    // Re-open on focused button and close via close button
     trigger.focus();
     fireEvent.click(trigger);
     expect(screen.getByTestId('annotation-detail-panel')).toBeInTheDocument();
-
-    // Close via close button
     fireEvent.click(screen.getByTestId('annotation-panel-close'));
     expect(screen.queryByTestId('annotation-detail-panel')).not.toBeInTheDocument();
   });
 
-  it('handles overlapping spans, out-of-range offsets, empty arrays, and UTF-16 Unicode surrogate pairs safely', () => {
-    // 1. Overlapping annotations produce flat segments (no nested buttons) and preserve both annotations
+  it('handles overlapping spans with unique testids, visible unplaced notes, empty arrays, and UTF-16 surrogate pairs', () => {
     const overlapText = 'Many students goes quickly to school.';
     const overlapping: InlineAnnotation[] = [
       {
@@ -353,7 +386,7 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
         end: 1200,
         quote: 'out of bounds',
         errorCode: 'SP',
-        comment: 'Out of bounds note should not crash',
+        comment: 'Out of bounds note should still be visible on screen and print',
         suggestion: 'fixed',
       },
     ];
@@ -373,29 +406,32 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
       </AppProviders>,
     );
 
-    // Verify zero nested <button> elements
+    // Zero nested <button> elements and unique data-testid values
     expect(container.querySelectorAll('button button')).toHaveLength(0);
+    expect(screen.getAllByTestId('annotation-trigger-ann-1')).toHaveLength(1);
+    expect(screen.getByTestId('annotation-trigger-ann-1-14')).toBeInTheDocument();
 
     // Clicking the overlapping slice shows both overlapping annotations
-    const triggers = container.querySelectorAll('[data-overlap-count="2"]');
-    expect(triggers).toHaveLength(1);
-    fireEvent.click(triggers[0]);
+    fireEvent.click(screen.getByTestId('annotation-trigger-ann-1-14'));
     expect(screen.getByTestId('annotation-overlap-notice')).toBeInTheDocument();
     expect(screen.getByTestId('annotation-detail-item-ann-1')).toBeInTheDocument();
     expect(screen.getByTestId('annotation-detail-item-ann-2')).toBeInTheDocument();
 
-    // Print list includes all annotations cleanly
+    // Unplaced annotations are visible on screen AND in print list
+    expect(screen.getByTestId('unplaced-annotations-list')).toHaveTextContent(
+      'Out of bounds note should still be visible on screen and print',
+    );
     expect(screen.getByTestId('annotation-print-list')).toHaveTextContent(
-      'Out of bounds note should not crash',
+      'Out of bounds note should still be visible on screen and print',
     );
 
-    // 2. Surrogate-pair safety with astral emoji + Vietnamese diacritics
+    // Surrogate-pair safety with astral emoji + Vietnamese diacritics
     const unicodeText = 'Học tốt 🎓 tiếng Anh!';
-    const emojiStart = unicodeText.indexOf('🎓'); // UTF-16 length 2
+    const emojiStart = unicodeText.indexOf('🎓');
     const unicodeSegs = buildAnnotatedSegments(unicodeText, [
       {
         id: 'ann-uni',
-        start: emojiStart + 1, // deliberately splits surrogate pair
+        start: emojiStart + 1,
         end: emojiStart + 5,
         quote: 'bad',
         errorCode: 'COH',
@@ -409,9 +445,9 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
     expect(annSeg?.text.startsWith('🎓')).toBe(true);
   });
 
-  it('renders all 8 standard error code groups and empty annotations notice', () => {
-    const sample = 'One two three four five six seven eight.';
-    const allEight: InlineAnnotation[] = [
+  it('renders all 8 standard error code groups, unknown custom code fallback, and empty annotations notice', () => {
+    const sample = 'One two three four five six seven eight nine.';
+    const allNine: InlineAnnotation[] = [
       { id: '1', start: 0, end: 3, quote: 'One', errorCode: 'GR', comment: 'c1', suggestion: 's1' },
       { id: '2', start: 4, end: 7, quote: 'two', errorCode: 'VOC', comment: 'c2', suggestion: 's2' },
       { id: '3', start: 8, end: 13, quote: 'three', errorCode: 'COH', comment: 'c3', suggestion: 's3' },
@@ -420,17 +456,20 @@ describe('AnnotatedEssayViewer — XSS safety, keyboard/mouse a11y, and edge cas
       { id: '6', start: 24, end: 27, quote: 'six', errorCode: 'PUNC', comment: 'c6', suggestion: 's6' },
       { id: '7', start: 28, end: 33, quote: 'seven', errorCode: 'REG', comment: 'c7', suggestion: 's7' },
       { id: '8', start: 34, end: 39, quote: 'eight', errorCode: 'ORG', comment: 'c8', suggestion: 's8' },
+      { id: '9', start: 40, end: 44, quote: 'nine', errorCode: 'CUSTOM', comment: '', suggestion: '' },
     ];
 
     const { unmount } = render(
       <AppProviders>
-        <AnnotatedEssayViewer text={sample} annotations={allEight} />
+        <AnnotatedEssayViewer text={sample} annotations={allNine} />
       </AppProviders>,
     );
 
-    for (const code of ['GR', 'VOC', 'COH', 'SP', 'TR', 'PUNC', 'REG', 'ORG']) {
+    for (const code of ['GR', 'VOC', 'COH', 'SP', 'TR', 'PUNC', 'REG', 'ORG', 'CUSTOM']) {
       expect(screen.getByTestId(`legend-code-${code}`)).toBeInTheDocument();
     }
+    // Print-safe light color override class present even when Dark mode is toggled
+    expect(screen.getByTestId('annotation-trigger-1')).toHaveClass('print:bg-red-100');
     unmount();
 
     render(
@@ -448,7 +487,7 @@ describe('/my-results list UI, filtering, empty state, and Server Component', ()
     window.localStorage.clear();
   });
 
-  it('displays summary cards and filters by class, moduleType, status, search query, and clears filters', () => {
+  it('displays summary cards, links to detail pages, filters by class/module/status/search, and clears filters', () => {
     const items = makeSampleListItems();
 
     render(
@@ -485,9 +524,22 @@ describe('/my-results list UI, filtering, empty state, and Server Component', ()
     expect(screen.getByTestId('summary-completed-value')).toHaveTextContent('1');
     expect(screen.getByTestId('summary-average-value')).toHaveTextContent('8.5 / 10');
     expect(screen.getByTestId('summary-recent-value')).toHaveTextContent('1');
+    expect(screen.getByTestId('summary-card-recent')).toHaveTextContent(
+      'trong 7 ngày gần nhất',
+    );
     expect(screen.getByTestId('result-card-sub-1')).toBeInTheDocument();
     expect(screen.getByTestId('result-card-sub-2')).toBeInTheDocument();
     expect(screen.getByTestId('result-score-sub-2')).toHaveTextContent('Chờ công bố');
+
+    // Verify navigation links to /my-results/[submissionId]
+    expect(screen.getByTestId('result-open-sub-1')).toHaveAttribute(
+      'href',
+      '/my-results/sub-1',
+    );
+    expect(screen.getByTestId('result-open-sub-2')).toHaveAttribute(
+      'href',
+      '/my-results/sub-2',
+    );
 
     // Filter by status = released
     fireEvent.change(screen.getByTestId('results-filter-status'), {
@@ -565,7 +617,7 @@ describe('/my-results list UI, filtering, empty state, and Server Component', ()
     expect(screen.getByText('No graded results released yet')).toBeInTheDocument();
   });
 
-  it('handles DB error state and route skeleton loader on /my-results', async () => {
+  it('wires MyResultsPage Server Component for ok and db_error states plus skeleton loader', async () => {
     const { default: MyResultsPage } = await import(
       '@/app/(portal)/my-results/page'
     );
@@ -573,14 +625,42 @@ describe('/my-results list UI, filtering, empty state, and Server Component', ()
       '@/app/(portal)/my-results/loading'
     );
 
-    mockGetServerSession.mockResolvedValueOnce(makeStudentSession());
+    // DB error branch
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession('stu-42'));
     mockListStudentResults.mockResolvedValueOnce({ status: 'db_error' });
 
-    const pageEl = await MyResultsPage();
-    const { unmount } = render(<AppProviders>{pageEl}</AppProviders>);
-    expect(screen.getByRole('alert')).toBeInTheDocument();
-    unmount();
+    const errorEl = await MyResultsPage();
+    expect(mockListStudentResults).toHaveBeenCalledWith('stu-42');
+    const { unmount: unmountErr } = render(<AppProviders>{errorEl}</AppProviders>);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Không thể tải danh sách kết quả',
+    );
+    unmountErr();
 
+    // Happy path branch
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession('stu-42'));
+    mockListStudentResults.mockResolvedValueOnce({
+      status: 'ok',
+      items: makeSampleListItems(),
+      summary: {
+        totalSubmissions: 2,
+        completedCount: 1,
+        pendingCount: 1,
+        averageScore: 8.5,
+        averageMaxScore: 10,
+        recentlyReleasedCount: 1,
+        latestReleased: null,
+      },
+      filters: { classes: [], moduleTypes: ['paragraph', 'vstep_task1'] },
+    });
+    const okEl = await MyResultsPage();
+    expect(mockListStudentResults).toHaveBeenLastCalledWith('stu-42');
+    const { unmount: unmountOk } = render(<AppProviders>{okEl}</AppProviders>);
+    expect(screen.getByTestId('my-results-page')).toBeInTheDocument();
+    expect(screen.getByTestId('result-card-sub-1')).toBeInTheDocument();
+    unmountOk();
+
+    // Skeleton loader
     render(<MyResultsLoading />);
     expect(screen.getByTestId('my-results-loading')).toHaveAttribute(
       'aria-busy',
@@ -595,7 +675,7 @@ describe('/my-results/[submissionId] detail page, RBAC/IDOR, pending state, prin
     window.localStorage.clear();
   });
 
-  it('renders ForbiddenView (403) on IDOR and invokes notFound() (404) on missing submission', async () => {
+  it('wires StudentResultDetailPage for redirect, 403 Forbidden, 404 notFound, db_error, ok, and loading skeleton', async () => {
     const { default: StudentResultDetailPage } = await import(
       '@/app/(portal)/my-results/[submissionId]/page'
     );
@@ -613,11 +693,17 @@ describe('/my-results/[submissionId] detail page, RBAC/IDOR, pending state, prin
     mockGetServerSession.mockResolvedValueOnce(makeStudentSession('student-attacker'));
     mockGetStudentSubmissionDetail.mockResolvedValueOnce({ status: 'forbidden' });
     const forbiddenView = await StudentResultDetailPage({
-      params: Promise.resolve({ submissionId: 'sub-other' }),
+      params: Promise.resolve({ submissionId: ' sub-other ' }),
     });
-    const { unmount } = render(<AppProviders>{forbiddenView}</AppProviders>);
+    expect(mockGetStudentSubmissionDetail).toHaveBeenCalledWith(
+      'sub-other',
+      'student-attacker',
+    );
+    const { unmount: unmountForbidden } = render(
+      <AppProviders>{forbiddenView}</AppProviders>,
+    );
     expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
-    unmount();
+    unmountForbidden();
 
     // Missing -> notFound() (404)
     mockGetServerSession.mockResolvedValueOnce(makeStudentSession());
@@ -627,6 +713,42 @@ describe('/my-results/[submissionId] detail page, RBAC/IDOR, pending state, prin
         params: Promise.resolve({ submissionId: 'non-existent' }),
       }),
     ).rejects.toThrow('NEXT_NOT_FOUND');
+
+    // DB error -> ResultsErrorFeedback detail variant
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession('student-1'));
+    mockGetStudentSubmissionDetail.mockResolvedValueOnce({ status: 'db_error' });
+    const dbErrView = await StudentResultDetailPage({
+      params: Promise.resolve({ submissionId: 'sub-1' }),
+    });
+    const { unmount: unmountDbErr } = render(
+      <AppProviders>{dbErrView}</AppProviders>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Không thể tải chi tiết bài làm',
+    );
+    unmountDbErr();
+
+    // Happy path -> ResultDetailClient with studentCodeInClass preferred over account studentCode
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession('student-1'));
+    mockGetStudentSubmissionDetail.mockResolvedValueOnce({
+      status: 'ok',
+      detail: makeReleasedDetail({ studentCodeInClass: 'HV99' }),
+    });
+    const okView = await StudentResultDetailPage({
+      params: Promise.resolve({ submissionId: 'sub-1' }),
+    });
+    expect(mockGetStudentSubmissionDetail).toHaveBeenLastCalledWith(
+      'sub-1',
+      'student-1',
+    );
+    const { unmount: unmountOk } = render(<AppProviders>{okView}</AppProviders>);
+    expect(screen.getByTestId('result-detail-page')).toHaveTextContent('Nguyễn Minh Anh');
+    expect(screen.getByTestId('result-detail-page')).toHaveTextContent('HV99');
+    expect(screen.getByTestId('result-detail-back')).toHaveAttribute(
+      'href',
+      '/my-results',
+    );
+    unmountOk();
 
     // Loading skeleton
     render(<StudentResultDetailLoading />);
@@ -684,6 +806,10 @@ describe('/my-results/[submissionId] detail page, RBAC/IDOR, pending state, prin
     // Shell chrome hidden in print (UX-DR7)
     expect(screen.getByTestId('desktop-sidebar')).toHaveClass('print:hidden');
     expect(document.querySelector('header')).toHaveClass('print:hidden');
+    expect(screen.getByTestId('result-detail-back')).toHaveAttribute(
+      'href',
+      '/my-results',
+    );
 
     // Rubric breakdown + scores
     expect(screen.getByTestId('detail-total-score-card')).toHaveTextContent(

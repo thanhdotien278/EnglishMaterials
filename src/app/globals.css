@@ -102,12 +102,17 @@ body {
     --muted-foreground: #4b5563;
     --border: #d1d5db;
     --primary: #5b21b6;
-  }
-
-  [data-testid='desktop-sidebar'],
-  [data-testid='mobile-drawer'],
-  header.sticky {
-    display: none !important;
+    --primary-foreground: #ffffff;
+    --accent-gold: #b45309;
+    --accent-gold-strong: #d97706;
+    --accent-gold-bg: #fef3c7;
+    --accent-gold-text: #92400e;
+    --destructive: #b91c1c;
+    --destructive-foreground: #ffffff;
+    --destructive-bg: #fee2e2;
+    --destructive-text: #991b1b;
+    --success-bg: #dcfce7;
+    --success-text: #166534;
   }
 
   main {

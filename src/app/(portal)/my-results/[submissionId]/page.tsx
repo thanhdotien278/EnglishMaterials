@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 import { ForbiddenView } from '@/components/rbac/forbidden-view';
 import { ResultDetailClient } from '@/components/results/result-detail-client';
-import { StateFeedback } from '@/components/ui/state-feedback';
+import { ResultsErrorFeedback } from '@/components/results/results-error-feedback';
 import { requirePageAccess } from '@/lib/rbac';
 import { getStudentSubmissionDetail } from '@/lib/results/queries';
 
@@ -38,14 +38,14 @@ export default async function StudentResultDetailPage({
     notFound();
   }
   if (result.status === 'db_error') {
-    return <StateFeedback kind="error" />;
+    return <ResultsErrorFeedback variant="detail" />;
   }
 
   return (
     <ResultDetailClient
       detail={result.detail}
       studentName={access.session.user.name}
-      studentCode={access.session.user.studentCode}
+      studentCode={result.detail.studentCodeInClass ?? access.session.user.studentCode}
     />
   );
 }

@@ -2,6 +2,7 @@ import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   assignments,
+  classEnrollments,
   classes,
   courses,
   grades,
@@ -16,7 +17,7 @@ import {
   type SubmissionContent,
   type SubmissionStatus,
 } from '@/db/schema';
-import { roundScore } from '@/lib/grading/rubric';
+import { MAX_RUBRIC_SCORE, roundScore } from '@/lib/grading/rubric';
 import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
 
 const RECENT_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -132,6 +133,7 @@ export interface StudentSubmissionDetail {
   classId: string | null;
   classCode: string | null;
   className: string | null;
+  studentCodeInClass: string | null;
   courseId: string;
   courseSlug: string;
   courseTitleVi: string;
@@ -189,6 +191,7 @@ type RawListRow = {
 
 type RawDetailRow = RawListRow & {
   studentId: string;
+  studentCodeInClass?: string | null;
   allowRevision: boolean;
   maxAttempts: number;
   durationSec: number;
@@ -232,6 +235,7 @@ function normalizeCriteriaScores(value: unknown): CriterionScore[] {
     return [];
   }
   const normalized: CriterionScore[] = [];
+  const seenKeys = new Set<string>();
   for (const entry of value) {
     if (!entry || typeof entry !== 'object') {
       continue;
@@ -241,14 +245,24 @@ function normalizeCriteriaScores(value: unknown): CriterionScore[] {
     const label = typeof item.label === 'string' ? item.label.trim() : key;
     const score = toSafeNumber(item.score as number | string, Number.NaN);
     const max = toSafeNumber(item.max as number | string, Number.NaN);
-    if (!key || !Number.isFinite(score) || !Number.isFinite(max) || max <= 0) {
+    if (
+      !key ||
+      seenKeys.has(key) ||
+      !Number.isFinite(score) ||
+      !Number.isFinite(max) ||
+      max < 0.01 ||
+      max > MAX_RUBRIC_SCORE
+    ) {
       continue;
     }
+    seenKeys.add(key);
+    const safeMax = roundScore(max, 2);
+    const clampedScore = roundScore(Math.max(0, Math.min(safeMax, score)), 2);
     normalized.push({
       key,
       label: label || key,
-      score: roundScore(score, 2),
-      max: roundScore(max, 2),
+      score: clampedScore,
+      max: safeMax,
       comment: typeof item.comment === 'string' ? item.comment.trim() : '',
     });
   }
@@ -260,6 +274,7 @@ function normalizeInlineAnnotations(value: unknown): InlineAnnotation[] {
     return [];
   }
   const normalized: InlineAnnotation[] = [];
+  const idCounts = new Map<string, number>();
   value.forEach((entry, index) => {
     if (!entry || typeof entry !== 'object') {
       return;
@@ -269,23 +284,62 @@ function normalizeInlineAnnotations(value: unknown): InlineAnnotation[] {
     const end = toSafeNumber(item.end as number | string, Number.NaN);
     const errorCode =
       typeof item.errorCode === 'string' ? item.errorCode.trim().toUpperCase() : '';
-    if (!Number.isInteger(start) || !Number.isInteger(end) || !errorCode) {
+    const quote = typeof item.quote === 'string' ? item.quote : '';
+    const comment = typeof item.comment === 'string' ? item.comment.trim() : '';
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      start >= end ||
+      !errorCode ||
+      (!comment && !quote.trim())
+    ) {
       return;
     }
+    const baseId =
+      typeof item.id === 'string' && item.id.trim().length > 0
+        ? item.id.trim()
+        : `ann-${index + 1}`;
+    const seen = idCounts.get(baseId) ?? 0;
+    idCounts.set(baseId, seen + 1);
+    const uniqueId = seen === 0 ? baseId : `${baseId}-${seen + 1}`;
+
     normalized.push({
-      id:
-        typeof item.id === 'string' && item.id.trim().length > 0
-          ? item.id.trim()
-          : `ann-${index + 1}`,
+      id: uniqueId,
       start,
       end,
-      quote: typeof item.quote === 'string' ? item.quote : '',
+      quote,
       errorCode,
-      comment: typeof item.comment === 'string' ? item.comment.trim() : '',
+      comment,
       suggestion: typeof item.suggestion === 'string' ? item.suggestion.trim() : '',
     });
   });
   return normalized;
+}
+
+function sanitizePromptConfig(
+  raw: AssignmentPromptConfig | null | undefined,
+): AssignmentPromptConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {};
+  }
+  const safe: AssignmentPromptConfig = {};
+  if (typeof raw.instructions === 'string' && raw.instructions.trim().length > 0) {
+    safe.instructions = raw.instructions.trim();
+  }
+  if (typeof raw.instructionsVi === 'string' && raw.instructionsVi.trim().length > 0) {
+    safe.instructionsVi = raw.instructionsVi.trim();
+  }
+  if (typeof raw.prompt === 'string' && raw.prompt.trim().length > 0) {
+    safe.prompt = raw.prompt.trim();
+  }
+  if (typeof raw.minWords === 'number' && Number.isFinite(raw.minWords) && raw.minWords >= 0) {
+    safe.minWords = Math.trunc(raw.minWords);
+  }
+  if (typeof raw.maxWords === 'number' && Number.isFinite(raw.maxWords) && raw.maxWords > 0) {
+    safe.maxWords = Math.trunc(raw.maxWords);
+  }
+  return safe;
 }
 
 function extractSubmissionContent(content: SubmissionContent | null | undefined): {
@@ -313,7 +367,7 @@ function extractSubmissionContent(content: SubmissionContent | null | undefined)
     }
   }
 
-  if (typeof content.text === 'string' && content.text.length > 0) {
+  if (typeof content.text === 'string' && content.text.trim().length > 0) {
     return { essayText: content.text, essayTitle, essaySections };
   }
 
@@ -384,26 +438,39 @@ export function computeStudentResultsSummary(
   const completedCount = releasedItems.length;
   const pendingCount = items.length - completedCount;
 
-  const averageScore =
-    completedCount > 0
-      ? roundScore(
-          releasedItems.reduce((sum, item) => sum + item.grade.totalScore, 0) /
-            completedCount,
-          2,
-        )
-      : null;
+  const scorableItems = releasedItems.filter(
+    (item) =>
+      Number.isFinite(item.grade.totalScore) &&
+      Number.isFinite(item.grade.maxScore) &&
+      item.grade.maxScore > 0,
+  );
 
-  const averageMaxScore =
-    completedCount > 0
-      ? roundScore(
-          releasedItems.reduce((sum, item) => sum + item.grade.maxScore, 0) /
-            completedCount,
-          2,
-        )
-      : null;
+  let averageScore: number | null = null;
+  let averageMaxScore: number | null = null;
+
+  if (scorableItems.length > 0) {
+    const distinctMaxes = new Set(scorableItems.map((item) => item.grade.maxScore));
+    if (distinctMaxes.size === 1) {
+      const commonMax = scorableItems[0].grade.maxScore;
+      averageScore = roundScore(
+        scorableItems.reduce((sum, item) => sum + item.grade.totalScore, 0) /
+          scorableItems.length,
+        2,
+      );
+      averageMaxScore = roundScore(commonMax, 2);
+    } else {
+      // Normalize mixed rubric scales onto a consistent 10-point scale so each submission has equal weight.
+      const avgRatio =
+        scorableItems.reduce(
+          (sum, item) => sum + item.grade.totalScore / item.grade.maxScore,
+          0,
+        ) / scorableItems.length;
+      averageScore = roundScore(avgRatio * 10, 2);
+      averageMaxScore = 10;
+    }
+  }
 
   const cutoffMs = now.getTime() - RECENT_RELEASE_WINDOW_MS;
-  const upperBoundMs = now.getTime() + 60_000;
   let recentlyReleasedCount = 0;
   let latestReleased: StudentLatestReleasedInfo | null = null;
   let latestTimestamp = -Infinity;
@@ -412,7 +479,7 @@ export function computeStudentResultsSummary(
     const releasedIso = item.grade.releasedAt;
     const parsedMs = releasedIso ? Date.parse(releasedIso) : Number.NaN;
 
-    if (Number.isFinite(parsedMs) && parsedMs >= cutoffMs && parsedMs <= upperBoundMs) {
+    if (Number.isFinite(parsedMs) && parsedMs >= cutoffMs) {
       recentlyReleasedCount += 1;
     }
 
@@ -636,6 +703,7 @@ export async function getStudentSubmissionDetail(
         classId: classes.id,
         classCode: classes.code,
         className: classes.name,
+        studentCodeInClass: classEnrollments.studentCodeInClass,
         courseId: courses.id,
         courseSlug: courses.slug,
         courseTitleVi: courses.titleVi,
@@ -664,6 +732,13 @@ export async function getStudentSubmissionDetail(
       .leftJoin(
         classes,
         sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+      )
+      .leftJoin(
+        classEnrollments,
+        and(
+          eq(classEnrollments.classId, classes.id),
+          eq(classEnrollments.userId, submissions.studentId),
+        ),
       )
       .leftJoin(
         grades,
@@ -738,13 +813,15 @@ export async function getStudentSubmissionDetail(
         essayText,
         essayTitle,
         essaySections,
-        promptConfig:
-          row.promptConfig && typeof row.promptConfig === 'object'
-            ? row.promptConfig
-            : {},
+        promptConfig: sanitizePromptConfig(row.promptConfig),
         classId: row.classId ?? null,
         classCode: row.classCode ?? null,
         className: row.className ?? null,
+        studentCodeInClass:
+          typeof row.studentCodeInClass === 'string' &&
+          row.studentCodeInClass.trim().length > 0
+            ? row.studentCodeInClass.trim()
+            : null,
         courseId: row.courseId,
         courseSlug: row.courseSlug,
         courseTitleVi: row.courseTitleVi,
