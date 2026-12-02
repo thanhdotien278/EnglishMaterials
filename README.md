@@ -13,7 +13,7 @@
 
 A unified bilingual (**Vietnamese** default / **English**) web platform with persistent **Light & Dark** themes — built with **Next.js (App Router)**, **PostgreSQL**, **Drizzle ORM**, and **Better Auth**.
 
-[Features](#-whats-in-v020) · [Quick Start](#-quick-start) · [Legacy Importer](#-legacy-results-importer) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Features](#-whats-in-v030) · [Quick Start](#-quick-start) · [Legacy Importer](#-legacy-results-importer) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
 <br />
 
@@ -68,7 +68,7 @@ Many academic English programs rely on disconnected static pages, shared class p
 
 ---
 
-## What's in `v0.2.0`
+## What's in `v0.3.0`
 
 ### Epic 1 — App Shell, Auth, RBAC & Course Hub
 - **Unified Role-Aware App Shell** — Collapsible desktop sidebar, mobile drawer, sticky topbar, instant `VI / EN` switcher, and persistent `Light / Dark` themes.
@@ -86,7 +86,12 @@ Many academic English programs rely on disconnected static pages, shared class p
 - **Student Results Portal (`/my-results` & `/my-results/[submissionId]`)** — Filterable results list, criterion-level rubric breakdown, interactive **`AnnotatedEssayViewer`** with keyboard-accessible inline error highlights, teacher overall feedback, model rewrite (strictly gated by `is_released = true`), and clean `@media print` PDF export.
 - **Revision Loop (`Attempt 2+`)** — Students can submit revised drafts when enabled on an assignment and compare score progression across attempts (`+delta` badges per criterion and total score).
 
-See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import, Teacher Split-View Grading Workspace, Class Analytics Reports, and Server-Side AI Writing Assessment).
+### Epic 4 — Teacher Grading Workspace & Class Reports
+- **Assignments & Centralized Grading Queue (`/teacher/grading`)** — Create and edit class assignments (`rubric`, `module_type`, revision rules, strict-mode telemetry flags), filter student submissions by class, assignment, status, or integrity flags, and track queue metrics.
+- **Split-View Grading Workspace (`/teacher/grading/[submissionId]`)** — Two-column workspace pairing the interactive **`InlineAnnotator`** (text-selection highlight spans with error codes, comments, and suggested fixes) with criterion-level rubric scoring, AI-grade seed fallback, draft save (`teacher_reviewed`), single release (`released`), next-ungraded navigation, and batch release (`/api/teacher/grading/batch-release`).
+- **Class Analytics & Reports (`/teacher/reports`)** — Assignment-scoped score distribution, criterion averages, completion rates, first-attempt (`Attempt 1`) leaderboard, common inline mistake breakdown, and UTF-8 BOM CSV export (`/api/teacher/reports?format=csv`).
+
+See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import and Server-Side AI Writing Assessment).
 
 ---
 
