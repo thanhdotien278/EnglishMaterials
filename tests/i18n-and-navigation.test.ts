@@ -51,7 +51,11 @@ describe('role-aware navigation and breadcrumbs', () => {
   it('returns expected navigation groups for guest, student, teacher, and admin', () => {
     const guestGroups = getNavGroupsForRole('guest');
     expect(guestGroups.map((g) => g.id)).toEqual(['public']);
-    expect(guestGroups[0].items.map((i) => i.href)).toEqual(['/', '/courses']);
+    expect(guestGroups[0].items.map((i) => i.href)).toEqual([
+      '/',
+      '/courses',
+      '/writing/guides',
+    ]);
 
     const studentGroups = getNavGroupsForRole('student');
     expect(studentGroups.map((g) => g.id)).toEqual([
@@ -95,6 +99,10 @@ describe('role-aware navigation and breadcrumbs', () => {
     expect(getBreadcrumbKey('/')).toBe('nav.home');
     expect(getBreadcrumbKey('/courses')).toBe('nav.courses');
     expect(getBreadcrumbKey('/courses/ielts')).toBe('nav.courses');
+    expect(getBreadcrumbKey('/writing/guides')).toBe('nav.writingGuides');
+    expect(getBreadcrumbKey('/writing/guides/vstep-writing')).toBe(
+      'nav.writingGuides',
+    );
     expect(getBreadcrumbKey('/teacher/grading/123')).toBe('nav.teacherGrading');
     expect(getBreadcrumbKey('/courses-faq')).toBe('nav.home');
     expect(getBreadcrumbKey('/admin-settings')).toBe('nav.home');

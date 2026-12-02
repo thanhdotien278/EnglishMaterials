@@ -278,7 +278,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     }> = [
       {
         role: 'guest',
-        visible: ['Trang chủ', 'Kho khóa học'],
+        visible: ['Trang chủ', 'Kho khóa học', 'Lý thuyết viết'],
         hidden: [
           'Kết quả của tôi',
           'Phòng luyện viết',
@@ -294,6 +294,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
         visible: [
           'Trang chủ',
           'Kho khóa học',
+          'Lý thuyết viết',
           'Kết quả của tôi',
           'Phòng luyện viết',
           'Hồ sơ cá nhân',
@@ -310,6 +311,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
         visible: [
           'Trang chủ',
           'Kho khóa học',
+          'Lý thuyết viết',
           'Quản lý lớp học',
           'Chấm bài',
           'Báo cáo lớp',
@@ -322,6 +324,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
         visible: [
           'Trang chủ',
           'Kho khóa học',
+          'Lý thuyết viết',
           'Quản lý lớp học',
           'Chấm bài',
           'Báo cáo lớp',
