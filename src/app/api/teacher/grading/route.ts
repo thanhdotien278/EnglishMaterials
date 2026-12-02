@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { listClassesForUser } from '@/lib/classes/queries';
 import {
   isQueueSubmissionStatus,
   type QueueSubmissionStatus,
@@ -42,8 +43,21 @@ export async function GET(request: Request) {
       statusFilter = rawStatus;
     }
 
+    const classResult = await listClassesForUser({
+      id: session.user.id,
+      role,
+    });
+    if (classResult.status === 'error') {
+      return NextResponse.json(
+        { error: 'DATABASE_UNAVAILABLE' },
+        { status: 503, headers: NO_STORE_HEADERS },
+      );
+    }
+
     if (classId) {
-      await requireTeacherForClass(classId);
+      await requireTeacherForClass(classId, {
+        assignedClassIds: classResult.classes.map((item) => item.id),
+      });
     }
 
     const flaggedOnly = rawFlagged === 'true' || rawFlagged === '1';
@@ -55,6 +69,7 @@ export async function GET(request: Request) {
         assignmentId,
         status: statusFilter,
         flaggedOnly,
+        preloadedClasses: classResult.classes,
       },
     );
 

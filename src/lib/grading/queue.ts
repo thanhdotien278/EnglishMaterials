@@ -121,6 +121,82 @@ const optionalTrimmedText = (maxLength: number, errorCode: string) =>
       message: errorCode,
     });
 
+const nullablePatchTrimmedText = (maxLength: number, errorCode: string) =>
+  z
+    .union([z.string().max(maxLength + 200, errorCode), z.null()])
+    .optional()
+    .transform((value) => {
+      if (value === undefined) {
+        return undefined;
+      }
+      if (value === null) {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    })
+    .refine(
+      (value) =>
+        value === undefined || value === null || value.length <= maxLength,
+      {
+        message: errorCode,
+      },
+    );
+
+const optionalMinWordsSchema = z
+  .union([
+    z
+      .number({ error: 'INVALID_WORD_RANGE' })
+      .int('INVALID_WORD_RANGE')
+      .min(0, 'INVALID_WORD_RANGE')
+      .max(10_000, 'INVALID_WORD_RANGE'),
+    z.null(),
+  ])
+  .optional()
+  .transform((value) => (typeof value === 'number' ? value : undefined));
+
+const optionalMaxWordsSchema = z
+  .union([
+    z
+      .number({ error: 'INVALID_WORD_RANGE' })
+      .int('INVALID_WORD_RANGE')
+      .min(1, 'INVALID_WORD_RANGE')
+      .max(20_000, 'INVALID_WORD_RANGE'),
+    z.null(),
+  ])
+  .optional()
+  .transform((value) => (typeof value === 'number' ? value : undefined));
+
+const patchMinWordsSchema = z
+  .union([
+    z
+      .number({ error: 'INVALID_WORD_RANGE' })
+      .int('INVALID_WORD_RANGE')
+      .min(0, 'INVALID_WORD_RANGE')
+      .max(10_000, 'INVALID_WORD_RANGE'),
+    z.null(),
+  ])
+  .optional();
+
+const patchMaxWordsSchema = z
+  .union([
+    z
+      .number({ error: 'INVALID_WORD_RANGE' })
+      .int('INVALID_WORD_RANGE')
+      .min(1, 'INVALID_WORD_RANGE')
+      .max(20_000, 'INVALID_WORD_RANGE'),
+    z.null(),
+  ])
+  .optional();
+
+export interface UpdatePromptConfigInput {
+  prompt?: string | null;
+  instructions?: string | null;
+  instructionsVi?: string | null;
+  minWords?: number | null;
+  maxWords?: number | null;
+}
+
 export const assignmentPromptConfigSchema = z
   .object({
     prompt: optionalTrimmedText(MAX_PROMPT_TEXT_LENGTH, 'INVALID_PROMPT'),
@@ -132,18 +208,8 @@ export const assignmentPromptConfigSchema = z
       MAX_INSTRUCTIONS_LENGTH,
       'INVALID_INSTRUCTIONS',
     ),
-    minWords: z
-      .number({ error: 'INVALID_WORD_RANGE' })
-      .int('INVALID_WORD_RANGE')
-      .min(0, 'INVALID_WORD_RANGE')
-      .max(10_000, 'INVALID_WORD_RANGE')
-      .optional(),
-    maxWords: z
-      .number({ error: 'INVALID_WORD_RANGE' })
-      .int('INVALID_WORD_RANGE')
-      .min(1, 'INVALID_WORD_RANGE')
-      .max(20_000, 'INVALID_WORD_RANGE')
-      .optional(),
+    minWords: optionalMinWordsSchema,
+    maxWords: optionalMaxWordsSchema,
   })
   .superRefine((data, ctx) => {
     if (
@@ -177,6 +243,106 @@ export const assignmentPromptConfigSchema = z
     }
     return cleaned;
   });
+
+export const updatePromptConfigSchema = z
+  .object({
+    prompt: nullablePatchTrimmedText(MAX_PROMPT_TEXT_LENGTH, 'INVALID_PROMPT'),
+    instructions: nullablePatchTrimmedText(
+      MAX_INSTRUCTIONS_LENGTH,
+      'INVALID_INSTRUCTIONS',
+    ),
+    instructionsVi: nullablePatchTrimmedText(
+      MAX_INSTRUCTIONS_LENGTH,
+      'INVALID_INSTRUCTIONS',
+    ),
+    minWords: patchMinWordsSchema,
+    maxWords: patchMaxWordsSchema,
+  })
+  .superRefine((data, ctx) => {
+    if (
+      typeof data.minWords === 'number' &&
+      typeof data.maxWords === 'number' &&
+      data.minWords > data.maxWords
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['maxWords'],
+        message: 'INVALID_WORD_RANGE',
+      });
+    }
+  })
+  .transform((data): UpdatePromptConfigInput => {
+    const patch: UpdatePromptConfigInput = {};
+    if (data.prompt !== undefined) {
+      patch.prompt = data.prompt;
+    }
+    if (data.instructions !== undefined) {
+      patch.instructions = data.instructions;
+    }
+    if (data.instructionsVi !== undefined) {
+      patch.instructionsVi = data.instructionsVi;
+    }
+    if (data.minWords !== undefined) {
+      patch.minWords = data.minWords;
+    }
+    if (data.maxWords !== undefined) {
+      patch.maxWords = data.maxWords;
+    }
+    return patch;
+  });
+
+export function mergeAssignmentPromptConfig(
+  existing: AssignmentPromptConfig,
+  patch: UpdatePromptConfigInput,
+): { ok: true; data: AssignmentPromptConfig } | { ok: false; code: 'INVALID_WORD_RANGE' } {
+  const next: AssignmentPromptConfig = { ...existing };
+
+  if (Object.hasOwn(patch, 'prompt')) {
+    if (patch.prompt === null || patch.prompt === undefined) {
+      delete next.prompt;
+    } else {
+      next.prompt = patch.prompt;
+    }
+  }
+  if (Object.hasOwn(patch, 'instructions')) {
+    if (patch.instructions === null || patch.instructions === undefined) {
+      delete next.instructions;
+    } else {
+      next.instructions = patch.instructions;
+    }
+  }
+  if (Object.hasOwn(patch, 'instructionsVi')) {
+    if (patch.instructionsVi === null || patch.instructionsVi === undefined) {
+      delete next.instructionsVi;
+    } else {
+      next.instructionsVi = patch.instructionsVi;
+    }
+  }
+  if (Object.hasOwn(patch, 'minWords')) {
+    if (patch.minWords === null || patch.minWords === undefined) {
+      delete next.minWords;
+    } else {
+      next.minWords = patch.minWords;
+    }
+  }
+  if (Object.hasOwn(patch, 'maxWords')) {
+    if (patch.maxWords === null || patch.maxWords === undefined) {
+      delete next.maxWords;
+    } else {
+      next.maxWords = patch.maxWords;
+    }
+  }
+
+  if (
+    next.minWords !== undefined &&
+    next.maxWords !== undefined &&
+    next.minWords > next.maxWords
+  ) {
+    return { ok: false, code: 'INVALID_WORD_RANGE' };
+  }
+
+  return { ok: true, data: next };
+}
 
 const timeLimitSecSchema = z
   .union([
@@ -277,7 +443,7 @@ export const updateAssignmentSchema = z
       .max(MAX_ASSIGNMENT_TITLE_LENGTH, 'INVALID_ASSIGNMENT_TITLE')
       .optional(),
     moduleType: moduleTypeSchema,
-    promptConfig: assignmentPromptConfigSchema.optional(),
+    promptConfig: updatePromptConfigSchema.optional(),
     timeLimitSec: timeLimitSecSchema,
     allowRevision: z.boolean().optional(),
     maxAttempts: maxAttemptsSchema,
@@ -390,17 +556,18 @@ const QUEUE_STATUS_PRIORITY: Record<QueueSubmissionStatus, number> = {
   released: 3,
 };
 
-function parseTimestamp(iso: string | null | undefined): number {
+function parseTimestamp(iso: string | null | undefined): number | null {
   if (!iso) {
-    return 0;
+    return null;
   }
   const time = Date.parse(iso);
-  return Number.isFinite(time) ? time : 0;
+  return Number.isFinite(time) ? time : null;
 }
 
 /**
  * Sorts submissions with pending items first (`submitted` -> `ai_graded` FIFO by submittedAt),
  * followed by `teacher_reviewed` and `released` newest-first.
+ * Items missing a valid `submittedAt` always sort last within their status tier.
  */
 export function sortGradingQueue(
   items: readonly GradingQueueItem[],
@@ -412,11 +579,17 @@ export function sortGradingQueue(
       return priorityDiff;
     }
 
-    const timeA = parseTimestamp(a.submittedAt);
-    const timeB = parseTimestamp(b.submittedAt);
-    const isPendingA = a.status === 'submitted' || a.status === 'ai_graded';
+    const isPending = a.status === 'submitted' || a.status === 'ai_graded';
+    const rawTimeA = parseTimestamp(a.submittedAt);
+    const rawTimeB = parseTimestamp(b.submittedAt);
+    const timeA =
+      rawTimeA ??
+      (isPending ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+    const timeB =
+      rawTimeB ??
+      (isPending ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
     if (timeA !== timeB) {
-      return isPendingA ? timeA - timeB : timeB - timeA;
+      return isPending ? timeA - timeB : timeB - timeA;
     }
 
     if (a.attemptNo !== b.attemptNo) {
@@ -535,6 +708,9 @@ export function mapAssignmentApiErrorToMessageKey(
       return 'grading.error.unauthorized';
     case 'VALIDATION_ERROR':
     case 'INVALID_JSON':
+    case 'INVALID_PROMPT':
+    case 'INVALID_INSTRUCTIONS':
+    case 'INVALID_MODULE_TYPE':
     case 'EMPTY_UPDATE':
       return 'grading.error.validation';
     case 'DATABASE_UNAVAILABLE':

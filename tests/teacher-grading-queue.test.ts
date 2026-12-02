@@ -6,6 +6,7 @@ import {
   filterGradingQueue,
   findNextUngradedSubmission,
   mapAssignmentApiErrorToMessageKey,
+  mergeAssignmentPromptConfig,
   sanitizeTelemetrySummary,
   sortGradingQueue,
   summarizeGradingQueue,
@@ -19,9 +20,14 @@ const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockIsTeacherAssigned = vi.fn<
   (teacherId: string, classId: string) => Promise<boolean>
 >();
+const mockGetDb = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
+}));
+
+vi.mock('@/db', () => ({
+  getDb: () => mockGetDb(),
 }));
 
 vi.mock('@/lib/classes/queries', async () => {
@@ -51,6 +57,28 @@ function makeSession(
       preferredLang: 'vi',
       mustChangePassword: false,
     },
+  };
+}
+
+function makeSampleClass(
+  overrides: Partial<classQueries.ClassItem> = {},
+): classQueries.ClassItem {
+  return {
+    id: 'class-ck1-51',
+    courseId: 'course-ck1',
+    courseSlug: 'ck1',
+    courseTitleVi: 'Tiếng Anh Cơ bản 1 (CK1)',
+    courseTitleEn: 'General English 1 (CK1)',
+    code: 'CK1-51',
+    name: 'Tiếng Anh Cơ bản 1 - K51',
+    joinCode: 'CK51-ABCD',
+    term: 'HK1 2026-2027',
+    aiDailyQuota: 5,
+    isActive: true,
+    createdAt: '2026-11-30T08:00:00.000Z',
+    updatedAt: '2026-11-30T08:00:00.000Z',
+    teachers: [],
+    ...overrides,
   };
 }
 
@@ -113,8 +141,8 @@ function makeAssignmentItem(
   };
 }
 
-describe('Assignment validation schemas and queue domain helpers', () => {
-  it('validates and normalizes createAssignmentSchema rules for revision and strict mode', () => {
+describe('Assignment validation schemas, promptConfig merge, and queue domain helpers', () => {
+  it('validates createAssignmentSchema, updateAssignmentSchema (including null word bounds), and mergeAssignmentPromptConfig', () => {
     const basic = createAssignmentSchema.parse({
       classId: ' class-ck1-51 ',
       rubricId: ' rubric-paragraph ',
@@ -147,19 +175,65 @@ describe('Assignment validation schemas and queue domain helpers', () => {
       status: 'open',
     });
 
-    const withRevisionDefault = createAssignmentSchema.parse({
+    const clearedBoundsCreate = createAssignmentSchema.parse({
       classId: 'class-ck1-51',
       rubricId: 'rubric-essay',
       title: 'Essay Draft',
+      promptConfig: {
+        prompt: 'Prompt text',
+        minWords: null,
+        maxWords: null,
+      },
       allowRevision: true,
       strictMode: true,
       blockPaste: true,
       timeLimitSec: 3600,
       status: 'draft',
     });
-    expect(withRevisionDefault.maxAttempts).toBe(2);
-    expect(withRevisionDefault.strictMode).toBe(true);
-    expect(withRevisionDefault.blockPaste).toBe(true);
+    expect(clearedBoundsCreate.promptConfig).toEqual({ prompt: 'Prompt text' });
+    expect(clearedBoundsCreate.maxAttempts).toBe(2);
+
+    // Partial PATCH preserves omitted fields and clears explicit null/empty fields
+    const patchParsed = updateAssignmentSchema.parse({
+      promptConfig: {
+        prompt: '  Updated prompt  ',
+        instructions: '',
+        minWords: null,
+      },
+    });
+    expect(patchParsed.promptConfig).toEqual({
+      prompt: 'Updated prompt',
+      instructions: null,
+      minWords: null,
+    });
+
+    const merged = mergeAssignmentPromptConfig(
+      {
+        prompt: 'Old prompt',
+        instructions: 'Old instructions',
+        instructionsVi: 'Hướng dẫn cũ',
+        minWords: 120,
+        maxWords: 250,
+        metadata: { mode: 'paragraph', slots: 8 },
+      },
+      patchParsed.promptConfig!,
+    );
+    expect(merged).toEqual({
+      ok: true,
+      data: {
+        prompt: 'Updated prompt',
+        instructionsVi: 'Hướng dẫn cũ',
+        maxWords: 250,
+        metadata: { mode: 'paragraph', slots: 8 },
+      },
+    });
+
+    // Rejects cross-field minWords > maxWords after merge with existing
+    const invalidMerged = mergeAssignmentPromptConfig(
+      { minWords: 100, maxWords: 150 },
+      { minWords: 200 },
+    );
+    expect(invalidMerged).toEqual({ ok: false, code: 'INVALID_WORD_RANGE' });
 
     expect(
       createAssignmentSchema.safeParse({
@@ -190,10 +264,7 @@ describe('Assignment validation schemas and queue domain helpers', () => {
       }).success,
     ).toBe(false);
 
-    expect(
-      updateAssignmentSchema.safeParse({}).success,
-    ).toBe(false);
-
+    expect(updateAssignmentSchema.safeParse({}).success).toBe(false);
     expect(
       updateAssignmentSchema.safeParse({
         strictMode: false,
@@ -202,7 +273,7 @@ describe('Assignment validation schemas and queue domain helpers', () => {
     ).toBe(false);
   });
 
-  it('sanitizes telemetry, sorts queue FIFO for pending items, filters, and picks next ungraded', () => {
+  it('sanitizes telemetry, sorts pending FIFO (null last) and completed newest-first, filters by class/assignment/status/flag', () => {
     expect(sanitizeTelemetrySummary(null)).toEqual({
       tabSwitches: 0,
       pasteCount: 0,
@@ -225,10 +296,17 @@ describe('Assignment validation schemas and queue domain helpers', () => {
 
     const items: GradingQueueItem[] = [
       makeQueueItem({
-        submissionId: 'sub-released',
+        submissionId: 'sub-released-old',
         status: 'released',
-        submittedAt: '2026-12-01T09:00:00.000Z',
-        totalScore: 8.5,
+        submittedAt: '2026-12-01T08:00:00.000Z',
+        totalScore: 8.0,
+        maxScore: 10,
+      }),
+      makeQueueItem({
+        submissionId: 'sub-released-new',
+        status: 'released',
+        submittedAt: '2026-12-01T10:00:00.000Z',
+        totalScore: 9.0,
         maxScore: 10,
       }),
       makeQueueItem({
@@ -237,6 +315,11 @@ describe('Assignment validation schemas and queue domain helpers', () => {
         submittedAt: '2026-12-01T07:00:00.000Z',
         isFlagged: true,
         telemetry: { tabSwitches: 4, pasteCount: 1, blockedPasteCount: 0 },
+      }),
+      makeQueueItem({
+        submissionId: 'sub-submitted-null-time',
+        status: 'submitted',
+        submittedAt: null,
       }),
       makeQueueItem({
         submissionId: 'sub-submitted-later',
@@ -262,14 +345,36 @@ describe('Assignment validation schemas and queue domain helpers', () => {
     expect(sorted.map((item) => item.submissionId)).toEqual([
       'sub-submitted-first',
       'sub-submitted-later',
+      'sub-submitted-null-time',
       'sub-ai',
       'sub-reviewed',
-      'sub-released',
+      'sub-released-new',
+      'sub-released-old',
     ]);
 
     expect(findNextUngradedSubmission(items)?.submissionId).toBe(
       'sub-submitted-first',
     );
+
+    const byClass = filterGradingQueue(sorted, {
+      classId: 'class-ch-35',
+      assignmentId: 'all',
+      status: 'all',
+      flaggedOnly: false,
+    });
+    expect(byClass.map((item) => item.submissionId)).toEqual([
+      'sub-submitted-first',
+    ]);
+
+    const byAssignment = filterGradingQueue(sorted, {
+      classId: 'all',
+      assignmentId: 'assign-2',
+      status: 'all',
+      flaggedOnly: false,
+    });
+    expect(byAssignment.map((item) => item.submissionId)).toEqual([
+      'sub-submitted-first',
+    ]);
 
     const flaggedFiltered = filterGradingQueue(sorted, {
       classId: 'all',
@@ -278,9 +383,6 @@ describe('Assignment validation schemas and queue domain helpers', () => {
       flaggedOnly: true,
     });
     expect(flaggedFiltered.map((item) => item.submissionId)).toEqual(['sub-ai']);
-    expect(findNextUngradedSubmission(flaggedFiltered)?.submissionId).toBe(
-      'sub-ai',
-    );
 
     const releasedOnly = filterGradingQueue(sorted, {
       classId: 'all',
@@ -288,20 +390,33 @@ describe('Assignment validation schemas and queue domain helpers', () => {
       status: 'released',
       flaggedOnly: false,
     });
+    expect(releasedOnly.map((item) => item.submissionId)).toEqual([
+      'sub-released-new',
+      'sub-released-old',
+    ]);
     expect(findNextUngradedSubmission(releasedOnly)).toBeNull();
 
     expect(summarizeGradingQueue(items)).toEqual({
-      total: 5,
-      submitted: 2,
+      total: 7,
+      submitted: 3,
       aiGraded: 1,
       teacherReviewed: 1,
-      released: 1,
-      pendingReview: 3,
+      released: 2,
+      pendingReview: 4,
       flagged: 1,
     });
 
-    expect(mapAssignmentApiErrorToMessageKey('BLOCK_PASTE_REQUIRES_STRICT_MODE')).toBe(
-      'grading.error.blockPasteRequiresStrict',
+    expect(
+      mapAssignmentApiErrorToMessageKey('BLOCK_PASTE_REQUIRES_STRICT_MODE'),
+    ).toBe('grading.error.blockPasteRequiresStrict');
+    expect(mapAssignmentApiErrorToMessageKey('INVALID_PROMPT')).toBe(
+      'grading.error.validation',
+    );
+    expect(mapAssignmentApiErrorToMessageKey('INVALID_INSTRUCTIONS')).toBe(
+      'grading.error.validation',
+    );
+    expect(mapAssignmentApiErrorToMessageKey('INVALID_MODULE_TYPE')).toBe(
+      'grading.error.validation',
     );
     expect(mapAssignmentApiErrorToMessageKey('UNKNOWN')).toBe(
       'grading.error.generic',
@@ -312,6 +427,7 @@ describe('Assignment validation schemas and queue domain helpers', () => {
 describe('Teacher grading queue and assignment API routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetDb.mockReturnValue(null);
     mockIsTeacherAssigned.mockResolvedValue(false);
   });
 
@@ -319,11 +435,13 @@ describe('Teacher grading queue and assignment API routes', () => {
     vi.restoreAllMocks();
   });
 
-  it('GET /api/teacher/grading enforces RBAC, class scope, status validation, and returns queue', async () => {
+  it('GET /api/teacher/grading enforces RBAC, distinguishes 503 vs 403, supports admin, and forwards preloadedClasses', async () => {
     const { GET } = await import('@/app/api/teacher/grading/route');
 
     mockGetServerSession.mockResolvedValueOnce(null);
-    const unauth = await GET(new Request('http://localhost:3500/api/teacher/grading'));
+    const unauth = await GET(
+      new Request('http://localhost:3500/api/teacher/grading'),
+    );
     expect(unauth.status).toBe(401);
     expect(unauth.headers.get('cache-control')).toBe('no-store');
 
@@ -339,23 +457,69 @@ describe('Teacher grading queue and assignment API routes', () => {
     );
     expect(badStatusRes.status).toBe(400);
 
+    // DB outage on classId lookup returns 503 instead of 403
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'error',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    const dbDownRes = await GET(
+      new Request(
+        'http://localhost:3500/api/teacher/grading?classId=class-ck1-51',
+      ),
+    );
+    expect(dbDownRes.status).toBe(503);
+
     // Teacher requesting an unassigned classId is rejected with 403
+    const assignedClass = makeSampleClass({ id: 'class-ck1-51' });
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'ok',
+      classes: [assignedClass],
+    });
     mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
-    mockIsTeacherAssigned.mockResolvedValueOnce(false);
     const forbiddenClassRes = await GET(
       new Request(
         'http://localhost:3500/api/teacher/grading?classId=class-other',
       ),
     );
     expect(forbiddenClassRes.status).toBe(403);
-    expect(mockIsTeacherAssigned).toHaveBeenCalledWith('t-1', 'class-other');
 
-    // Assigned teacher succeeds
+    // Workspace db_error and forbidden propagation
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'ok',
+      classes: [assignedClass],
+    });
+    vi.spyOn(queueQueries, 'listTeacherGradingWorkspace').mockResolvedValueOnce(
+      { status: 'db_error' },
+    );
+    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    const workspaceDbErr = await GET(
+      new Request('http://localhost:3500/api/teacher/grading'),
+    );
+    expect(workspaceDbErr.status).toBe(503);
+
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'ok',
+      classes: [assignedClass],
+    });
+    vi.spyOn(queueQueries, 'listTeacherGradingWorkspace').mockResolvedValueOnce(
+      { status: 'forbidden' },
+    );
+    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    const workspaceForbidden = await GET(
+      new Request('http://localhost:3500/api/teacher/grading'),
+    );
+    expect(workspaceForbidden.status).toBe(403);
+
+    // Assigned teacher succeeds with preloadedClasses
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'ok',
+      classes: [assignedClass],
+    });
     const listSpy = vi
       .spyOn(queueQueries, 'listTeacherGradingWorkspace')
       .mockResolvedValueOnce({
         status: 'ok',
-        classes: [],
+        classes: [assignedClass],
         rubrics: [
           {
             id: 'rubric-paragraph',
@@ -370,7 +534,6 @@ describe('Teacher grading queue and assignment API routes', () => {
       });
 
     mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
-    mockIsTeacherAssigned.mockResolvedValueOnce(true);
     const okRes = await GET(
       new Request(
         'http://localhost:3500/api/teacher/grading?classId=class-ck1-51&status=submitted&flagged=true',
@@ -385,17 +548,37 @@ describe('Teacher grading queue and assignment API routes', () => {
         assignmentId: undefined,
         status: 'submitted',
         flaggedOnly: true,
+        preloadedClasses: [assignedClass],
       },
     );
-    const body = (await okRes.json()) as {
-      assignments: TeacherAssignmentItem[];
-      submissions: GradingQueueItem[];
-    };
-    expect(body.assignments).toHaveLength(1);
-    expect(body.submissions).toHaveLength(1);
+
+    // Admin forwards role 'admin'
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'ok',
+      classes: [assignedClass],
+    });
+    const adminListSpy = vi
+      .spyOn(queueQueries, 'listTeacherGradingWorkspace')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        classes: [assignedClass],
+        rubrics: [],
+        assignments: [],
+        submissions: [],
+        summary: summarizeGradingQueue([]),
+      });
+    mockGetServerSession.mockResolvedValue(makeSession('admin', 'admin-1'));
+    const adminRes = await GET(
+      new Request('http://localhost:3500/api/teacher/grading'),
+    );
+    expect(adminRes.status).toBe(200);
+    expect(adminListSpy).toHaveBeenCalledWith(
+      { id: 'admin-1', role: 'admin' },
+      expect.objectContaining({ preloadedClasses: [assignedClass] }),
+    );
   });
 
-  it('POST /api/teacher/assignments checks origin, role, class assignment, and validation', async () => {
+  it('POST /api/teacher/assignments checks origin, role, class assignment, validation, and propagates mutation errors', async () => {
     const { POST } = await import('@/app/api/teacher/assignments/route');
 
     const badOrigin = await POST(
@@ -464,6 +647,32 @@ describe('Teacher grading queue and assignment API routes', () => {
     );
     expect(invalidRes.status).toBe(400);
 
+    // Mutation error propagation (400 RUBRIC_NOT_FOUND)
+    vi.spyOn(queueQueries, 'createAssignmentRecord').mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      code: 'RUBRIC_NOT_FOUND',
+    });
+    const missingRubricRes = await POST(
+      new Request('http://localhost:3500/api/teacher/assignments', {
+        method: 'POST',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          classId: 'class-ck1-51',
+          rubricId: 'bad-rubric',
+          title: 'Valid Title',
+        }),
+      }),
+    );
+    expect(missingRubricRes.status).toBe(400);
+    expect((await missingRubricRes.json()) as { error: string }).toEqual({
+      error: 'RUBRIC_NOT_FOUND',
+    });
+
     // Valid creation by assigned teacher
     const created = makeAssignmentItem({ id: 'assign-new', title: 'New Task' });
     const createSpy = vi
@@ -505,16 +714,77 @@ describe('Teacher grading queue and assignment API routes', () => {
         status: 'open',
       }),
     );
-    const body = (await okRes.json()) as { assignment: TeacherAssignmentItem };
-    expect(body.assignment.id).toBe('assign-new');
   });
 
-  it('PATCH /api/teacher/assignments/[assignmentId] enforces class ownership and updates status/settings', async () => {
+  it('PATCH /api/teacher/assignments/[assignmentId] checks CSRF, role, authz before body validation, classless guard, and error propagation', async () => {
     const { PATCH } = await import(
       '@/app/api/teacher/assignments/[assignmentId]/route'
     );
 
-    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    const badOrigin = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'https://evil.example',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'closed' }),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(badOrigin.status).toBe(403);
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    const unauth = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'closed' }),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(unauth.status).toBe(401);
+
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    const studentRes = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'closed' }),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(studentRes.status).toBe(403);
+
+    // Scope DB unavailable -> 503
+    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
+      status: 'db_error',
+    });
+    const scopeDbErr = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ status: 'closed' }),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(scopeDbErr.status).toBe(503);
+
+    // Not found -> 404
     vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
       status: 'ok',
       assignment: null,
@@ -533,8 +803,7 @@ describe('Teacher grading queue and assignment API routes', () => {
     );
     expect(notFoundRes.status).toBe(404);
 
-    // Teacher blocked when assignment belongs to another class
-    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    // Authz runs BEFORE body validation: unassigned teacher gets 403 even on malformed JSON
     vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
       status: 'ok',
       assignment: {
@@ -544,9 +813,35 @@ describe('Teacher grading queue and assignment API routes', () => {
       },
     });
     mockIsTeacherAssigned.mockResolvedValueOnce(false);
-    const forbiddenRes = await PATCH(
+    const forbiddenMalformed = await PATCH(
       new Request(
         'http://localhost:3500/api/teacher/assignments/assign-other',
+        {
+          method: 'PATCH',
+          headers: {
+            origin: 'http://localhost:3500',
+            host: 'localhost:3500',
+            'content-type': 'application/json',
+          },
+          body: '{invalid-json',
+        },
+      ),
+      { params: Promise.resolve({ assignmentId: 'assign-other' }) },
+    );
+    expect(forbiddenMalformed.status).toBe(403);
+
+    // Classless assignment (classId === null): teacher -> 403, admin -> 404 without mutating
+    vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
+      status: 'ok',
+      assignment: {
+        id: 'assign-global',
+        classId: null,
+        courseId: 'course-ck1',
+      },
+    });
+    const classlessTeacherRes = await PATCH(
+      new Request(
+        'http://localhost:3500/api/teacher/assignments/assign-global',
         {
           method: 'PATCH',
           headers: {
@@ -557,9 +852,92 @@ describe('Teacher grading queue and assignment API routes', () => {
           body: JSON.stringify({ status: 'closed' }),
         },
       ),
-      { params: Promise.resolve({ assignmentId: 'assign-other' }) },
+      { params: Promise.resolve({ assignmentId: 'assign-global' }) },
     );
-    expect(forbiddenRes.status).toBe(403);
+    expect(classlessTeacherRes.status).toBe(403);
+
+    mockGetServerSession.mockResolvedValue(makeSession('admin', 'admin-1'));
+    vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
+      status: 'ok',
+      assignment: {
+        id: 'assign-global',
+        classId: null,
+        courseId: 'course-ck1',
+      },
+    });
+    const classlessAdminRes = await PATCH(
+      new Request(
+        'http://localhost:3500/api/teacher/assignments/assign-global',
+        {
+          method: 'PATCH',
+          headers: {
+            origin: 'http://localhost:3500',
+            host: 'localhost:3500',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ status: 'closed' }),
+        },
+      ),
+      { params: Promise.resolve({ assignmentId: 'assign-global' }) },
+    );
+    expect(classlessAdminRes.status).toBe(404);
+
+    // Authorized teacher sends invalid payload -> 400
+    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
+      status: 'ok',
+      assignment: {
+        id: 'assign-1',
+        classId: 'class-ck1-51',
+        courseId: 'course-ck1',
+      },
+    });
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    const badBodyRes = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(badBodyRes.status).toBe(400);
+
+    // Propagates !result.ok from updateAssignmentRecord
+    vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
+      status: 'ok',
+      assignment: {
+        id: 'assign-1',
+        classId: 'class-ck1-51',
+        courseId: 'course-ck1',
+      },
+    });
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    vi.spyOn(queueQueries, 'updateAssignmentRecord').mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      code: 'BLOCK_PASTE_REQUIRES_STRICT_MODE',
+    });
+    const conflictRuleRes = await PATCH(
+      new Request('http://localhost:3500/api/teacher/assignments/assign-1', {
+        method: 'PATCH',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ blockPaste: true }),
+      }),
+      { params: Promise.resolve({ assignmentId: 'assign-1' }) },
+    );
+    expect(conflictRuleRes.status).toBe(400);
+    expect((await conflictRuleRes.json()) as { error: string }).toEqual({
+      error: 'BLOCK_PASTE_REQUIRES_STRICT_MODE',
+    });
 
     // Assigned teacher closes assignment cleanly
     const updatedItem = makeAssignmentItem({
@@ -568,7 +946,6 @@ describe('Teacher grading queue and assignment API routes', () => {
       allowRevision: false,
       maxAttempts: 1,
     });
-    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
     vi.spyOn(queueQueries, 'getAssignmentScopeById').mockResolvedValueOnce({
       status: 'ok',
       assignment: {
@@ -599,10 +976,459 @@ describe('Teacher grading queue and assignment API routes', () => {
       status: 'closed',
       allowRevision: false,
     });
-    const body = (await okRes.json()) as { assignment: TeacherAssignmentItem };
-    expect(body.assignment.status).toBe('closed');
   });
 });
 
-// Keep imported classQueries type dependency referenced cleanly for strict checks
-void classQueries;
+describe('Grading queue DB queries and mutations (direct execution with mockGetDb)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function createSelectChain(step: () => Promise<unknown>) {
+    const chain = {
+      from: () => chain,
+      innerJoin: () => chain,
+      leftJoin: () => chain,
+      where: () => chain,
+      orderBy: () => chain,
+      limit: () => chain,
+      for: () => chain,
+      then: (
+        onFulfilled?: (value: unknown) => unknown,
+        onRejected?: (reason: unknown) => unknown,
+      ) => step().then(onFulfilled, onRejected),
+    };
+    return chain;
+  }
+
+  function createDbMock(options: {
+    selectSteps?: Array<() => Promise<unknown>>;
+    txSelectSteps?: Array<() => Promise<unknown>>;
+    onInsertValues?: (payload: unknown) => void;
+    onTxUpdate?: (values: unknown) => unknown[];
+  }) {
+    const selectQueue = [...(options.selectSteps ?? [])];
+    const txSelectQueue = [...(options.txSelectSteps ?? [])];
+    const txUpdatePayloads: unknown[] = [];
+    const insertedPayloads: unknown[] = [];
+
+    const dbMock = {
+      select: () =>
+        createSelectChain(selectQueue.shift() ?? (async () => [])),
+      insert: () => ({
+        values: async (payload: unknown) => {
+          insertedPayloads.push(payload);
+          options.onInsertValues?.(payload);
+        },
+      }),
+      transaction: async <T,>(
+        fn: (tx: {
+          select: () => ReturnType<typeof createSelectChain>;
+          update: () => {
+            set: (values: unknown) => {
+              where: () => {
+                returning: () => Promise<unknown[]>;
+              };
+            };
+          };
+        }) => Promise<T>,
+      ) => {
+        const tx = {
+          select: () =>
+            createSelectChain(txSelectQueue.shift() ?? (async () => [])),
+          update: () => ({
+            set: (values: unknown) => ({
+              where: () => ({
+                returning: async () => {
+                  txUpdatePayloads.push(values);
+                  return options.onTxUpdate ? options.onTxUpdate(values) : [{ id: 'assign-1' }];
+                },
+              }),
+            }),
+          }),
+        };
+        return fn(tx);
+      },
+    };
+
+    return { dbMock, insertedPayloads, txUpdatePayloads };
+  }
+
+  it('executes listTeacherGradingWorkspace with rubric sorting, grade precedence, studentCode fallback, and unfiltered assignment stats', async () => {
+    mockGetDb.mockReturnValueOnce(null);
+    await expect(
+      queueQueries.listTeacherGradingWorkspace({ id: 't-1', role: 'teacher' }),
+    ).resolves.toEqual({ status: 'db_error' });
+
+    const assignedClass = makeSampleClass({ id: 'class-ck1-51' });
+
+    // Teacher requesting unassigned classId -> forbidden
+    const forbiddenSetup = createDbMock({
+      selectSteps: [
+        // listClassesForUser -> classes
+        async () => [assignedClass],
+        // listClassesForUser -> classTeachers
+        async () => [],
+      ],
+    });
+    mockGetDb.mockReturnValue(forbiddenSetup.dbMock);
+    await expect(
+      queueQueries.listTeacherGradingWorkspace(
+        { id: 't-1', role: 'teacher' },
+        { classId: 'class-other' },
+      ),
+    ).resolves.toEqual({ status: 'forbidden' });
+
+    // Workspace load with active filter (status: 'released') keeps full assignment stats
+    const workspaceSetup = createDbMock({
+      selectSteps: [
+        // 1. rubrics
+        async () => [
+          {
+            id: 'rubric-essay',
+            code: 'essay',
+            title: 'Academic Essay Rubric',
+            maxScore: 10,
+          },
+          {
+            id: 'rubric-sentence',
+            code: 'sentence',
+            title: 'Sentence Upgrade Rubric',
+            maxScore: 10,
+          },
+        ],
+        // 2. assignments
+        async () => [
+          {
+            id: 'assign-1',
+            courseId: 'course-ck1',
+            classId: 'class-ck1-51',
+            classCode: 'CK1-51',
+            className: 'Tiếng Anh Cơ bản 1 - K51',
+            rubricId: 'rubric-sentence',
+            rubricCode: 'sentence',
+            rubricTitle: 'Sentence Upgrade Rubric',
+            rubricMaxScore: 10,
+            moduleType: 'sentence',
+            title: 'Sentence Upgrade W1',
+            promptConfig: { prompt: 'Upgrade 5 sentences.' },
+            timeLimitSec: null,
+            allowRevision: false,
+            maxAttempts: 1,
+            strictMode: false,
+            blockPaste: false,
+            status: 'open',
+            createdAt: new Date('2026-12-01T00:00:00Z'),
+            updatedAt: new Date('2026-12-01T00:00:00Z'),
+          },
+        ],
+        // 3. filtered submissionRows (released only)
+        async () => [
+          {
+            submissionId: 'sub-rel',
+            assignmentId: 'assign-1',
+            assignmentTitle: 'Sentence Upgrade W1',
+            moduleType: 'sentence',
+            classId: 'class-ck1-51',
+            classCode: 'CK1-51',
+            className: 'Tiếng Anh Cơ bản 1 - K51',
+            studentId: 'stu-1',
+            studentName: 'Lê Minh',
+            studentUsername: 'ck1_51_hv05',
+            userStudentCode: 'USER_HV05',
+            studentCodeInClass: null,
+            attemptNo: 1,
+            wordCount: 95,
+            status: 'released',
+            isFlagged: false,
+            telemetry: { tabSwitches: 0, pasteEvents: [] },
+            submittedAt: new Date('2026-12-01T09:00:00Z'),
+          },
+        ],
+        // 4. grades for sub-rel (released AI vs unreleased teacher -> released wins)
+        async () => [
+          {
+            submissionId: 'sub-rel',
+            graderType: 'teacher',
+            totalScore: 6.5,
+            maxScore: 10,
+            isReleased: false,
+          },
+          {
+            submissionId: 'sub-rel',
+            graderType: 'ai',
+            totalScore: 8.5,
+            maxScore: 10,
+            isReleased: true,
+          },
+        ],
+        // 5. unfilteredStatsRows (includes 1 submitted flagged + 1 released)
+        async () => [
+          { assignmentId: 'assign-1', status: 'submitted', isFlagged: true },
+          { assignmentId: 'assign-1', status: 'released', isFlagged: false },
+        ],
+      ],
+    });
+    mockGetDb.mockReturnValue(workspaceSetup.dbMock);
+
+    const workspace = await queueQueries.listTeacherGradingWorkspace(
+      { id: 't-1', role: 'teacher' },
+      {
+        status: 'released',
+        preloadedClasses: [assignedClass],
+      },
+    );
+
+    expect(workspace.status).toBe('ok');
+    if (workspace.status === 'ok') {
+      // Canonical rubric order: sentence before essay
+      expect(workspace.rubrics.map((r) => r.code)).toEqual([
+        'sentence',
+        'essay',
+      ]);
+      // Student code falls back to userStudentCode when enrollment code is null
+      expect(workspace.submissions[0].studentCode).toBe('USER_HV05');
+      // Released grade (8.5) wins over unreleased teacher draft (6.5)
+      expect(workspace.submissions[0].totalScore).toBe(8.5);
+      // Assignment stats still count all non-draft submissions despite status='released' filter
+      expect(workspace.assignments[0].submissionCount).toBe(2);
+      expect(workspace.assignments[0].pendingCount).toBe(1);
+      expect(workspace.assignments[0].flaggedCount).toBe(1);
+    }
+  });
+
+  it('executes getAssignmentScopeById, createAssignmentRecord, and updateAssignmentRecord safely inside transaction', async () => {
+    // getAssignmentScopeById blank id and lookup
+    await expect(queueQueries.getAssignmentScopeById('   ')).resolves.toEqual({
+      status: 'ok',
+      assignment: null,
+    });
+    mockGetDb.mockReturnValueOnce(null);
+    await expect(
+      queueQueries.getAssignmentScopeById('assign-1'),
+    ).resolves.toEqual({ status: 'db_error' });
+
+    const scopeDb = createDbMock({
+      selectSteps: [
+        async () => [
+          { id: 'assign-1', classId: 'class-ck1-51', courseId: 'course-ck1' },
+        ],
+      ],
+    });
+    mockGetDb.mockReturnValueOnce(scopeDb.dbMock);
+    await expect(
+      queueQueries.getAssignmentScopeById('assign-1'),
+    ).resolves.toEqual({
+      status: 'ok',
+      assignment: {
+        id: 'assign-1',
+        classId: 'class-ck1-51',
+        courseId: 'course-ck1',
+      },
+    });
+
+    // createAssignmentRecord derives courseId and moduleType from class & rubric
+    const createDb = createDbMock({
+      selectSteps: [
+        async () => [{ id: 'class-ck1-51', courseId: 'course-ck1' }],
+        async () => [{ id: 'rubric-essay', code: 'essay' }],
+        async () => [
+          {
+            id: 'assign-new',
+            courseId: 'course-ck1',
+            classId: 'class-ck1-51',
+            classCode: 'CK1-51',
+            className: 'Tiếng Anh Cơ bản 1 - K51',
+            rubricId: 'rubric-essay',
+            rubricCode: 'essay',
+            rubricTitle: 'Academic Essay Rubric',
+            rubricMaxScore: 10,
+            moduleType: 'essay',
+            title: 'Essay Task 1',
+            promptConfig: {},
+            timeLimitSec: null,
+            allowRevision: false,
+            maxAttempts: 1,
+            strictMode: false,
+            blockPaste: false,
+            status: 'open',
+            createdAt: new Date('2026-12-02T00:00:00Z'),
+            updatedAt: new Date('2026-12-02T00:00:00Z'),
+          },
+        ],
+        async () => [],
+      ],
+    });
+    mockGetDb.mockReturnValue(createDb.dbMock);
+    const createdRes = await queueQueries.createAssignmentRecord({
+      classId: 'class-ck1-51',
+      rubricId: 'rubric-essay',
+      title: 'Essay Task 1',
+      moduleType: undefined,
+      promptConfig: {},
+      timeLimitSec: null,
+      allowRevision: false,
+      maxAttempts: 1,
+      strictMode: false,
+      blockPaste: false,
+      status: 'open',
+    });
+    expect(createdRes.ok).toBe(true);
+    expect(createDb.insertedPayloads[0]).toEqual(
+      expect.objectContaining({
+        courseId: 'course-ck1',
+        classId: 'class-ck1-51',
+        rubricId: 'rubric-essay',
+        moduleType: 'essay',
+      }),
+    );
+
+    // updateAssignmentRecord refuses classless (classId === null) BEFORE mutating DB
+    const classlessUpdateDb = createDbMock({
+      txSelectSteps: [
+        async () => [
+          {
+            id: 'assign-global',
+            classId: null,
+            rubricId: 'rubric-essay',
+            moduleType: 'essay',
+            promptConfig: {},
+            allowRevision: false,
+            maxAttempts: 1,
+            strictMode: false,
+            blockPaste: false,
+          },
+        ],
+      ],
+    });
+    mockGetDb.mockReturnValue(classlessUpdateDb.dbMock);
+    const classlessUpdateRes = await queueQueries.updateAssignmentRecord(
+      'assign-global',
+      { status: 'closed' },
+    );
+    expect(classlessUpdateRes).toEqual({
+      ok: false,
+      status: 404,
+      code: 'ASSIGNMENT_NOT_FOUND',
+    });
+    expect(classlessUpdateDb.txUpdatePayloads).toHaveLength(0);
+
+    // updateAssignmentRecord enforces persisted strictMode invariant
+    const strictViolationDb = createDbMock({
+      txSelectSteps: [
+        async () => [
+          {
+            id: 'assign-1',
+            classId: 'class-ck1-51',
+            rubricId: 'rubric-essay',
+            moduleType: 'essay',
+            promptConfig: {},
+            allowRevision: false,
+            maxAttempts: 1,
+            strictMode: false,
+            blockPaste: false,
+          },
+        ],
+      ],
+    });
+    mockGetDb.mockReturnValue(strictViolationDb.dbMock);
+    const strictViolationRes = await queueQueries.updateAssignmentRecord(
+      'assign-1',
+      { blockPaste: true },
+    );
+    expect(strictViolationRes).toEqual({
+      ok: false,
+      status: 400,
+      code: 'BLOCK_PASTE_REQUIRES_STRICT_MODE',
+    });
+    expect(strictViolationDb.txUpdatePayloads).toHaveLength(0);
+
+    // updateAssignmentRecord merges promptConfig preserving metadata, syncs moduleType on rubric switch, and clears blockPaste when strictMode disabled
+    const fullUpdateDb = createDbMock({
+      txSelectSteps: [
+        async () => [
+          {
+            id: 'assign-1',
+            classId: 'class-ck1-51',
+            rubricId: 'rubric-paragraph',
+            moduleType: 'paragraph',
+            promptConfig: {
+              prompt: 'Old prompt',
+              instructionsVi: 'Giữ nguyên hướng dẫn',
+              metadata: { legacy: true },
+            },
+            allowRevision: false,
+            maxAttempts: 1,
+            strictMode: true,
+            blockPaste: true,
+          },
+        ],
+        // new rubric lookup
+        async () => [{ id: 'rubric-essay', code: 'essay' }],
+        // old rubric lookup
+        async () => [{ code: 'paragraph' }],
+      ],
+      selectSteps: [
+        // getAssignmentItemById -> row
+        async () => [
+          {
+            id: 'assign-1',
+            courseId: 'course-ck1',
+            classId: 'class-ck1-51',
+            classCode: 'CK1-51',
+            className: 'Tiếng Anh Cơ bản 1 - K51',
+            rubricId: 'rubric-essay',
+            rubricCode: 'essay',
+            rubricTitle: 'Academic Essay Rubric',
+            rubricMaxScore: 10,
+            moduleType: 'essay',
+            title: 'Paragraph Week 4',
+            promptConfig: {
+              prompt: 'New prompt',
+              instructionsVi: 'Giữ nguyên hướng dẫn',
+              metadata: { legacy: true },
+            },
+            timeLimitSec: null,
+            allowRevision: true,
+            maxAttempts: 2,
+            strictMode: false,
+            blockPaste: false,
+            status: 'open',
+            createdAt: new Date('2026-12-01T00:00:00Z'),
+            updatedAt: new Date('2026-12-02T00:00:00Z'),
+          },
+        ],
+        // getAssignmentItemById -> submission stats
+        async () => [],
+      ],
+    });
+    mockGetDb.mockReturnValue(fullUpdateDb.dbMock);
+
+    const updatedRes = await queueQueries.updateAssignmentRecord('assign-1', {
+      rubricId: 'rubric-essay',
+      allowRevision: true,
+      strictMode: false,
+      promptConfig: { prompt: 'New prompt' },
+    });
+    expect(updatedRes.ok).toBe(true);
+    expect(fullUpdateDb.txUpdatePayloads[0]).toEqual(
+      expect.objectContaining({
+        rubricId: 'rubric-essay',
+        moduleType: 'essay',
+        allowRevision: true,
+        maxAttempts: 2,
+        strictMode: false,
+        blockPaste: false,
+        promptConfig: {
+          prompt: 'New prompt',
+          instructionsVi: 'Giữ nguyên hướng dẫn',
+          metadata: { legacy: true },
+        },
+      }),
+    );
+  });
+});

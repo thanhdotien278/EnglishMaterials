@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   assignments,
@@ -19,6 +19,7 @@ import { RUBRIC_CODES } from '@/lib/grading/rubrics-catalog';
 import {
   isQueueSubmissionStatus,
   isUngradedQueueStatus,
+  mergeAssignmentPromptConfig,
   sanitizeTelemetrySummary,
   sortGradingQueue,
   summarizeGradingQueue,
@@ -136,6 +137,7 @@ export async function listTeacherGradingWorkspace(
     assignmentId?: string;
     status?: QueueSubmissionStatus;
     flaggedOnly?: boolean;
+    preloadedClasses?: ClassItem[];
   } = {},
 ): Promise<TeacherGradingWorkspaceResult> {
   const db = getDb();
@@ -144,12 +146,15 @@ export async function listTeacherGradingWorkspace(
   }
 
   try {
-    const classResult = await listClassesForUser(viewer);
-    if (classResult.status === 'error') {
-      return { status: 'db_error' };
+    let accessibleClasses = options.preloadedClasses;
+    if (!accessibleClasses) {
+      const classResult = await listClassesForUser(viewer);
+      if (classResult.status === 'error') {
+        return { status: 'db_error' };
+      }
+      accessibleClasses = classResult.classes;
     }
 
-    const accessibleClasses = classResult.classes;
     const accessibleClassIds = new Set(accessibleClasses.map((item) => item.id));
 
     const requestedClassId = options.classId?.trim() || undefined;
@@ -219,13 +224,18 @@ export async function listTeacherGradingWorkspace(
       .where(inArray(assignments.classId, targetClassIds))
       .orderBy(desc(assignments.updatedAt), desc(assignments.createdAt));
 
+    const trimmedAssignmentFilter = options.assignmentId?.trim() || undefined;
+    const hasQueueFilter = Boolean(
+      trimmedAssignmentFilter || options.status || options.flaggedOnly,
+    );
+
     const submissionConditions = [
-      inArray(assignments.classId, targetClassIds),
+      inArray(classes.id, targetClassIds),
       ne(submissions.status, 'draft'),
     ];
-    if (options.assignmentId?.trim()) {
+    if (trimmedAssignmentFilter) {
       submissionConditions.push(
-        eq(submissions.assignmentId, options.assignmentId.trim()),
+        eq(submissions.assignmentId, trimmedAssignmentFilter),
       );
     }
     if (options.status) {
@@ -241,7 +251,7 @@ export async function listTeacherGradingWorkspace(
         assignmentId: submissions.assignmentId,
         assignmentTitle: assignments.title,
         moduleType: assignments.moduleType,
-        classId: assignments.classId,
+        classId: classes.id,
         classCode: classes.code,
         className: classes.name,
         studentId: submissions.studentId,
@@ -258,12 +268,15 @@ export async function listTeacherGradingWorkspace(
       })
       .from(submissions)
       .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
-      .innerJoin(classes, eq(assignments.classId, classes.id))
+      .innerJoin(
+        classes,
+        sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+      )
       .innerJoin(user, eq(submissions.studentId, user.id))
       .leftJoin(
         classEnrollments,
         and(
-          eq(classEnrollments.classId, assignments.classId),
+          eq(classEnrollments.classId, classes.id),
           eq(classEnrollments.userId, submissions.studentId),
         ),
       )
@@ -292,25 +305,67 @@ export async function listTeacherGradingWorkspace(
       { total: number; pending: number; flagged: number }
     >();
 
+    if (hasQueueFilter) {
+      const unfilteredStatsRows = await db
+        .select({
+          assignmentId: submissions.assignmentId,
+          status: submissions.status,
+          isFlagged: submissions.isFlagged,
+        })
+        .from(submissions)
+        .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
+        .innerJoin(
+          classes,
+          sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+        )
+        .where(
+          and(
+            inArray(classes.id, targetClassIds),
+            ne(submissions.status, 'draft'),
+          ),
+        );
+
+      for (const statRow of unfilteredStatsRows) {
+        if (!isQueueSubmissionStatus(statRow.status)) {
+          continue;
+        }
+        const currentStats = statsByAssignment.get(statRow.assignmentId) ?? {
+          total: 0,
+          pending: 0,
+          flagged: 0,
+        };
+        currentStats.total += 1;
+        if (isUngradedQueueStatus(statRow.status as SubmissionStatus)) {
+          currentStats.pending += 1;
+        }
+        if (statRow.isFlagged) {
+          currentStats.flagged += 1;
+        }
+        statsByAssignment.set(statRow.assignmentId, currentStats);
+      }
+    }
+
     const queueItems: GradingQueueItem[] = [];
     for (const row of submissionRows) {
       if (!row.classId || !isQueueSubmissionStatus(row.status)) {
         continue;
       }
 
-      const currentStats = statsByAssignment.get(row.assignmentId) ?? {
-        total: 0,
-        pending: 0,
-        flagged: 0,
-      };
-      currentStats.total += 1;
-      if (isUngradedQueueStatus(row.status as SubmissionStatus)) {
-        currentStats.pending += 1;
+      if (!hasQueueFilter) {
+        const currentStats = statsByAssignment.get(row.assignmentId) ?? {
+          total: 0,
+          pending: 0,
+          flagged: 0,
+        };
+        currentStats.total += 1;
+        if (isUngradedQueueStatus(row.status as SubmissionStatus)) {
+          currentStats.pending += 1;
+        }
+        if (row.isFlagged) {
+          currentStats.flagged += 1;
+        }
+        statsByAssignment.set(row.assignmentId, currentStats);
       }
-      if (row.isFlagged) {
-        currentStats.flagged += 1;
-      }
-      statsByAssignment.set(row.assignmentId, currentStats);
 
       const grade = gradeBySubmission.get(row.submissionId);
       queueItems.push({
@@ -597,121 +652,154 @@ export async function updateAssignmentRecord(
   }
 
   try {
-    const existingRows = await db
-      .select({
-        id: assignments.id,
-        classId: assignments.classId,
-        rubricId: assignments.rubricId,
-        moduleType: assignments.moduleType,
-        allowRevision: assignments.allowRevision,
-        maxAttempts: assignments.maxAttempts,
-        strictMode: assignments.strictMode,
-        blockPaste: assignments.blockPaste,
-      })
-      .from(assignments)
-      .where(eq(assignments.id, assignmentId))
-      .limit(1);
+    const txResult = await db.transaction<
+      { ok: true } | { ok: false; status: 400 | 404; code: string }
+    >(async (tx) => {
+      const existingRows = await tx
+        .select({
+          id: assignments.id,
+          classId: assignments.classId,
+          rubricId: assignments.rubricId,
+          moduleType: assignments.moduleType,
+          promptConfig: assignments.promptConfig,
+          allowRevision: assignments.allowRevision,
+          maxAttempts: assignments.maxAttempts,
+          strictMode: assignments.strictMode,
+          blockPaste: assignments.blockPaste,
+        })
+        .from(assignments)
+        .where(eq(assignments.id, assignmentId))
+        .limit(1)
+        .for('update');
 
-    const existing = existingRows[0];
-    if (!existing) {
-      return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
-    }
-
-    const effectiveAllowRevision = input.allowRevision ?? existing.allowRevision;
-    let effectiveMaxAttempts: number | undefined;
-    if (!effectiveAllowRevision) {
-      if (input.maxAttempts !== undefined && input.maxAttempts > 1) {
-        return { ok: false, status: 400, code: 'INVALID_MAX_ATTEMPTS' };
-      }
-      effectiveMaxAttempts = 1;
-    } else if (input.maxAttempts !== undefined) {
-      if (input.maxAttempts < 2) {
-        return { ok: false, status: 400, code: 'INVALID_MAX_ATTEMPTS' };
-      }
-      effectiveMaxAttempts = input.maxAttempts;
-    } else if (existing.maxAttempts < 2) {
-      effectiveMaxAttempts = 2;
-    }
-
-    const effectiveStrictMode = input.strictMode ?? existing.strictMode;
-    let effectiveBlockPaste: boolean | undefined = input.blockPaste;
-    if (!effectiveStrictMode) {
-      if (input.blockPaste === true) {
-        return {
-          ok: false,
-          status: 400,
-          code: 'BLOCK_PASTE_REQUIRES_STRICT_MODE',
-        };
-      }
-      effectiveBlockPaste = false;
-    }
-
-    let resolvedModuleType = input.moduleType;
-    if (input.rubricId !== undefined) {
-      const rubricRows = await db
-        .select({ id: rubrics.id, code: rubrics.code })
-        .from(rubrics)
-        .where(eq(rubrics.id, input.rubricId))
-        .limit(1);
-
-      const targetRubric = rubricRows[0];
-      if (!targetRubric) {
-        return { ok: false, status: 400, code: 'RUBRIC_NOT_FOUND' };
+      const existing = existingRows[0];
+      if (!existing || !existing.classId) {
+        return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
       }
 
-      if (resolvedModuleType === undefined && input.rubricId !== existing.rubricId) {
-        const oldRubricRows = await db
-          .select({ code: rubrics.code })
+      const effectiveAllowRevision =
+        input.allowRevision ?? existing.allowRevision;
+      let effectiveMaxAttempts: number | undefined;
+      if (!effectiveAllowRevision) {
+        if (input.maxAttempts !== undefined && input.maxAttempts > 1) {
+          return { ok: false, status: 400, code: 'INVALID_MAX_ATTEMPTS' };
+        }
+        effectiveMaxAttempts = 1;
+      } else if (input.maxAttempts !== undefined) {
+        if (input.maxAttempts < 2) {
+          return { ok: false, status: 400, code: 'INVALID_MAX_ATTEMPTS' };
+        }
+        effectiveMaxAttempts = input.maxAttempts;
+      } else if (existing.maxAttempts < 2) {
+        effectiveMaxAttempts = 2;
+      }
+
+      const effectiveStrictMode = input.strictMode ?? existing.strictMode;
+      let effectiveBlockPaste: boolean | undefined = input.blockPaste;
+      if (!effectiveStrictMode) {
+        if (input.blockPaste === true) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'BLOCK_PASTE_REQUIRES_STRICT_MODE',
+          };
+        }
+        effectiveBlockPaste = false;
+      }
+
+      let mergedPromptConfig: AssignmentPromptConfig | undefined;
+      if (input.promptConfig !== undefined) {
+        const merged = mergeAssignmentPromptConfig(
+          sanitizePromptConfig(existing.promptConfig),
+          input.promptConfig,
+        );
+        if (!merged.ok) {
+          return { ok: false, status: 400, code: merged.code };
+        }
+        mergedPromptConfig = merged.data;
+      }
+
+      let resolvedModuleType = input.moduleType;
+      if (input.rubricId !== undefined) {
+        const rubricRows = await tx
+          .select({ id: rubrics.id, code: rubrics.code })
           .from(rubrics)
-          .where(eq(rubrics.id, existing.rubricId))
+          .where(eq(rubrics.id, input.rubricId))
           .limit(1);
+
+        const targetRubric = rubricRows[0];
+        if (!targetRubric) {
+          return { ok: false, status: 400, code: 'RUBRIC_NOT_FOUND' };
+        }
+
         if (
-          oldRubricRows[0] &&
-          existing.moduleType === oldRubricRows[0].code
+          resolvedModuleType === undefined &&
+          input.rubricId !== existing.rubricId
         ) {
-          resolvedModuleType = targetRubric.code;
+          const oldRubricRows = await tx
+            .select({ code: rubrics.code })
+            .from(rubrics)
+            .where(eq(rubrics.id, existing.rubricId))
+            .limit(1);
+          if (
+            oldRubricRows[0] &&
+            existing.moduleType === oldRubricRows[0].code
+          ) {
+            resolvedModuleType = targetRubric.code;
+          }
         }
       }
-    }
 
-    const updateValues: Partial<typeof assignments.$inferInsert> = {
-      updatedAt: new Date(),
-    };
-    if (input.rubricId !== undefined) {
-      updateValues.rubricId = input.rubricId;
-    }
-    if (resolvedModuleType !== undefined) {
-      updateValues.moduleType = resolvedModuleType;
-    }
-    if (input.title !== undefined) {
-      updateValues.title = input.title;
-    }
-    if (input.promptConfig !== undefined) {
-      updateValues.promptConfig = input.promptConfig;
-    }
-    if (input.timeLimitSec !== undefined) {
-      updateValues.timeLimitSec = input.timeLimitSec;
-    }
-    if (input.allowRevision !== undefined) {
-      updateValues.allowRevision = input.allowRevision;
-    }
-    if (effectiveMaxAttempts !== undefined) {
-      updateValues.maxAttempts = effectiveMaxAttempts;
-    }
-    if (input.strictMode !== undefined) {
-      updateValues.strictMode = input.strictMode;
-    }
-    if (effectiveBlockPaste !== undefined) {
-      updateValues.blockPaste = effectiveBlockPaste;
-    }
-    if (input.status !== undefined) {
-      updateValues.status = input.status;
-    }
+      const updateValues: Partial<typeof assignments.$inferInsert> = {
+        updatedAt: new Date(),
+      };
+      if (input.rubricId !== undefined) {
+        updateValues.rubricId = input.rubricId;
+      }
+      if (resolvedModuleType !== undefined) {
+        updateValues.moduleType = resolvedModuleType;
+      }
+      if (input.title !== undefined) {
+        updateValues.title = input.title;
+      }
+      if (mergedPromptConfig !== undefined) {
+        updateValues.promptConfig = mergedPromptConfig;
+      }
+      if (input.timeLimitSec !== undefined) {
+        updateValues.timeLimitSec = input.timeLimitSec;
+      }
+      if (input.allowRevision !== undefined) {
+        updateValues.allowRevision = input.allowRevision;
+      }
+      if (effectiveMaxAttempts !== undefined) {
+        updateValues.maxAttempts = effectiveMaxAttempts;
+      }
+      if (input.strictMode !== undefined) {
+        updateValues.strictMode = input.strictMode;
+      }
+      if (effectiveBlockPaste !== undefined) {
+        updateValues.blockPaste = effectiveBlockPaste;
+      }
+      if (input.status !== undefined) {
+        updateValues.status = input.status;
+      }
 
-    await db
-      .update(assignments)
-      .set(updateValues)
-      .where(eq(assignments.id, assignmentId));
+      const updatedRows = await tx
+        .update(assignments)
+        .set(updateValues)
+        .where(eq(assignments.id, assignmentId))
+        .returning({ id: assignments.id });
+
+      if (updatedRows.length === 0) {
+        return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
+      }
+
+      return { ok: true };
+    });
+
+    if (!txResult.ok) {
+      return txResult;
+    }
 
     const updated = await getAssignmentItemById(assignmentId);
     if (!updated) {

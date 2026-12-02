@@ -48,30 +48,6 @@ export async function PATCH(
     );
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: 'INVALID_JSON' },
-      { status: 400, headers: NO_STORE_HEADERS },
-    );
-  }
-
-  const parsed = updateAssignmentSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: 'VALIDATION_ERROR',
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
-      },
-      { status: 400, headers: NO_STORE_HEADERS },
-    );
-  }
-
   const scope = await getAssignmentScopeById(trimmedId);
   if (scope.status === 'db_error') {
     return NextResponse.json(
@@ -95,10 +71,40 @@ export async function PATCH(
       }
       throw error;
     }
-  } else if (normalizeRole(session.user.role) !== 'admin') {
+  } else {
+    if (normalizeRole(session.user.role) !== 'admin') {
+      return NextResponse.json(
+        { error: 'FORBIDDEN' },
+        { status: 403, headers: NO_STORE_HEADERS },
+      );
+    }
     return NextResponse.json(
-      { error: 'FORBIDDEN' },
-      { status: 403, headers: NO_STORE_HEADERS },
+      { error: 'ASSIGNMENT_NOT_FOUND' },
+      { status: 404, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: 'INVALID_JSON' },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  const parsed = updateAssignmentSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error: 'VALIDATION_ERROR',
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      },
+      { status: 400, headers: NO_STORE_HEADERS },
     );
   }
 
