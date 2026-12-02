@@ -16,6 +16,7 @@ import {
 function safeRevalidateGradingPaths(submissionId: string) {
   try {
     revalidatePath('/teacher/grading');
+    revalidatePath('/teacher/reports');
     revalidatePath(`/teacher/grading/${submissionId}`);
     revalidatePath('/my-results');
     revalidatePath(`/my-results/${submissionId}`);

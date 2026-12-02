@@ -3,6 +3,7 @@ import {
   TeacherReportsClient,
   TeacherReportsError,
 } from '@/components/teacher/teacher-reports-client';
+import { toClientTeacherReportsPayload } from '@/lib/grading/analytics';
 import { getTeacherReportsData } from '@/lib/grading/reports-service';
 import { normalizeRole } from '@/lib/navigation';
 import { requirePageAccess } from '@/lib/rbac';
@@ -54,6 +55,14 @@ export default async function TeacherReportsPage(props?: {
 
   if (
     (result.status === 'not_found' || result.status === 'bad_request') &&
+    requestedClassId &&
+    requestedAssignmentId
+  ) {
+    result = await getTeacherReportsData(viewer, { classId: requestedClassId });
+  }
+
+  if (
+    (result.status === 'not_found' || result.status === 'bad_request') &&
     (requestedClassId || requestedAssignmentId)
   ) {
     result = await getTeacherReportsData(viewer);
@@ -67,5 +76,9 @@ export default async function TeacherReportsPage(props?: {
     return <TeacherReportsError />;
   }
 
-  return <TeacherReportsClient initialData={result.data} />;
+  return (
+    <TeacherReportsClient
+      initialData={toClientTeacherReportsPayload(result.data)}
+    />
+  );
 }

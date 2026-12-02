@@ -1,4 +1,9 @@
-import type { AssignmentStatus, GraderType, SubmissionStatus } from '@/db/schema/lms';
+import {
+  RUBRIC_ERROR_COLORS,
+  type AssignmentStatus,
+  type GraderType,
+  type SubmissionStatus,
+} from '@/db/schema/lms';
 import {
   roundScore,
   type CriterionScore,
@@ -185,6 +190,45 @@ export interface TeacherReportsPayload {
   report: ClassAssignmentReport | null;
 }
 
+export type ClientClassAssignmentReport = Omit<
+  ClassAssignmentReport,
+  'gradeSheet'
+>;
+
+export interface ClientTeacherReportsPayload {
+  classes: ReportClassOption[];
+  selectedClassId: string | null;
+  assignments: ReportAssignmentOption[];
+  selectedAssignmentId: string | null;
+  report: ClientClassAssignmentReport | null;
+}
+
+/**
+ * Strips server-only gradeSheet rows before sending report JSON to the browser.
+ */
+export function toClientTeacherReportsPayload(
+  payload: TeacherReportsPayload,
+): ClientTeacherReportsPayload {
+  if (!payload.report) {
+    return {
+      classes: payload.classes,
+      selectedClassId: payload.selectedClassId,
+      assignments: payload.assignments,
+      selectedAssignmentId: payload.selectedAssignmentId,
+      report: null,
+    };
+  }
+
+  const { gradeSheet: _gradeSheet, ...clientReport } = payload.report;
+  return {
+    classes: payload.classes,
+    selectedClassId: payload.selectedClassId,
+    assignments: payload.assignments,
+    selectedAssignmentId: payload.selectedAssignmentId,
+    report: clientReport,
+  };
+}
+
 const DISTRIBUTION_BANDS: ReadonlyArray<{
   key: string;
   minRatio: number;
@@ -192,13 +236,31 @@ const DISTRIBUTION_BANDS: ReadonlyArray<{
   tenScaleLabel: string;
 }> = [
   { key: 'below_50', minRatio: 0, maxRatio: 0.5, tenScaleLabel: '< 5' },
-  { key: '50_65', minRatio: 0.5, maxRatio: 0.65, tenScaleLabel: '5 – 6.4' },
-  { key: '65_80', minRatio: 0.65, maxRatio: 0.8, tenScaleLabel: '6.5 – 7.9' },
-  { key: '80_90', minRatio: 0.8, maxRatio: 0.9, tenScaleLabel: '8 – 8.9' },
+  { key: '50_65', minRatio: 0.5, maxRatio: 0.65, tenScaleLabel: '5 – 6.49' },
+  { key: '65_80', minRatio: 0.65, maxRatio: 0.8, tenScaleLabel: '6.5 – 7.99' },
+  { key: '80_90', minRatio: 0.8, maxRatio: 0.9, tenScaleLabel: '8 – 8.99' },
   { key: '90_100', minRatio: 0.9, maxRatio: 1, tenScaleLabel: '9 – 10' },
 ];
 
 const FALLBACK_ERROR_COLOR: RubricErrorColor = 'violet';
+const VALID_ERROR_COLORS = new Set<string>(RUBRIC_ERROR_COLORS);
+
+const MAX_QUOTE_CHARS = 140;
+const MAX_COMMENT_CHARS = 220;
+const MAX_SUGGESTION_CHARS = 160;
+
+function truncateSnippet(value: string, maxChars: number): string {
+  if (value.length <= maxChars) {
+    return value;
+  }
+  return `${value.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function normalizeErrorColor(color: unknown): RubricErrorColor {
+  return typeof color === 'string' && VALID_ERROR_COLORS.has(color)
+    ? (color as RubricErrorColor)
+    : FALLBACK_ERROR_COLOR;
+}
 
 function compareNaturalNullable(
   a: string | null | undefined,
@@ -239,6 +301,14 @@ export function selectEffectiveReportGrade(
   const map = new Map<string, ReportGradeInput>();
 
   for (const row of rows) {
+    if (
+      !Number.isFinite(row.totalScore) ||
+      !Number.isFinite(row.maxScore) ||
+      row.maxScore <= 0
+    ) {
+      continue;
+    }
+
     const existing = map.get(row.submissionId);
     if (!existing) {
       map.set(row.submissionId, row);
@@ -269,24 +339,30 @@ export function buildScoreDistribution(
   const safeMax = Number.isFinite(maxScore) && maxScore > 0 ? maxScore : 10;
   const isTenScale = Math.abs(safeMax - 10) < 0.001;
 
-  const buckets: ScoreDistributionBucket[] = DISTRIBUTION_BANDS.map((band) => {
-    const minScore = roundScore(band.minRatio * safeMax, 2);
-    const maxBandScore = roundScore(band.maxRatio * safeMax, 2);
-    const label = isTenScale
-      ? band.tenScaleLabel
-      : band.minRatio === 0
-        ? `< ${maxBandScore}`
-        : `${minScore} – ${maxBandScore}`;
+  const buckets: ScoreDistributionBucket[] = DISTRIBUTION_BANDS.map(
+    (band, index) => {
+      const minScore = roundScore(band.minRatio * safeMax, 2);
+      const maxBandScore = roundScore(band.maxRatio * safeMax, 2);
+      const isFirst = index === 0;
+      const isLast = index === DISTRIBUTION_BANDS.length - 1;
+      const label = isTenScale
+        ? band.tenScaleLabel
+        : isFirst
+          ? `< ${maxBandScore}`
+          : isLast
+            ? `${minScore} – ${maxBandScore}`
+            : `${minScore} – <${maxBandScore}`;
 
-    return {
-      key: band.key,
-      label,
-      minScore,
-      maxScore: maxBandScore,
-      count: 0,
-      percentage: 0,
-    };
-  });
+      return {
+        key: band.key,
+        label,
+        minScore,
+        maxScore: maxBandScore,
+        count: 0,
+        percentage: 0,
+      };
+    },
+  );
 
   const validScores = scores.filter((score) => Number.isFinite(score));
   const total = validScores.length;
@@ -426,9 +502,10 @@ export function buildFirstAttemptLeaderboard(
       return b.totalScore - a.totalScore;
     }
 
-    const timeDiff = toTimestampMs(a.submittedAt) - toTimestampMs(b.submittedAt);
-    if (timeDiff !== 0) {
-      return timeDiff;
+    const timeA = toTimestampMs(a.submittedAt);
+    const timeB = toTimestampMs(b.submittedAt);
+    if (timeA !== timeB) {
+      return timeA < timeB ? -1 : 1;
     }
 
     const codeDiff = compareNaturalNullable(a.studentCode, b.studentCode);
@@ -471,7 +548,16 @@ export function aggregateCommonMistakes(
     errorCatalog.set(item.code.toUpperCase(), item);
   }
   for (const item of rubricErrorCodes) {
-    errorCatalog.set(item.code.toUpperCase(), item);
+    if (typeof item?.code === 'string' && item.code.trim()) {
+      errorCatalog.set(item.code.trim().toUpperCase(), {
+        ...item,
+        color: normalizeErrorColor(item.color),
+      });
+    }
+  }
+
+  interface MistakeExampleCandidate extends CommonMistakeExample {
+    studentId: string;
   }
 
   interface MistakeBucket {
@@ -479,7 +565,7 @@ export function aggregateCommonMistakes(
     count: number;
     studentIds: Set<string>;
     exampleKeys: Set<string>;
-    examples: CommonMistakeExample[];
+    candidates: MistakeExampleCandidate[];
   }
 
   const buckets = new Map<string, MistakeBucket>();
@@ -502,7 +588,10 @@ export function aggregateCommonMistakes(
     }
 
     for (const annotation of grade.inlineAnnotations) {
-      const normalizedCode = annotation.errorCode?.trim().toUpperCase();
+      const normalizedCode =
+        typeof annotation?.errorCode === 'string'
+          ? annotation.errorCode.trim().toUpperCase()
+          : '';
       if (!normalizedCode) {
         continue;
       }
@@ -516,7 +605,7 @@ export function aggregateCommonMistakes(
           count: 0,
           studentIds: new Set<string>(),
           exampleKeys: new Set<string>(),
-          examples: [],
+          candidates: [],
         };
         buckets.set(normalizedCode, bucket);
       }
@@ -524,17 +613,23 @@ export function aggregateCommonMistakes(
       bucket.count += 1;
       bucket.studentIds.add(sub.studentId);
 
-      const quote = annotation.quote?.trim() ?? '';
-      const comment = annotation.comment?.trim() ?? '';
-      const suggestion = annotation.suggestion?.trim() ?? '';
-      if (quote && bucket.examples.length < maxExamples) {
-        const dedupeKey = `${quote.toLowerCase()}::${suggestion.toLowerCase()}`;
+      const rawQuote =
+        typeof annotation.quote === 'string' ? annotation.quote.trim() : '';
+      const rawComment =
+        typeof annotation.comment === 'string' ? annotation.comment.trim() : '';
+      const rawSuggestion =
+        typeof annotation.suggestion === 'string'
+          ? annotation.suggestion.trim()
+          : '';
+      if (rawQuote) {
+        const dedupeKey = `${rawQuote.toLowerCase()}::${rawSuggestion.toLowerCase()}`;
         if (!bucket.exampleKeys.has(dedupeKey)) {
           bucket.exampleKeys.add(dedupeKey);
-          bucket.examples.push({
-            quote,
-            comment,
-            suggestion,
+          bucket.candidates.push({
+            studentId: sub.studentId,
+            quote: truncateSnippet(rawQuote, MAX_QUOTE_CHARS),
+            comment: truncateSnippet(rawComment, MAX_COMMENT_CHARS),
+            suggestion: truncateSnippet(rawSuggestion, MAX_SUGGESTION_CHARS),
             submissionId: sub.submissionId,
             studentCode: sub.studentCode,
           });
@@ -546,20 +641,50 @@ export function aggregateCommonMistakes(
   const items: CommonMistakeItem[] = [];
   for (const bucket of buckets.values()) {
     const meta = errorCatalog.get(bucket.errorCode);
+    const selectedExamples: CommonMistakeExample[] = [];
+    const seenExampleStudents = new Set<string>();
+    const usedCandidateIndices = new Set<number>();
+
+    // Pass 1: diversify across distinct students before allowing repeats from one student.
+    bucket.candidates.forEach((candidate, index) => {
+      if (
+        selectedExamples.length < maxExamples &&
+        !seenExampleStudents.has(candidate.studentId)
+      ) {
+        seenExampleStudents.add(candidate.studentId);
+        usedCandidateIndices.add(index);
+        const { studentId: _studentId, ...example } = candidate;
+        selectedExamples.push(example);
+      }
+    });
+
+    // Pass 2: fill remaining slots if fewer than maxExamples distinct students exist.
+    if (selectedExamples.length < maxExamples) {
+      bucket.candidates.forEach((candidate, index) => {
+        if (
+          selectedExamples.length < maxExamples &&
+          !usedCandidateIndices.has(index)
+        ) {
+          const { studentId: _studentId, ...example } = candidate;
+          selectedExamples.push(example);
+        }
+      });
+    }
+
     items.push({
       errorCode: bucket.errorCode,
       label: meta?.label ?? bucket.errorCode,
       labelVi: meta?.labelVi ?? bucket.errorCode,
       description: meta?.description ?? '',
       descriptionVi: meta?.descriptionVi ?? '',
-      color: meta?.color ?? FALLBACK_ERROR_COLOR,
+      color: normalizeErrorColor(meta?.color),
       count: bucket.count,
       affectedStudentCount: bucket.studentIds.size,
       sharePercent:
         totalAnnotations > 0
           ? roundScore((bucket.count / totalAnnotations) * 100, 1)
           : 0,
-      examples: bucket.examples,
+      examples: selectedExamples,
     });
   }
 
@@ -637,7 +762,7 @@ export function buildClassAssignmentReport(params: {
   const totalSubmittedStudents = submittedStudentIds.size;
   const nonEnrolledSubmitterCount =
     totalSubmittedStudents - enrolledSubmittedCount;
-  const enrolledCount = enrollments.length;
+  const enrolledCount = enrolledIds.size;
   const completionRate =
     enrolledCount > 0
       ? Math.min(
@@ -684,14 +809,7 @@ export function buildClassAssignmentReport(params: {
       latestGradedByStudent.push(latestGrade);
     }
 
-    const isReleased = Boolean(
-      latestGrade?.isReleased ||
-        studentSubs.some(
-          (sub) =>
-            sub.status === 'released' ||
-            effectiveGradesBySubmission.get(sub.submissionId)?.isReleased,
-        ),
-    );
+    const isReleased = Boolean(latestGrade?.isReleased);
     if (isReleased) {
       releasedStudentCount += 1;
     }
@@ -812,7 +930,9 @@ export function escapeCsvCell(
   }
 
   const raw = String(value);
-  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const neutralized = /^(?:[=+\-@\t\r\n]| +[=+\-@])/.test(raw)
+    ? `'${raw}`
+    : raw;
 
   if (/[",\n\r]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
@@ -921,6 +1041,7 @@ export function buildReportCsvFilename(
     assignmentTitle,
     'assignment',
   );
-  const datePart = now.toISOString().slice(0, 10);
+  const safeNow = Number.isNaN(now.getTime()) ? new Date() : now;
+  const datePart = safeNow.toISOString().slice(0, 10);
   return `bao-cao-${classSlug}-${assignmentSlug}-${datePart}.csv`;
 }

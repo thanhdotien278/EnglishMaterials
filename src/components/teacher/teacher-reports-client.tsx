@@ -27,7 +27,7 @@ import { StateFeedback } from '@/components/ui/state-feedback';
 import { Toast } from '@/components/ui/toast';
 import {
   buildReportCsvFilename,
-  type TeacherReportsPayload,
+  type ClientTeacherReportsPayload,
 } from '@/lib/grading/analytics';
 import type { RubricErrorColor } from '@/lib/grading/rubric';
 import { cn } from '@/lib/utils';
@@ -96,14 +96,39 @@ export function TeacherReportsError() {
 }
 
 interface TeacherReportsClientProps {
-  initialData: TeacherReportsPayload;
+  initialData: ClientTeacherReportsPayload;
+}
+
+function syncReportUrlParams(params: {
+  classId?: string | null;
+  assignmentId?: string | null;
+}) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    const url = new URL(window.location.href);
+    if (params.classId) {
+      url.searchParams.set('classId', params.classId);
+    } else {
+      url.searchParams.delete('classId');
+    }
+    if (params.assignmentId) {
+      url.searchParams.set('assignmentId', params.assignmentId);
+    } else {
+      url.searchParams.delete('assignmentId');
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Ignore history API restrictions in embedded/test environments.
+  }
 }
 
 export function TeacherReportsClient({
   initialData,
 }: TeacherReportsClientProps) {
   const { locale, t } = useLanguage();
-  const [data, setData] = useState<TeacherReportsPayload>(initialData);
+  const [data, setData] = useState<ClientTeacherReportsPayload>(initialData);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<{
@@ -111,9 +136,16 @@ export function TeacherReportsClient({
     message: string;
   } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
+
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       abortControllerRef.current?.abort();
     };
   }, []);
@@ -146,15 +178,29 @@ export function TeacherReportsClient({
         throw new Error(`HTTP ${response.status}`);
       }
 
-      const nextPayload = (await response.json()) as TeacherReportsPayload;
+      const nextPayload = (await response.json()) as ClientTeacherReportsPayload;
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        abortControllerRef.current !== controller
+      ) {
+        return;
+      }
+
       setData(nextPayload);
+      syncReportUrlParams({
+        classId: nextPayload.selectedClassId,
+        assignmentId: nextPayload.selectedAssignmentId,
+      });
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') {
         return;
       }
-      setToast({ kind: 'error', message: t('reports.loadError') });
+      if (mountedRef.current && abortControllerRef.current === controller) {
+        setToast({ kind: 'error', message: t('reports.loadError') });
+      }
     } finally {
-      if (abortControllerRef.current === controller) {
+      if (mountedRef.current && abortControllerRef.current === controller) {
         setIsLoading(false);
       }
     }
@@ -199,16 +245,27 @@ export function TeacherReportsClient({
       const link = document.createElement('a');
       link.href = url;
       link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      try {
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => {
+          URL.revokeObjectURL(url);
+        }, 0);
+      }
 
-      setToast({ kind: 'success', message: t('reports.exportSuccess') });
+      if (mountedRef.current) {
+        setToast({ kind: 'success', message: t('reports.exportSuccess') });
+      }
     } catch {
-      setToast({ kind: 'error', message: t('reports.exportError') });
+      if (mountedRef.current) {
+        setToast({ kind: 'error', message: t('reports.exportError') });
+      }
     } finally {
-      setIsExporting(false);
+      if (mountedRef.current) {
+        setIsExporting(false);
+      }
     }
   }
 
@@ -281,7 +338,7 @@ export function TeacherReportsClient({
                 id="report-class-select"
                 data-testid="report-class-select"
                 value={data.selectedClassId ?? ''}
-                disabled={isLoading}
+                disabled={isLoading || isExporting}
                 onChange={(event) => {
                   const nextClassId = event.target.value;
                   if (nextClassId) {
@@ -307,7 +364,7 @@ export function TeacherReportsClient({
                 id="report-assignment-select"
                 data-testid="report-assignment-select"
                 value={data.selectedAssignmentId ?? ''}
-                disabled={isLoading || data.assignments.length === 0}
+                disabled={isLoading || isExporting || data.assignments.length === 0}
                 onChange={(event) => {
                   const nextAssignmentId = event.target.value;
                   if (data.selectedClassId && nextAssignmentId) {
@@ -371,7 +428,7 @@ export function TeacherReportsClient({
           }
         />
       ) : (
-        <>
+        <div className="space-y-6" aria-busy={isLoading}>
           <section
             aria-label={t('reports.badge')}
             className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
@@ -551,28 +608,46 @@ export function TeacherReportsClient({
                 </p>
               ) : (
                 <div className="mt-5 space-y-3.5">
-                  {report.criterionAverages.map((criterion) => (
-                    <div key={criterion.key} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-3 text-sm">
-                        <span className="font-medium text-foreground">
-                          {locale === 'en' ? criterion.label : criterion.labelVi}
-                        </span>
-                        <span className="shrink-0 text-xs font-semibold text-foreground">
-                          {formatScoreValue(criterion.averageScore)} /{' '}
-                          {formatScoreValue(criterion.max)} (
-                          {formatScoreValue(criterion.averagePercent)}%)
-                        </span>
-                      </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                  {report.criterionAverages.map((criterion) => {
+                    const criterionTitle =
+                      locale === 'en' ? criterion.label : criterion.labelVi;
+                    const hasGrades = criterion.gradedCount > 0;
+                    const widthPercent = hasGrades
+                      ? Math.min(100, Math.max(0, criterion.averagePercent))
+                      : 0;
+
+                    return (
+                      <div key={criterion.key} className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-3 text-sm">
+                          <span className="font-medium text-foreground">
+                            {criterionTitle}
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold text-foreground">
+                            {hasGrades
+                              ? `${formatScoreValue(criterion.averageScore)} / ${formatScoreValue(criterion.max)} (${formatScoreValue(criterion.averagePercent)}%)`
+                              : '—'}
+                          </span>
+                        </div>
                         <div
-                          className="h-full rounded-full bg-primary/85 transition-all"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, criterion.averagePercent))}%`,
-                          }}
-                        />
+                          role="progressbar"
+                          aria-label={`${criterionTitle}: ${
+                            hasGrades
+                              ? `${formatScoreValue(criterion.averagePercent)}%`
+                              : '0%'
+                          }`}
+                          aria-valuenow={hasGrades ? criterion.averagePercent : 0}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          className="h-2.5 w-full overflow-hidden rounded-full bg-surface-subtle"
+                        >
+                          <div
+                            className="h-full rounded-full bg-primary/85 transition-all"
+                            style={{ width: `${widthPercent}%` }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -608,15 +683,18 @@ export function TeacherReportsClient({
                 </p>
               ) : (
                 <div className="mt-4 overflow-x-auto">
-                  <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+                  <table
+                    aria-label={t('reports.leaderboard.title')}
+                    className="w-full min-w-[540px] border-collapse text-left text-sm"
+                  >
                     <thead>
                       <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-                        <th className="py-2.5 pr-3">{t('reports.leaderboard.colRank')}</th>
-                        <th className="py-2.5 pr-3">{t('reports.leaderboard.colStudent')}</th>
-                        <th className="py-2.5 pr-3">{t('reports.leaderboard.colScore')}</th>
-                        <th className="py-2.5 pr-3">{t('reports.leaderboard.colAttempts')}</th>
-                        <th className="py-2.5 pr-3">{t('reports.leaderboard.colStatus')}</th>
-                        <th className="py-2.5 text-right">{t('reports.leaderboard.colAction')}</th>
+                        <th scope="col" className="py-2.5 pr-3">{t('reports.leaderboard.colRank')}</th>
+                        <th scope="col" className="py-2.5 pr-3">{t('reports.leaderboard.colStudent')}</th>
+                        <th scope="col" className="py-2.5 pr-3">{t('reports.leaderboard.colScore')}</th>
+                        <th scope="col" className="py-2.5 pr-3">{t('reports.leaderboard.colAttempts')}</th>
+                        <th scope="col" className="py-2.5 pr-3">{t('reports.leaderboard.colStatus')}</th>
+                        <th scope="col" className="py-2.5 text-right">{t('reports.leaderboard.colAction')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -712,108 +790,131 @@ export function TeacherReportsClient({
                 </p>
               ) : (
                 <ul className="mt-4 space-y-4">
-                  {report.commonMistakes.map((mistake) => (
-                    <li
-                      key={mistake.errorCode}
-                      data-testid={`common-mistake-${mistake.errorCode}`}
-                      className="rounded-xl border border-border bg-surface-subtle/40 p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={cn(
-                              'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-bold',
-                              ERROR_BADGE_CLASSES[mistake.color],
-                            )}
-                          >
-                            {mistake.errorCode}
-                          </span>
-                          <span className="font-semibold text-foreground">
-                            {locale === 'en' ? mistake.label : mistake.labelVi}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span className="font-semibold text-foreground">
-                            {t('reports.mistakes.occurrences').replace(
-                              '{count}',
-                              String(mistake.count),
-                            )}
-                          </span>
-                          <span>•</span>
-                          <span>
-                            {t('reports.mistakes.affectedStudents').replace(
-                              '{count}',
-                              String(mistake.affectedStudentCount),
-                            )}
-                          </span>
-                          <span>•</span>
-                          <span>
-                            {t('reports.mistakes.share').replace(
-                              '{percent}',
-                              formatScoreValue(mistake.sharePercent),
-                            )}
-                          </span>
-                        </div>
-                      </div>
+                  {report.commonMistakes.map((mistake) => {
+                    const badgeClasses =
+                      ERROR_BADGE_CLASSES[mistake.color] ??
+                      ERROR_BADGE_CLASSES.violet;
+                    const barClasses =
+                      ERROR_BAR_CLASSES[mistake.color] ??
+                      ERROR_BAR_CLASSES.violet;
+                    const mistakeTitle =
+                      locale === 'en' ? mistake.label : mistake.labelVi;
 
-                      <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-all',
-                            ERROR_BAR_CLASSES[mistake.color],
-                          )}
-                          style={{
-                            width: `${Math.min(100, Math.max(4, mistake.sharePercent))}%`,
-                          }}
-                        />
-                      </div>
-
-                      {mistake.examples.length > 0 && (
-                        <div className="mt-3 space-y-2">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                            {t('reports.mistakes.examplesLabel')}
-                          </p>
-                          <div className="space-y-1.5">
-                            {mistake.examples.map((example, index) => (
-                              <div
-                                key={`${mistake.errorCode}-${example.submissionId}-${index}`}
-                                className="rounded-lg border border-border/80 bg-surface px-3 py-2 text-xs"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="font-semibold text-foreground">
-                                    “{example.quote}”
-                                  </span>
-                                  <Link
-                                    href={`/teacher/grading/${encodeURIComponent(example.submissionId)}`}
-                                    className="font-medium text-primary hover:underline"
-                                  >
-                                    {example.studentCode ??
-                                      t('reports.leaderboard.openSubmission')}
-                                  </Link>
-                                </div>
-                                {example.comment && (
-                                  <p className="mt-1 text-muted-foreground">
-                                    {example.comment}
-                                  </p>
-                                )}
-                                {example.suggestion && (
-                                  <p className="mt-0.5 font-medium text-emerald-700 dark:text-emerald-300">
-                                    {t('reports.mistakes.suggestionPrefix')}{' '}
-                                    {example.suggestion}
-                                  </p>
-                                )}
-                              </div>
-                            ))}
+                    return (
+                      <li
+                        key={mistake.errorCode}
+                        data-testid={`common-mistake-${mistake.errorCode}`}
+                        className="rounded-xl border border-border bg-surface-subtle/40 p-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={cn(
+                                'inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-bold',
+                                badgeClasses,
+                              )}
+                            >
+                              {mistake.errorCode}
+                            </span>
+                            <span className="font-semibold text-foreground">
+                              {mistakeTitle}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                            <span className="font-semibold text-foreground">
+                              {t('reports.mistakes.occurrences').replace(
+                                '{count}',
+                                String(mistake.count),
+                              )}
+                            </span>
+                            <span>•</span>
+                            <span>
+                              {t('reports.mistakes.affectedStudents').replace(
+                                '{count}',
+                                String(mistake.affectedStudentCount),
+                              )}
+                            </span>
+                            <span>•</span>
+                            <span>
+                              {t('reports.mistakes.share').replace(
+                                '{percent}',
+                                formatScoreValue(mistake.sharePercent),
+                              )}
+                            </span>
                           </div>
                         </div>
-                      )}
-                    </li>
-                  ))}
+
+                        <div
+                          role="progressbar"
+                          aria-label={`${mistake.errorCode} ${mistakeTitle}: ${formatScoreValue(mistake.sharePercent)}%`}
+                          aria-valuenow={mistake.sharePercent}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-surface-subtle"
+                        >
+                          <div
+                            className={cn(
+                              'h-full rounded-full transition-all',
+                              barClasses,
+                            )}
+                            style={{
+                              width: `${Math.min(100, Math.max(4, mistake.sharePercent))}%`,
+                            }}
+                          />
+                        </div>
+
+                        {mistake.examples.length > 0 && (
+                          <div className="mt-3 space-y-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              {t('reports.mistakes.examplesLabel')}
+                            </p>
+                            <div className="space-y-1.5">
+                              {mistake.examples.map((example, index) => (
+                                <div
+                                  key={`${mistake.errorCode}-${example.submissionId}-${index}`}
+                                  className="rounded-lg border border-border/80 bg-surface px-3 py-2 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-foreground">
+                                      “{example.quote}”
+                                    </span>
+                                    <Link
+                                      href={`/teacher/grading/${encodeURIComponent(example.submissionId)}`}
+                                      aria-label={`${t('reports.leaderboard.openSubmission')}${
+                                        example.studentCode
+                                          ? ` (${example.studentCode})`
+                                          : ''
+                                      }`}
+                                      className="font-medium text-primary hover:underline"
+                                    >
+                                      {example.studentCode ??
+                                        t('reports.leaderboard.openSubmission')}
+                                    </Link>
+                                  </div>
+                                  {example.comment && (
+                                    <p className="mt-1 text-muted-foreground">
+                                      {example.comment}
+                                    </p>
+                                  )}
+                                  {example.suggestion && (
+                                    <p className="mt-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                                      {t('reports.mistakes.suggestionPrefix')}{' '}
+                                      {example.suggestion}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeacherReportsLoading from '@/app/(portal)/teacher/reports/loading';
@@ -9,6 +9,8 @@ import { TeacherReportsClient } from '@/components/teacher/teacher-reports-clien
 import type { AppSession } from '@/lib/auth';
 import {
   buildClassAssignmentReport,
+  toClientTeacherReportsPayload,
+  type ClientTeacherReportsPayload,
   type TeacherReportsPayload,
 } from '@/lib/grading/analytics';
 import { getCanonicalRubricByCode } from '@/lib/grading/rubrics-catalog';
@@ -81,7 +83,9 @@ function makeSession(
   };
 }
 
-function makePayload(overrides: Partial<TeacherReportsPayload> = {}): TeacherReportsPayload {
+function makePayload(
+  overrides: Partial<ClientTeacherReportsPayload> = {},
+): ClientTeacherReportsPayload {
   const classOne = {
     id: 'class-1',
     code: 'CK1-51',
@@ -113,6 +117,20 @@ function makePayload(overrides: Partial<TeacherReportsPayload> = {}): TeacherRep
     rubricTitle: PARAGRAPH_RUBRIC.title,
     rubricMaxScore: PARAGRAPH_RUBRIC.maxScore,
     updatedAt: '2026-12-01T09:00:00.000Z',
+  };
+  const assignmentTwo = {
+    id: 'assign-2',
+    classId: 'class-1',
+    title: 'Paragraph Week 5',
+    moduleType: 'paragraph',
+    status: 'open' as const,
+    allowRevision: true,
+    maxAttempts: 2,
+    rubricId: PARAGRAPH_RUBRIC.id,
+    rubricCode: PARAGRAPH_RUBRIC.code,
+    rubricTitle: PARAGRAPH_RUBRIC.title,
+    rubricMaxScore: PARAGRAPH_RUBRIC.maxScore,
+    updatedAt: '2026-12-02T09:00:00.000Z',
   };
 
   const report = buildClassAssignmentReport({
@@ -222,12 +240,16 @@ function makePayload(overrides: Partial<TeacherReportsPayload> = {}): TeacherRep
     ],
   });
 
-  return {
+  const fullPayload: TeacherReportsPayload = {
     classes: [classOne, classTwo],
     selectedClassId: 'class-1',
-    assignments: [assignmentOne],
+    assignments: [assignmentOne, assignmentTwo],
     selectedAssignmentId: 'assign-1',
     report,
+  };
+
+  return {
+    ...toClientTeacherReportsPayload(fullPayload),
     ...overrides,
   };
 }
@@ -246,9 +268,10 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     vi.restoreAllMocks();
   });
 
-  it('enforces RBAC, handles forbidden/db_error/invalid params fallback, and renders loading skeleton', async () => {
+  it('enforces RBAC, handles forbidden/db_error/invalid params fallback preserving valid classId, and renders loading skeleton', async () => {
     renderWithProviders(<TeacherReportsLoading />);
     expect(screen.getByTestId('teacher-reports-loading')).toBeInTheDocument();
+    cleanup();
 
     mockGetServerSession.mockResolvedValueOnce(null);
     await expect(TeacherReportsPage()).rejects.toThrow(
@@ -259,33 +282,44 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     const studentPage = await TeacherReportsPage();
     renderWithProviders(studentPage);
     expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
+    cleanup();
 
-    // Unassigned class for teacher => ForbiddenView
+    // Unassigned class for teacher => ForbiddenView on isolated DOM
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     mockGetTeacherReportsData.mockResolvedValueOnce({ status: 'forbidden' });
     const forbiddenPage = await TeacherReportsPage({
       searchParams: Promise.resolve({ classId: 'class-other' }),
     });
     renderWithProviders(forbiddenPage);
-    expect(screen.getAllByTestId('forbidden-view').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
+    cleanup();
 
-    // Invalid query params fall back to default scope
+    // Mismatched assignmentId with valid classId falls back while preserving classId
     mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
     mockGetTeacherReportsData
       .mockResolvedValueOnce({
-        status: 'not_found',
-        code: 'CLASS_NOT_FOUND',
+        status: 'bad_request',
+        code: 'ASSIGNMENT_CLASS_MISMATCH',
       })
       .mockResolvedValueOnce({
         status: 'ok',
-        data: makePayload(),
+        data: { ...makePayload(), report: null } as unknown as TeacherReportsPayload,
       });
 
     const recoveredPage = await TeacherReportsPage({
-      searchParams: Promise.resolve({ classId: 'stale-id' }),
+      searchParams: Promise.resolve({
+        classId: 'class-1',
+        assignmentId: 'stale-assign',
+      }),
     });
     renderWithProviders(recoveredPage);
     expect(screen.getByTestId('teacher-reports-client')).toBeInTheDocument();
+    expect(mockGetTeacherReportsData).toHaveBeenNthCalledWith(
+      3,
+      { id: 'admin-1', role: 'admin' },
+      { classId: 'class-1' },
+    );
+    cleanup();
 
     // DB error renders TeacherReportsError preserving heading
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
@@ -295,8 +329,26 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     expect(screen.getByTestId('teacher-reports-error')).toBeInTheDocument();
   });
 
-  it('renders KPIs, score distribution, criterion averages, first-attempt leaderboard, Common Mistakes, class switching, CSV export, and VI/EN toggle', async () => {
+  it('renders KPIs, score distribution, criterion averages, first-attempt leaderboard, Common Mistakes, assignment/class switching, CSV export, and VI/EN toggle', async () => {
     const initial = makePayload();
+    // Mark first criterion as having 0 graded entries to verify dash rendering
+    if (initial.report) {
+      initial.report.criterionAverages[0] = {
+        ...initial.report.criterionAverages[0],
+        averageScore: 0,
+        averagePercent: 0,
+        gradedCount: 0,
+      };
+    }
+
+    const assignTwoPayload = makePayload({
+      selectedAssignmentId: 'assign-2',
+    });
+    if (assignTwoPayload.report) {
+      assignTwoPayload.report.summary.averageScore = 9.2;
+      assignTwoPayload.report.assignment = assignTwoPayload.assignments[1];
+    }
+
     const classTwoPayload = makePayload({
       selectedClassId: 'class-2',
       assignments: [],
@@ -321,6 +373,12 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': 'attachment; filename="bao-cao-ck1-51-week4.csv"',
           },
+        });
+      }
+      if (url.includes('assignmentId=assign-2')) {
+        return new Response(JSON.stringify(assignTwoPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
         });
       }
       if (url.includes('classId=class-2')) {
@@ -348,11 +406,25 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     expect(screen.getByTestId('report-released-count')).toHaveTextContent('1');
     expect(screen.getByTestId('report-total-annotations')).toHaveTextContent('2');
     expect(screen.getByTestId('score-distribution-section')).toBeInTheDocument();
-    expect(screen.getByTestId('criterion-averages-section')).toBeInTheDocument();
+    expect(screen.getByTestId('criterion-averages-section')).toHaveTextContent('—');
     expect(screen.getByTestId('leaderboard-row-stu-1')).toHaveTextContent('#1');
     expect(screen.getByTestId('leaderboard-row-stu-2')).toHaveTextContent('#2');
     expect(screen.getByTestId('common-mistake-GR')).toHaveTextContent('2 lượt');
     expect(screen.getByTestId('common-mistake-GR')).toHaveTextContent('he go');
+
+    // Switch assignment inside the same class
+    fireEvent.change(screen.getByTestId('report-assignment-select'), {
+      target: { value: 'assign-2' },
+    });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/teacher/reports?classId=class-1&assignmentId=assign-2',
+        expect.objectContaining({ method: 'GET', cache: 'no-store' }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('report-average-score')).toHaveTextContent('9.2 / 10');
+    });
 
     // Switch VI -> EN
     fireEvent.click(screen.getByTestId('language-toggle'));
@@ -365,7 +437,7 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     fireEvent.click(screen.getByTestId('export-report-csv-button'));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/teacher/reports?classId=class-1&assignmentId=assign-1&format=csv&locale=en',
+        '/api/teacher/reports?classId=class-1&assignmentId=assign-2&format=csv&locale=en',
         expect.objectContaining({ method: 'GET', cache: 'no-store' }),
       );
     });
@@ -375,7 +447,9 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
       );
     });
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-report');
+    await waitFor(() => {
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-report');
+    });
 
     // Switch class -> renders empty assignments state cleanly
     fireEvent.change(screen.getByTestId('report-class-select'), {
@@ -389,16 +463,32 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     expect(screen.getByTestId('export-report-csv-button')).toBeDisabled();
   });
 
-  it('shows error toast when CSV export fails', async () => {
+  it('shows error toast and preserves existing report data when CSV export or filter refresh fails', async () => {
     const initial = makePayload();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ error: 'DATABASE_UNAVAILABLE' }), { status: 503 })),
+      vi.fn(async () =>
+        new Response(JSON.stringify({ error: 'DATABASE_UNAVAILABLE' }), {
+          status: 503,
+        }),
+      ),
     );
 
     renderWithProviders(<TeacherReportsClient initialData={initial} />);
-    fireEvent.click(screen.getByTestId('export-report-csv-button'));
 
+    // Failed report refresh preserves current data and surfaces error alert
+    fireEvent.change(screen.getByTestId('report-class-select'), {
+      target: { value: 'class-2' },
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Không thể tải báo cáo lớp lúc này.',
+      );
+    });
+    expect(screen.getByTestId('report-average-score')).toHaveTextContent('8 / 10');
+
+    // Failed CSV export surfaces error alert
+    fireEvent.click(screen.getByTestId('export-report-csv-button'));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Không thể xuất file CSV.',

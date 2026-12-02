@@ -241,7 +241,6 @@ const vi = {
   'workspace.writingPracticeDesc': 'Phòng luyện viết bấm giờ đa chế độ có lưu nháp tự động đang được xây dựng cho giai đoạn tiếp theo.',
   'workspace.teacherOverviewDesc': 'Khu vực điều phối lớp học, chấm bài và theo dõi báo cáo tiến độ dành cho giảng viên.',
   'workspace.teacherGradingDesc': 'Hàng đợi chấm bài tập trung và màn hình chấm 2 cột có gắn lỗi inline đang được hoàn thiện.',
-  'workspace.teacherReportsDesc': 'Thống kê phân bố điểm, xếp hạng và tổng hợp lỗi sai phổ biến của lớp sẽ hiển thị tại đây.',
   'workspace.adminOverviewDesc': 'Trung tâm quản trị toàn hệ thống, cấu hình vai trò và giám sát lớp học dành cho quản trị viên.',
 
   'classes.title': 'Quản lý Lớp học & Giảng viên',
@@ -926,7 +925,6 @@ const en: Record<MessageKey, string> = {
   'workspace.writingPracticeDesc': 'The multi-mode timed writing studio with autosave is being built for the upcoming phase.',
   'workspace.teacherOverviewDesc': 'Teacher workspace for managing assigned classes, grading submissions, and reviewing class progress.',
   'workspace.teacherGradingDesc': 'The centralized grading queue and split-view inline annotation editor are under construction.',
-  'workspace.teacherReportsDesc': 'Class score distributions, rankings, and Common Mistakes analytics will appear here.',
   'workspace.adminOverviewDesc': 'System-wide administration hub for roles, classes, and platform oversight.',
 
   'classes.title': 'Class & Teacher Management',

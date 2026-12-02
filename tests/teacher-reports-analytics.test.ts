@@ -170,24 +170,24 @@ function createSequentialSelectDb(selectResults: unknown[]) {
 describe('Analytics pure computations (Story 4.3)', () => {
   it('computes 5-band score distribution on 10-point and custom scales accurately', () => {
     const dist10 = buildScoreDistribution(
-      [0, 4.99, 5.0, 6.4, 6.5, 7.9, 8.0, 8.9, 9.0, 10.0],
+      [0, 4.99, 5.0, 6.45, 6.5, 7.95, 8.0, 8.95, 9.0, 10.0],
       10,
     );
 
     expect(dist10).toEqual([
       { key: 'below_50', label: '< 5', minScore: 0, maxScore: 5, count: 2, percentage: 20 },
-      { key: '50_65', label: '5 – 6.4', minScore: 5, maxScore: 6.5, count: 2, percentage: 20 },
-      { key: '65_80', label: '6.5 – 7.9', minScore: 6.5, maxScore: 8, count: 2, percentage: 20 },
-      { key: '80_90', label: '8 – 8.9', minScore: 8, maxScore: 9, count: 2, percentage: 20 },
+      { key: '50_65', label: '5 – 6.49', minScore: 5, maxScore: 6.5, count: 2, percentage: 20 },
+      { key: '65_80', label: '6.5 – 7.99', minScore: 6.5, maxScore: 8, count: 2, percentage: 20 },
+      { key: '80_90', label: '8 – 8.99', minScore: 8, maxScore: 9, count: 2, percentage: 20 },
       { key: '90_100', label: '9 – 10', minScore: 9, maxScore: 10, count: 2, percentage: 20 },
     ]);
 
     const dist20 = buildScoreDistribution([8, 12, 19.5], 20);
     expect(dist20.map((b) => [b.label, b.count])).toEqual([
       ['< 10', 1],
-      ['10 – 13', 1],
-      ['13 – 16', 0],
-      ['16 – 18', 0],
+      ['10 – <13', 1],
+      ['13 – <16', 0],
+      ['16 – <18', 0],
       ['18 – 20', 1],
     ]);
 
@@ -328,9 +328,79 @@ describe('Analytics pure computations (Story 4.3)', () => {
       [2, 'HV03', 7.5, 1, 7.5],
       [2, 'HV01', 7.5, 2, 9.5],
     ]);
+
+    // Handles null timestamps without NaN tie-break bug and assigns rank #4 after two #2 ties
+    const nullTimeSubs: ReportSubmissionInput[] = [
+      {
+        submissionId: 's-1',
+        assignmentId: 'a-1',
+        studentId: 'u-1',
+        studentName: 'B',
+        studentUsername: 'hv10',
+        studentCode: 'HV10',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 100,
+        isFlagged: false,
+        submittedAt: null,
+      },
+      {
+        submissionId: 's-2',
+        assignmentId: 'a-1',
+        studentId: 'u-2',
+        studentName: 'A',
+        studentUsername: 'hv02',
+        studentCode: 'HV02',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 100,
+        isFlagged: false,
+        submittedAt: null,
+      },
+      {
+        submissionId: 's-3',
+        assignmentId: 'a-1',
+        studentId: 'u-3',
+        studentName: 'C',
+        studentUsername: 'hv03',
+        studentCode: 'HV03',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 100,
+        isFlagged: false,
+        submittedAt: '2026-12-01T08:00:00.000Z',
+      },
+      {
+        submissionId: 's-4',
+        assignmentId: 'a-1',
+        studentId: 'u-4',
+        studentName: 'D',
+        studentUsername: 'hv04',
+        studentCode: 'HV04',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 100,
+        isFlagged: false,
+        submittedAt: '2026-12-01T08:05:00.000Z',
+      },
+    ];
+    const nullTimeGrades = new Map<string, ReportGradeInput>([
+      ['s-1', { submissionId: 's-1', graderType: 'teacher', totalScore: 8, maxScore: 10, criteriaScores: [], inlineAnnotations: [], isReleased: true, releasedAt: null }],
+      ['s-2', { submissionId: 's-2', graderType: 'teacher', totalScore: 8, maxScore: 10, criteriaScores: [], inlineAnnotations: [], isReleased: true, releasedAt: null }],
+      ['s-3', { submissionId: 's-3', graderType: 'teacher', totalScore: 9, maxScore: 10, criteriaScores: [], inlineAnnotations: [], isReleased: true, releasedAt: null }],
+      ['s-4', { submissionId: 's-4', graderType: 'teacher', totalScore: 7, maxScore: 10, criteriaScores: [], inlineAnnotations: [], isReleased: true, releasedAt: null }],
+    ]);
+    const nullTimeBoard = buildFirstAttemptLeaderboard(nullTimeSubs, nullTimeGrades);
+    expect(nullTimeBoard.map((r) => [r.rank, r.studentCode])).toEqual([
+      [1, 'HV03'],
+      [2, 'HV02'],
+      [2, 'HV10'],
+      [4, 'HV04'],
+    ]);
   });
 
-  it('aggregates Common Mistakes by normalized errorCode, counts distinct affected students, and deduplicates up to 3 examples', () => {
+  it('aggregates Common Mistakes by normalized errorCode, diversifies examples across students, and truncates long snippets', () => {
+    const longQuote = 'a'.repeat(160);
     const submissions: ReportSubmissionInput[] = [
       {
         submissionId: 'sub-1',
@@ -358,6 +428,19 @@ describe('Analytics pure computations (Story 4.3)', () => {
         isFlagged: false,
         submittedAt: '2026-12-01T08:05:00.000Z',
       },
+      {
+        submissionId: 'sub-3',
+        assignmentId: 'assign-1',
+        studentId: 'stu-3',
+        studentName: 'Châu',
+        studentUsername: 'hv03',
+        studentCode: 'HV03',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 120,
+        isFlagged: false,
+        submittedAt: '2026-12-01T08:10:00.000Z',
+      },
     ];
 
     const grades = new Map<string, ReportGradeInput>([
@@ -373,7 +456,7 @@ describe('Analytics pure computations (Story 4.3)', () => {
             {
               id: 'a1',
               start: 0,
-              end: 7,
+              end: 5,
               quote: 'he go',
               errorCode: 'gr',
               comment: 'Sai chia động từ ngôi thứ 3',
@@ -382,16 +465,34 @@ describe('Analytics pure computations (Story 4.3)', () => {
             {
               id: 'a2',
               start: 10,
-              end: 17,
+              end: 15,
               quote: 'he go',
               errorCode: 'GR',
               comment: 'Lặp ví dụ giống trên',
               suggestion: 'he goes',
             },
             {
+              id: 'a2b',
+              start: 16,
+              end: 25,
+              quote: 'she do',
+              errorCode: 'GR',
+              comment: 'Sai trợ động từ',
+              suggestion: 'she does',
+            },
+            {
+              id: 'a2c',
+              start: 26,
+              end: 35,
+              quote: 'they goes',
+              errorCode: 'GR',
+              comment: 'Sai hòa hợp chủ-vị',
+              suggestion: 'they go',
+            },
+            {
               id: 'a3',
-              start: 20,
-              end: 32,
+              start: 40,
+              end: 51,
               quote: 'big problem',
               errorCode: 'VOC',
               comment: 'Dùng từ chưa trang trọng',
@@ -414,20 +515,11 @@ describe('Analytics pure computations (Story 4.3)', () => {
             {
               id: 'b1',
               start: 0,
-              end: 10,
+              end: 8,
               quote: 'was went',
               errorCode: 'GR',
               comment: 'Thừa trợ động từ bị động',
               suggestion: 'went',
-            },
-            {
-              id: 'b2',
-              start: 12,
-              end: 24,
-              quote: 'people is',
-              errorCode: 'GR',
-              comment: 'Danh từ số nhiều đi với are',
-              suggestion: 'people are',
             },
             {
               id: 'b3',
@@ -443,6 +535,29 @@ describe('Analytics pure computations (Story 4.3)', () => {
           releasedAt: '2026-12-02T08:05:00.000Z',
         },
       ],
+      [
+        'sub-3',
+        {
+          submissionId: 'sub-3',
+          graderType: 'teacher',
+          totalScore: 8,
+          maxScore: 10,
+          criteriaScores: [],
+          inlineAnnotations: [
+            {
+              id: 'c1',
+              start: 0,
+              end: 160,
+              quote: longQuote,
+              errorCode: 'GR',
+              comment: 'Quá dài',
+              suggestion: 'shortened',
+            },
+          ],
+          isReleased: true,
+          releasedAt: '2026-12-02T08:10:00.000Z',
+        },
+      ],
     ]);
 
     const mistakes = aggregateCommonMistakes(
@@ -452,18 +567,21 @@ describe('Analytics pure computations (Story 4.3)', () => {
     );
 
     expect(mistakes.map((m) => [m.errorCode, m.count, m.affectedStudentCount])).toEqual([
-      ['GR', 4, 2],
+      ['GR', 6, 3],
       ['STYLE', 1, 1],
       ['VOC', 1, 1],
     ]);
-    // Total annotations = 6 => GR share = 4/6 = 66.7%
-    expect(mistakes[0].sharePercent).toBe(66.7);
+    // Total annotations = 8 => GR share = 6/8 = 75%
+    expect(mistakes[0].sharePercent).toBe(75);
     expect(mistakes[0].examples).toHaveLength(3);
-    expect(mistakes[0].examples.map((ex) => ex.quote)).toEqual([
-      'he go',
-      'was went',
-      'people is',
+    // Pass 1 picks one example per distinct student (HV01, HV02, HV03) instead of 3 from HV01
+    expect(mistakes[0].examples.map((ex) => ex.studentCode)).toEqual([
+      'HV01',
+      'HV02',
+      'HV03',
     ]);
+    expect(mistakes[0].examples[2].quote.length).toBeLessThanOrEqual(140);
+    expect(mistakes[0].examples[2].quote.endsWith('…')).toBe(true);
     expect(mistakes[1].labelVi).toBe('STYLE');
     expect(mistakes[1].color).toBe('violet');
   });
@@ -577,9 +695,12 @@ describe('Analytics pure computations (Story 4.3)', () => {
     expect(averagesOnly[0].averageScore).toBe(1.75);
   });
 
-  it('escapes CSV cells safely (Vietnamese accents, commas, quotes, newlines, formula prefixes) and exports UTF-8 BOM CSV', () => {
+  it('escapes CSV cells safely (Vietnamese accents, commas, quotes, newlines, leading-space formulas), marks unreleased Attempt 2 correctly, and exports UTF-8 BOM CSV', () => {
     expect(escapeCsvCell('Nguyễn, "Văn" An')).toBe('"Nguyễn, ""Văn"" An"');
+    expect(escapeCsvCell('line1\nline2')).toBe('"line1\nline2"');
     expect(escapeCsvCell('=CMD()')).toBe("'=CMD()");
+    expect(escapeCsvCell(' =HYPERLINK("http://evil")')).toBe('"\' =HYPERLINK(""http://evil"")"');
+    expect(escapeCsvCell('\n=CMD()')).toBe('"\'\n=CMD()"');
     expect(escapeCsvCell('+1+1')).toBe("'+1+1");
     expect(escapeCsvCell(-2.5)).toBe('-2.5');
     expect(escapeCsvCell(8.25)).toBe('8.25');
@@ -605,7 +726,7 @@ describe('Analytics pure computations (Story 4.3)', () => {
       ],
       submissions: [
         {
-          submissionId: 'sub-1',
+          submissionId: 'sub-1-1',
           assignmentId: 'assign-1',
           studentId: 'stu-1',
           studentName: 'Nguyễn, Thị "Lan"',
@@ -617,10 +738,38 @@ describe('Analytics pure computations (Story 4.3)', () => {
           isFlagged: false,
           submittedAt: '2026-12-01T08:00:00.000Z',
         },
+        {
+          submissionId: 'sub-1-2',
+          assignmentId: 'assign-1',
+          studentId: 'stu-1',
+          studentName: 'Nguyễn, Thị "Lan"',
+          studentUsername: 'hv01',
+          studentCode: 'HV01',
+          attemptNo: 2,
+          status: 'teacher_reviewed',
+          wordCount: 165,
+          isFlagged: false,
+          submittedAt: '2026-12-01T10:00:00.000Z',
+        },
       ],
       grades: [
         {
-          submissionId: 'sub-1',
+          submissionId: 'sub-1-1',
+          graderType: 'teacher',
+          totalScore: 6.5,
+          maxScore: 10,
+          criteriaScores: [
+            { key: 'task_response', label: 'Task', score: 1.5, max: 2.5 },
+            { key: 'coherence_cohesion', label: 'Coherence', score: 1.5, max: 2.5 },
+            { key: 'lexical_resource', label: 'Lexical', score: 1.75, max: 2.5 },
+            { key: 'grammar_accuracy', label: 'Grammar', score: 1.75, max: 2.5 },
+          ],
+          inlineAnnotations: [],
+          isReleased: true,
+          releasedAt: '2026-12-02T07:00:00.000Z',
+        },
+        {
+          submissionId: 'sub-1-2',
           graderType: 'teacher',
           totalScore: 8.5,
           maxScore: 10,
@@ -631,23 +780,27 @@ describe('Analytics pure computations (Story 4.3)', () => {
             { key: 'grammar_accuracy', label: 'Grammar', score: 2, max: 2.5 },
           ],
           inlineAnnotations: [],
-          isReleased: true,
-          releasedAt: '2026-12-02T08:00:00.000Z',
+          isReleased: false,
+          releasedAt: null,
         },
       ],
     });
+
+    // Latest graded score is Attempt 2 (unreleased), so gradeSheet/CSV must NOT mark it as Released
+    expect(report.gradeSheet[0].totalScore).toBe(8.5);
+    expect(report.gradeSheet[0].isReleased).toBe(false);
 
     const csvVi = generateReportCsv(report, 'vi');
     expect(csvVi.startsWith('\uFEFF')).toBe(true);
     const linesVi = csvVi.slice(1).split('\r\n');
     expect(linesVi[0]).toContain('Mã HV,Họ tên,Lớp,');
     expect(linesVi[0]).toContain('Tổng điểm (/10),Số lần nộp,Trạng thái công bố');
-    expect(linesVi[1]).toBe('HV01,"Nguyễn, Thị ""Lan""",CK1-51,2.25,2,2.25,2,8.5,1,Đã công bố');
+    expect(linesVi[1]).toBe('HV01,"Nguyễn, Thị ""Lan""",CK1-51,2.25,2,2.25,2,8.5,2,Chưa công bố');
     expect(linesVi[2]).toBe("HV02,'=EVIL(),CK1-51,,,,,,0,Chưa nộp");
 
     const csvEn = generateReportCsv(report, 'en');
     expect(csvEn).toContain('Student Code,Full Name,Class,');
-    expect(csvEn).toContain('Released');
+    expect(csvEn).toContain('Not Released');
     expect(csvEn).toContain('Not Submitted');
 
     const filename = buildReportCsvFilename(
@@ -657,6 +810,9 @@ describe('Analytics pure computations (Story 4.3)', () => {
     );
     expect(filename).toBe(
       'bao-cao-ck1-51-doan-van-tuan-4-hoc-tap-suot-doi-2026-12-02.csv',
+    );
+    expect(buildReportCsvFilename('CK1-51', 'Week 4', new Date('invalid'))).toMatch(
+      /^bao-cao-ck1-51-week-4-\d{4}-\d{2}-\d{2}\.csv$/,
     );
   });
 });
@@ -806,9 +962,82 @@ describe('Reports service and GET /api/teacher/reports (Story 4.3)', () => {
       expect(okRes.data.report?.firstAttemptLeaderboard[0].studentCode).toBe('HV01');
       expect(okRes.data.report?.commonMistakes[0].errorCode).toBe('SP');
     }
+
+    // Selecting a non-first assignment by assignmentId only resolves class and loads that assignment
+    mockGetDb.mockReturnValueOnce(
+      createSequentialSelectDb([
+        [{ id: 'assign-2', classId: 'class-ck1-51' }],
+        [
+          {
+            id: 'assign-1',
+            classId: 'class-ck1-51',
+            title: 'Assignment 1',
+            moduleType: 'paragraph',
+            status: 'open',
+            allowRevision: false,
+            maxAttempts: 1,
+            rubricId: PARAGRAPH_RUBRIC.id,
+            rubricCode: PARAGRAPH_RUBRIC.code,
+            rubricTitle: PARAGRAPH_RUBRIC.title,
+            rubricMaxScore: PARAGRAPH_RUBRIC.maxScore,
+            rubricCriteria: PARAGRAPH_RUBRIC.criteria,
+            rubricErrorCodes: PARAGRAPH_RUBRIC.errorCodes,
+            updatedAt: new Date('2026-12-02T09:00:00.000Z'),
+            createdAt: new Date('2026-11-30T09:00:00.000Z'),
+          },
+          {
+            id: 'assign-2',
+            classId: 'class-ck1-51',
+            title: 'Assignment 2 (Selected)',
+            moduleType: 'paragraph',
+            status: 'open',
+            allowRevision: false,
+            maxAttempts: 1,
+            rubricId: PARAGRAPH_RUBRIC.id,
+            rubricCode: PARAGRAPH_RUBRIC.code,
+            rubricTitle: PARAGRAPH_RUBRIC.title,
+            rubricMaxScore: PARAGRAPH_RUBRIC.maxScore,
+            rubricCriteria: PARAGRAPH_RUBRIC.criteria,
+            rubricErrorCodes: PARAGRAPH_RUBRIC.errorCodes,
+            updatedAt: new Date('2026-12-01T09:00:00.000Z'),
+            createdAt: new Date('2026-11-29T09:00:00.000Z'),
+          },
+        ],
+        [],
+        [],
+      ]),
+    );
+    const secondAssignRes = await getTeacherReportsData(
+      { id: 't-1', role: 'teacher' },
+      { assignmentId: 'assign-2' },
+    );
+    expect(secondAssignRes.status).toBe('ok');
+    if (secondAssignRes.status === 'ok') {
+      expect(secondAssignRes.data.selectedClassId).toBe('class-ck1-51');
+      expect(secondAssignRes.data.selectedAssignmentId).toBe('assign-2');
+      expect(secondAssignRes.data.report?.assignment.title).toBe(
+        'Assignment 2 (Selected)',
+      );
+    }
+
+    // Requested assignmentId when assignmentOptions turns empty returns not_found
+    mockGetDb.mockReturnValueOnce(
+      createSequentialSelectDb([
+        [{ id: 'assign-gone', classId: 'class-ck1-51' }],
+        [],
+      ]),
+    );
+    const missingAfterLookup = await getTeacherReportsData(
+      { id: 't-1', role: 'teacher' },
+      { assignmentId: 'assign-gone' },
+    );
+    expect(missingAfterLookup).toEqual({
+      status: 'not_found',
+      code: 'ASSIGNMENT_NOT_FOUND',
+    });
   });
 
-  it('GET /api/teacher/reports enforces RBAC, validates query params, returns JSON with no-store, and streams UTF-8 BOM CSV', async () => {
+  it('GET /api/teacher/reports enforces RBAC, forwards params, maps all error statuses, strips gradeSheet from JSON, and streams UTF-8 BOM CSV', async () => {
     const { GET } = await import('@/app/api/teacher/reports/route');
 
     mockGetServerSession.mockResolvedValueOnce(null);
@@ -829,20 +1058,79 @@ describe('Reports service and GET /api/teacher/reports (Story 4.3)', () => {
       error: 'INVALID_FORMAT',
     });
 
+    // listClassesForUser error -> 503
+    vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValueOnce({
+      status: 'error',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    const listErrRes = await GET(
+      new Request('http://localhost:3500/api/teacher/reports'),
+    );
+    expect(listErrRes.status).toBe(503);
+    expect(listErrRes.headers.get('cache-control')).toBe('no-store');
+
     const assignedClass = makeSampleClass({ id: 'class-ck1-51', code: 'CK1-51' });
     vi.spyOn(classQueries, 'listClassesForUser').mockResolvedValue({
       status: 'ok',
       classes: [assignedClass],
     });
 
-    // Teacher requesting unassigned classId -> 403
-    mockGetServerSession.mockResolvedValue(makeSession('teacher', 't-1'));
+    // Teacher requesting unassigned classId -> 403 (with single getServerSession call)
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     const forbiddenClassRes = await GET(
       new Request('http://localhost:3500/api/teacher/reports?classId=class-other'),
     );
     expect(forbiddenClassRes.status).toBe(403);
 
-    // JSON happy path
+    const reportsService = await import('@/lib/grading/reports-service');
+
+    // Assignment-only unassigned request -> 403 from getTeacherReportsData
+    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
+      status: 'forbidden',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    const forbiddenAssignRes = await GET(
+      new Request('http://localhost:3500/api/teacher/reports?assignmentId=assign-other'),
+    );
+    expect(forbiddenAssignRes.status).toBe(403);
+    expect(forbiddenAssignRes.headers.get('cache-control')).toBe('no-store');
+
+    // 404, 400, and 503 mappings
+    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
+      status: 'not_found',
+      code: 'CLASS_NOT_FOUND',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const notFoundRes = await GET(
+      new Request('http://localhost:3500/api/teacher/reports?classId=missing'),
+    );
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get('cache-control')).toBe('no-store');
+
+    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
+      status: 'bad_request',
+      code: 'ASSIGNMENT_CLASS_MISMATCH',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const badReqRes = await GET(
+      new Request(
+        'http://localhost:3500/api/teacher/reports?classId=class-ck1-51&assignmentId=assign-other',
+      ),
+    );
+    expect(badReqRes.status).toBe(400);
+    expect(badReqRes.headers.get('cache-control')).toBe('no-store');
+
+    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
+      status: 'db_error',
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const dbErrRes = await GET(
+      new Request('http://localhost:3500/api/teacher/reports'),
+    );
+    expect(dbErrRes.status).toBe(503);
+    expect(dbErrRes.headers.get('cache-control')).toBe('no-store');
+
+    // JSON happy path: forwards classId & assignmentId and strips gradeSheet
     const reportData = buildClassAssignmentReport({
       classInfo: makeReportClass(),
       assignment: makeReportAssignment(),
@@ -889,17 +1177,18 @@ describe('Reports service and GET /api/teacher/reports (Story 4.3)', () => {
       ],
     });
 
-    const reportsService = await import('@/lib/grading/reports-service');
-    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
-      status: 'ok',
-      data: {
-        classes: [makeReportClass()],
-        selectedClassId: 'class-ck1-51',
-        assignments: [makeReportAssignment()],
-        selectedAssignmentId: 'assign-1',
-        report: reportData,
-      },
-    });
+    const reportsSpy = vi
+      .spyOn(reportsService, 'getTeacherReportsData')
+      .mockResolvedValueOnce({
+        status: 'ok',
+        data: {
+          classes: [makeReportClass()],
+          selectedClassId: 'class-ck1-51',
+          assignments: [makeReportAssignment()],
+          selectedAssignmentId: 'assign-1',
+          report: reportData,
+        },
+      });
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     const jsonRes = await GET(
@@ -909,14 +1198,22 @@ describe('Reports service and GET /api/teacher/reports (Story 4.3)', () => {
     );
     expect(jsonRes.status).toBe(200);
     expect(jsonRes.headers.get('cache-control')).toBe('no-store');
+    expect(reportsSpy).toHaveBeenCalledWith(
+      { id: 't-1', role: 'teacher' },
+      expect.objectContaining({
+        classId: 'class-ck1-51',
+        assignmentId: 'assign-1',
+      }),
+    );
     const jsonBody = (await jsonRes.json()) as {
       selectedClassId: string;
-      report: { summary: { averageScore: number } };
+      report: { summary: { averageScore: number }; gradeSheet?: unknown };
     };
     expect(jsonBody.selectedClassId).toBe('class-ck1-51');
     expect(jsonBody.report.summary.averageScore).toBe(8);
+    expect(jsonBody.report.gradeSheet).toBeUndefined();
 
-    // CSV export happy path
+    // CSV export happy path (vi)
     vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
       status: 'ok',
       data: {
@@ -943,6 +1240,28 @@ describe('Reports service and GET /api/teacher/reports (Story 4.3)', () => {
     const csvText = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvBytes);
     expect(csvText.startsWith('\uFEFF')).toBe(true);
     expect(csvText).toContain('HV01,Nguyễn Minh An,CK1-51,2,2,2,2,8,1,Đã công bố');
+
+    // CSV export forwards uppercase locale=EN accurately
+    vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({
+      status: 'ok',
+      data: {
+        classes: [makeReportClass()],
+        selectedClassId: 'class-ck1-51',
+        assignments: [makeReportAssignment()],
+        selectedAssignmentId: 'assign-1',
+        report: reportData,
+      },
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const csvEnRes = await GET(
+      new Request(
+        'http://localhost:3500/api/teacher/reports?classId=class-ck1-51&assignmentId=assign-1&format=csv&locale=EN',
+      ),
+    );
+    expect(csvEnRes.status).toBe(200);
+    const csvEnText = new TextDecoder('utf-8').decode(await csvEnRes.arrayBuffer());
+    expect(csvEnText).toContain('Student Code,Full Name,Class,');
+    expect(csvEnText).toContain('HV01,Nguyễn Minh An,CK1-51,2,2,2,2,8,1,Released');
 
     // CSV export when no report exists -> 400 NO_REPORT_DATA
     vi.spyOn(reportsService, 'getTeacherReportsData').mockResolvedValueOnce({

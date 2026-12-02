@@ -13,6 +13,7 @@ import {
 function safeRevalidateBatchPaths(submissionIds: readonly string[]) {
   try {
     revalidatePath('/teacher/grading');
+    revalidatePath('/teacher/reports');
     revalidatePath('/my-results');
     for (const id of submissionIds) {
       revalidatePath(`/my-results/${id}`);

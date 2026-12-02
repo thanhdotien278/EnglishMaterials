@@ -57,8 +57,14 @@ function mapClassOption(item: ClassItem): ReportClassOption {
   };
 }
 
-function normalizeArray<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
+function normalizeObjectArray<T extends object>(value: unknown): T[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter(
+    (item): item is T =>
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+  );
 }
 
 /**
@@ -201,6 +207,9 @@ export async function getTeacherReportsData(
       }));
 
     if (assignmentOptions.length === 0) {
+      if (requestedAssignmentId) {
+        return { status: 'not_found', code: 'ASSIGNMENT_NOT_FOUND' };
+      }
       return {
         status: 'ok',
         data: {
@@ -230,10 +239,10 @@ export async function getTeacherReportsData(
       code: selectedAssignmentRow.rubricCode,
       title: selectedAssignmentRow.rubricTitle,
       maxScore: Number(selectedAssignmentRow.rubricMaxScore),
-      criteria: normalizeArray<RubricCriterion>(
+      criteria: normalizeObjectArray<RubricCriterion>(
         selectedAssignmentRow.rubricCriteria,
       ),
-      errorCodes: normalizeArray<RubricErrorCode>(
+      errorCodes: normalizeObjectArray<RubricErrorCode>(
         selectedAssignmentRow.rubricErrorCodes,
       ),
     };
@@ -331,16 +340,29 @@ export async function getTeacherReportsData(
             .where(inArray(grades.submissionId, submissionIds))
         : [];
 
-    const mappedGrades: ReportGradeInput[] = gradeRows.map((row) => ({
-      submissionId: row.submissionId,
-      graderType: row.graderType as GraderType,
-      totalScore: Number(row.totalScore),
-      maxScore: Number(row.maxScore),
-      criteriaScores: normalizeArray<CriterionScore>(row.criteriaScores),
-      inlineAnnotations: normalizeArray<InlineAnnotation>(row.inlineAnnotations),
-      isReleased: Boolean(row.isReleased),
-      releasedAt: toIsoString(row.releasedAt),
-    }));
+    const mappedGrades: ReportGradeInput[] = gradeRows.flatMap((row) => {
+      const totalScore = Number(row.totalScore);
+      const maxScore = Number(row.maxScore);
+      if (!Number.isFinite(totalScore) || !Number.isFinite(maxScore) || maxScore <= 0) {
+        return [];
+      }
+      return [
+        {
+          submissionId: row.submissionId,
+          graderType: row.graderType as GraderType,
+          totalScore,
+          maxScore,
+          criteriaScores: normalizeObjectArray<CriterionScore>(
+            row.criteriaScores,
+          ),
+          inlineAnnotations: normalizeObjectArray<InlineAnnotation>(
+            row.inlineAnnotations,
+          ),
+          isReleased: Boolean(row.isReleased),
+          releasedAt: toIsoString(row.releasedAt),
+        },
+      ];
+    });
 
     const report = buildClassAssignmentReport({
       classInfo: selectedClass,

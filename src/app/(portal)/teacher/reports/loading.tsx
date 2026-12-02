@@ -11,6 +11,7 @@ export default function TeacherReportsLoading() {
       data-testid="teacher-reports-loading"
       className="space-y-6"
     >
+      <span className="sr-only">Đang tải báo cáo...</span>
       <section className="rounded-2xl border border-border bg-surface p-6 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-3">

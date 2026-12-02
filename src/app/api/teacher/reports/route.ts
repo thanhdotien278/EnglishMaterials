@@ -3,15 +3,17 @@ import { listClassesForUser } from '@/lib/classes/queries';
 import {
   buildReportCsvFilename,
   generateReportCsv,
+  toClientTeacherReportsPayload,
 } from '@/lib/grading/analytics';
 import { getTeacherReportsData } from '@/lib/grading/reports-service';
 import { normalizeLocale } from '@/lib/i18n/messages';
 import { normalizeRole } from '@/lib/navigation';
 import {
+  canAccessClass,
+  ForbiddenError,
   isAuthError,
   NO_STORE_HEADERS,
   requireRole,
-  requireTeacherForClass,
   toAuthErrorResponse,
 } from '@/lib/rbac';
 
@@ -38,7 +40,9 @@ export async function GET(request: Request) {
       );
     }
 
-    const locale = normalizeLocale(searchParams.get('locale')?.trim());
+    const locale = normalizeLocale(
+      searchParams.get('locale')?.trim().toLowerCase(),
+    );
 
     const classResult = await listClassesForUser({
       id: session.user.id,
@@ -52,9 +56,13 @@ export async function GET(request: Request) {
     }
 
     if (classId) {
-      await requireTeacherForClass(classId, {
+      const allowed = await canAccessClass(session.user, classId, {
+        mode: 'manage',
         assignedClassIds: classResult.classes.map((item) => item.id),
       });
+      if (!allowed) {
+        throw new ForbiddenError();
+      }
     }
 
     const result = await getTeacherReportsData(
@@ -119,7 +127,9 @@ export async function GET(request: Request) {
       });
     }
 
-    return NextResponse.json(result.data, { headers: NO_STORE_HEADERS });
+    return NextResponse.json(toClientTeacherReportsPayload(result.data), {
+      headers: NO_STORE_HEADERS,
+    });
   } catch (error) {
     if (isAuthError(error)) {
       return toAuthErrorResponse(error);
