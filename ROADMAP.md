@@ -25,10 +25,10 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 - [x] Criterion-level rubric breakdown, `AnnotatedEssayViewer` inline error highlights, model rewrites (strictly gated by `is_released = true`), and `@media print` PDF export
 - [x] Multi-attempt revision loop (`Attempt 2+`) with score progression comparison
 
-### Epic 4: Teacher Grading Workspace & Class Reports *(Planned)*
-- Centralized `/teacher/grading` queue with status and integrity flag filters
-- Two-column split-view grading workspace (`InlineAnnotator`, rubric scoring, draft save, single/batch release)
-- Class analytics at `/teacher/reports` (score distribution, completion rate, common mistakes, UTF-8 CSV export)
+### Epic 4: Teacher Grading Workspace & Class Reports *(Completed in `v0.3.0`)*
+- [x] Assignment creation/management and centralized `/teacher/grading` queue with status and integrity flag filters
+- [x] Two-column split-view grading workspace (`/teacher/grading/[submissionId]`) with `InlineAnnotator`, rubric scoring, draft save, and single/batch release
+- [x] Class analytics at `/teacher/reports` (score distribution, completion rate, first-attempt leaderboard, common mistakes, and UTF-8 CSV export)
 
 ---
 

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Assignment Management & Teacher Grading Queue (Story 4.1):** Added `/teacher/grading`, assignment creation/update APIs (`/api/teacher/assignments`, `/api/teacher/assignments/[assignmentId]`), and centralized queue filtering (`/api/teacher/grading`) by class, assignment, status, and integrity flags (`#21`).
+- **Split-View Grading Workspace, InlineAnnotator & Batch Release (Story 4.2):** Added `/teacher/grading/[submissionId]` split-view workspace with interactive `InlineAnnotator` highlight/comment/suggestion editing, criterion-level rubric scoring, AI pre-grade fallback, `PUT /api/teacher/grading/[submissionId]` draft save or publish, next-ungraded navigation, and `POST /api/teacher/grading/batch-release` (`#21`).
+- **Class Reports, First-Attempt Leaderboard & CSV Export (Story 4.3):** Added `/teacher/reports` and `/api/teacher/reports` with completion rates, score distribution buckets, criterion averages, `Attempt 1` leaderboard, common inline error analytics, and formula-injection-safe UTF-8 BOM CSV export (`#21`).
+
+### Fixed
+- Resolved code review findings across Stories 4.1–4.3 for RBAC class scoping, report analytics edge cases, grading queue validation, and UI/accessibility tests (`#21`).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
