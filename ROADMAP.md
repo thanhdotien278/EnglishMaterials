@@ -11,7 +11,8 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 - Searchable Course Hub (`/courses`) and idempotent PostgreSQL seeding
 - Open starter improvements:
   - [#2](https://github.com/thanhdotien278/EnglishMaterials/issues/2) — Add demo accounts option to database seed script (`good first issue`)
-  - [#3](https://github.com/thanhdotien278/EnglishMaterials/issues/3) — Add i18n dictionary parity test for Vietnamese and English keys (`good first issue`)
+  - [#23](https://github.com/thanhdotien278/EnglishMaterials/issues/23) — Add bilingual custom 404 Not Found page (`good first issue`)
+  - [#24](https://github.com/thanhdotien278/EnglishMaterials/issues/24) — Replace `/teacher` placeholder with quick-action overview cards (`good first issue`)
 
 ### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(In Progress — Stories 2.1 & 2.2 shipped in `v0.2.0`)*
 - [x] Admin/teacher class management (`/teacher/classes`), Join Code rotation, and per-class `class_teachers` assignments
