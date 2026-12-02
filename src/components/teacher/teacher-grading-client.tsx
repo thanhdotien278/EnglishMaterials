@@ -14,11 +14,13 @@ import {
   LockOpen,
   Plus,
   RotateCcw,
+  Send,
   ShieldAlert,
   Sparkles,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import {
@@ -49,6 +51,10 @@ import {
   type TeacherAssignmentItem,
   type TeacherRubricOption,
 } from '@/lib/grading/queue';
+import {
+  mapGradingWorkspaceErrorToMessageKey,
+  type BatchReleaseResponseData,
+} from '@/lib/grading/workspace';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { cn } from '@/lib/utils';
 
@@ -197,6 +203,7 @@ export function TeacherGradingClient({
   initialFilters,
 }: TeacherGradingClientProps) {
   const { locale, t } = useLanguage();
+  const router = useRouter();
 
   const [assignmentsList, setAssignmentsList] = useState<
     TeacherAssignmentItem[]
@@ -206,9 +213,13 @@ export function TeacherGradingClient({
     setAssignmentsList(sortAssignments(initialAssignments));
   }, [initialAssignments]);
 
-  const [submissionsList] = useState<GradingQueueItem[]>(() =>
-    sortGradingQueue(initialSubmissions),
+  const [submissionsList, setSubmissionsList] = useState<GradingQueueItem[]>(
+    () => sortGradingQueue(initialSubmissions),
   );
+
+  useEffect(() => {
+    setSubmissionsList(sortGradingQueue(initialSubmissions));
+  }, [initialSubmissions]);
 
   const [classFilter, setClassFilter] = useState<string>(
     initialFilters?.classId || 'all',
@@ -253,6 +264,8 @@ export function TeacherGradingClient({
   const [togglingAssignmentId, setTogglingAssignmentId] = useState<
     string | null
   >(null);
+  const [confirmBatchRelease, setConfirmBatchRelease] = useState(false);
+  const [isBatchReleasing, setIsBatchReleasing] = useState(false);
   const [toast, setToast] = useState<{
     variant: 'success' | 'error';
     message: string;
@@ -299,8 +312,47 @@ export function TeacherGradingClient({
     statusFilter !== 'all' ||
     flaggedOnly;
 
+  const effectiveBatchClassId =
+    classFilter !== 'all'
+      ? classFilter
+      : initialClasses.length === 1
+        ? initialClasses[0]?.id
+        : undefined;
+  const effectiveBatchAssignmentId =
+    assignmentFilter !== 'all' ? assignmentFilter : undefined;
+  const hasBatchReleaseScope = Boolean(
+    effectiveBatchClassId || effectiveBatchAssignmentId,
+  );
+
+  const batchReleaseCandidatesCount = useMemo(() => {
+    if (!hasBatchReleaseScope) {
+      return 0;
+    }
+    return submissionsList.filter((item) => {
+      if (item.status !== 'teacher_reviewed') {
+        return false;
+      }
+      if (effectiveBatchClassId && item.classId !== effectiveBatchClassId) {
+        return false;
+      }
+      if (
+        effectiveBatchAssignmentId &&
+        item.assignmentId !== effectiveBatchAssignmentId
+      ) {
+        return false;
+      }
+      return true;
+    }).length;
+  }, [
+    submissionsList,
+    hasBatchReleaseScope,
+    effectiveBatchClassId,
+    effectiveBatchAssignmentId,
+  ]);
+
   function handleClassFilterChange(nextClassId: string) {
     setClassFilter(nextClassId);
+    setConfirmBatchRelease(false);
     if (nextClassId !== 'all' && assignmentFilter !== 'all') {
       const selectedAssignment = assignmentsList.find(
         (item) => item.id === assignmentFilter,
@@ -316,6 +368,7 @@ export function TeacherGradingClient({
     setAssignmentFilter('all');
     setStatusFilter('all');
     setFlaggedOnly(false);
+    setConfirmBatchRelease(false);
   }
 
   function openCreateDialog() {
@@ -525,6 +578,74 @@ export function TeacherGradingClient({
           ? t('grading.toastOpened')
           : t('grading.toastClosed'),
     });
+  }
+
+  async function handleBatchRelease() {
+    if (!hasBatchReleaseScope || batchReleaseCandidatesCount === 0 || isBatchReleasing) {
+      return;
+    }
+
+    setIsBatchReleasing(true);
+    try {
+      const response = await fetch('/api/teacher/grading/batch-release', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          classId: effectiveBatchClassId,
+          assignmentId: effectiveBatchAssignmentId,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | BatchReleaseResponseData
+        | { error?: string }
+        | null;
+
+      if (!response.ok || !payload || !('releasedSubmissionIds' in payload)) {
+        const errorCode =
+          payload && 'error' in payload ? payload.error : undefined;
+        setToast({
+          variant: 'error',
+          message: t(mapGradingWorkspaceErrorToMessageKey(errorCode)),
+        });
+        return;
+      }
+
+      const releasedSet = new Set(payload.releasedSubmissionIds);
+      if (releasedSet.size > 0) {
+        setSubmissionsList((prev) =>
+          sortGradingQueue(
+            prev.map((item) =>
+              releasedSet.has(item.submissionId)
+                ? { ...item, status: 'released' }
+                : item,
+            ),
+          ),
+        );
+      }
+
+      setConfirmBatchRelease(false);
+      setToast({
+        variant: payload.releasedCount > 0 ? 'success' : 'error',
+        message:
+          payload.releasedCount > 0
+            ? t('grading.batchReleaseSuccess').replace(
+                '{count}',
+                String(payload.releasedCount),
+              )
+            : t('grading.batchReleaseEmpty'),
+      });
+      if (payload.releasedCount > 0) {
+        router.refresh();
+      }
+    } catch {
+      setToast({
+        variant: 'error',
+        message: t('grading.error.generic'),
+      });
+    } finally {
+      setIsBatchReleasing(false);
+    }
   }
 
   return (
@@ -814,6 +935,7 @@ export function TeacherGradingClient({
                             onClick={() => {
                               setClassFilter(assignment.classId);
                               setAssignmentFilter(assignment.id);
+                              setConfirmBatchRelease(false);
                             }}
                             data-testid={`filter-assignment-${assignment.id}`}
                           >
@@ -895,19 +1017,80 @@ export function TeacherGradingClient({
                   {t('grading.queueSubtitle')}
                 </p>
               </div>
-              {hasActiveFilters ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={handleResetFilters}
-                  data-testid="reset-queue-filters"
-                  className="gap-1.5"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{t('grading.resetFilters')}</span>
-                </Button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {!confirmBatchRelease ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={
+                      !hasBatchReleaseScope ||
+                      batchReleaseCandidatesCount === 0 ||
+                      isBatchReleasing
+                    }
+                    onClick={() => setConfirmBatchRelease(true)}
+                    data-testid="batch-release-button"
+                    title={
+                      !hasBatchReleaseScope
+                        ? t('grading.batchReleaseSelectScope')
+                        : undefined
+                    }
+                    className="gap-1.5"
+                  >
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {t('grading.batchReleaseButton')} ({batchReleaseCandidatesCount})
+                    </span>
+                  </Button>
+                ) : (
+                  <div
+                    data-testid="batch-release-confirm-bar"
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/35 bg-primary/5 px-3 py-1.5"
+                  >
+                    <span className="text-xs font-semibold text-foreground">
+                      {t('grading.batchReleaseConfirmPrompt').replace(
+                        '{count}',
+                        String(batchReleaseCandidatesCount),
+                      )}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isBatchReleasing}
+                      onClick={handleBatchRelease}
+                      data-testid="batch-release-confirm-button"
+                    >
+                      {isBatchReleasing
+                        ? t('grading.saving')
+                        : t('grading.batchReleaseConfirmAction')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isBatchReleasing}
+                      onClick={() => setConfirmBatchRelease(false)}
+                      data-testid="batch-release-cancel-button"
+                    >
+                      {t('grading.cancel')}
+                    </Button>
+                  </div>
+                )}
+
+                {hasActiveFilters ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={handleResetFilters}
+                    data-testid="reset-queue-filters"
+                    className="gap-1.5"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t('grading.resetFilters')}</span>
+                  </Button>
+                ) : null}
+              </div>
             </div>
 
             <div className="grid gap-3 rounded-xl border border-border bg-surface-subtle/50 p-3.5 md:grid-cols-2 lg:grid-cols-3">
@@ -939,7 +1122,10 @@ export function TeacherGradingClient({
                 <select
                   id="queue-assignment-filter"
                   value={assignmentFilter}
-                  onChange={(event) => setAssignmentFilter(event.target.value)}
+                  onChange={(event) => {
+                    setAssignmentFilter(event.target.value);
+                    setConfirmBatchRelease(false);
+                  }}
                   className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <option value="all">

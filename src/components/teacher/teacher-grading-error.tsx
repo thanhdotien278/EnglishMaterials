@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useLanguage } from '@/components/providers/language-provider';
 import { StateFeedback } from '@/components/ui/state-feedback';
 
@@ -23,6 +24,28 @@ export function TeacherGradingError() {
         kind="error"
         title={t('grading.dbErrorTitle')}
         description={t('grading.dbErrorDesc')}
+      />
+    </div>
+  );
+}
+
+export function TeacherGradingNotFound() {
+  const { t } = useLanguage();
+
+  return (
+    <div className="mx-auto max-w-3xl py-6" data-testid="teacher-grading-not-found">
+      <StateFeedback
+        kind="empty"
+        title={t('grading.workspace.notFoundTitle')}
+        description={t('grading.workspace.notFoundDesc')}
+        action={
+          <Link
+            href="/teacher/grading"
+            className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-surface px-4 text-sm font-semibold text-foreground hover:bg-surface-subtle"
+          >
+            {t('grading.workspace.backToQueue')}
+          </Link>
+        }
       />
     </div>
   );
