@@ -2,6 +2,7 @@
 
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
   CheckSquare,
   ChevronLeft,
@@ -32,6 +33,7 @@ import { cn } from '@/lib/utils';
 const ICONS: Record<NavIconName, LucideIcon> = {
   home: Home,
   book: BookOpen,
+  bookMarked: BookMarked,
   clipboard: ClipboardList,
   pen: PenTool,
   users: Users,

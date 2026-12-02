@@ -5,6 +5,7 @@ export type UserRole = 'guest' | 'student' | 'teacher' | 'admin';
 export type NavIconName =
   | 'home'
   | 'book'
+  | 'bookMarked'
   | 'clipboard'
   | 'pen'
   | 'users'
@@ -34,6 +35,12 @@ const PUBLIC_GROUP: NavGroup = {
   items: [
     { id: 'home', href: '/', labelKey: 'nav.home', icon: 'home' },
     { id: 'courses', href: '/courses', labelKey: 'nav.courses', icon: 'book' },
+    {
+      id: 'writing-guides',
+      href: '/writing/guides',
+      labelKey: 'nav.writingGuides',
+      icon: 'bookMarked',
+    },
   ],
 };
 
@@ -132,6 +139,7 @@ export function getNavGroupsForRole(role: unknown): NavGroup[] {
 
 const ROUTE_BREADCRUMBS: Array<{ prefix: string; labelKey: MessageKey }> = [
   { prefix: '/courses', labelKey: 'nav.courses' },
+  { prefix: '/writing/guides', labelKey: 'nav.writingGuides' },
   { prefix: '/my-results', labelKey: 'nav.myResults' },
   { prefix: '/writing/practice', labelKey: 'nav.writingPractice' },
   { prefix: '/teacher/classes', labelKey: 'nav.teacherClasses' },
