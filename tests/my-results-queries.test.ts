@@ -591,6 +591,8 @@ describe('Student results server queries & anti-IDOR / is_released security', ()
       courseTitleEn: 'CK1',
       rubricTitle: 'Academic Paragraph Rubric',
       rubricMaxScore: 10,
+      scoreDelta: null,
+      previousAttemptNo: null,
     };
 
     const pendingSummary = computeStudentResultsSummary([

@@ -54,6 +54,7 @@ vi.mock('next/navigation', () => ({
   redirect: (url: string) => mockRedirect(url),
   notFound: () => mockNotFound(),
   usePathname: () => '/my-results',
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 
 vi.mock('next/link', () => ({
@@ -127,6 +128,8 @@ function makeSampleListItems(): StudentResultListItem[] {
         releasedAt: '2026-12-01T09:00:00.000Z',
         annotationCount: 2,
       },
+      scoreDelta: null,
+      previousAttemptNo: null,
     },
     {
       submissionId: 'sub-2',
@@ -148,6 +151,8 @@ function makeSampleListItems(): StudentResultListItem[] {
       rubricTitle: 'VSTEP Writing Task 1 Rubric (Letter / Email)',
       rubricMaxScore: 10,
       grade: null,
+      scoreDelta: null,
+      previousAttemptNo: null,
     },
   ];
 }
@@ -159,6 +164,7 @@ function makeReleasedDetail(
     submissionId: 'sub-1',
     assignmentId: 'asg-1',
     assignmentTitle: 'CK1 Paragraph 1 — Benefits of Reading',
+    assignmentStatus: 'open',
     moduleType: 'paragraph',
     attemptNo: 1,
     allowRevision: true,
@@ -243,6 +249,23 @@ function makeReleasedDetail(
       overallFeedback: 'Ý tưởng tốt, bố cục rõ ràng. Chú ý chia động từ số ít.',
       releasedAt: '2026-12-01T09:00:00.000Z',
     },
+    attempts: [
+      {
+        submissionId: 'sub-1',
+        attemptNo: 1,
+        submissionStatus: 'released',
+        resultStatus: 'released',
+        submittedAt: '2026-11-28T08:00:00.000Z',
+        totalScore: 8.25,
+        maxScore: 10,
+        releasedAt: '2026-12-01T09:00:00.000Z',
+      },
+    ],
+    latestAttemptNo: 1,
+    hasPendingAttempt: false,
+    canSubmitRevision: true,
+    previousReleasedAttempt: null,
+    progression: null,
     ...overrides,
   };
 }

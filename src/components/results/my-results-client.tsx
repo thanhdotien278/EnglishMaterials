@@ -9,8 +9,11 @@ import {
   Clock,
   FileText,
   Filter,
+  Minus,
   Search,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -27,10 +30,15 @@ import type {
   StudentResultsSummary,
   StudentResultStatus,
 } from '@/lib/results/queries';
+import {
+  formatScoreDelta,
+  getDeltaDirection,
+} from '@/lib/results/revisions';
 import { cn } from '@/lib/utils';
 import {
   formatResultDate,
   formatScoreValue,
+  getDeltaBadgeClasses,
   getModuleTypeLabel,
 } from './formatters';
 
@@ -388,12 +396,51 @@ export function MyResultsClient({
                             )}
                           >
                             {isReleased && item.grade ? (
-                              <p className="text-base font-bold text-primary">
-                                {formatScoreValue(item.grade.totalScore)}
-                                <span className="text-xs font-medium text-muted-foreground">
-                                  /{formatScoreValue(item.grade.maxScore)}
-                                </span>
-                              </p>
+                              <div className="flex flex-col items-end gap-1">
+                                <p className="text-base font-bold text-primary">
+                                  {formatScoreValue(item.grade.totalScore)}
+                                  <span className="text-xs font-medium text-muted-foreground">
+                                    /{formatScoreValue(item.grade.maxScore)}
+                                  </span>
+                                </p>
+                                {typeof item.scoreDelta === 'number' &&
+                                  Number.isFinite(item.scoreDelta) && (() => {
+                                    const dir = getDeltaDirection(item.scoreDelta);
+                                    const formatted = formatScoreDelta(item.scoreDelta);
+                                    const comparisonTitle = item.previousAttemptNo
+                                      ? `${t('results.progressionVsPrefix')} ${t('results.attemptTabPrefix')} #${item.previousAttemptNo}`
+                                      : t('results.progressionLabel');
+                                    return (
+                                      <span
+                                        data-testid={`result-score-delta-${item.submissionId}`}
+                                        title={comparisonTitle}
+                                        aria-label={`${t('results.progressionLabel')}: ${formatted}`}
+                                        className={cn(
+                                          'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] font-bold',
+                                          getDeltaBadgeClasses(dir),
+                                        )}
+                                      >
+                                        {dir === 'up' ? (
+                                          <TrendingUp
+                                            className="h-3 w-3"
+                                            aria-hidden="true"
+                                          />
+                                        ) : dir === 'down' ? (
+                                          <TrendingDown
+                                            className="h-3 w-3"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <Minus
+                                            className="h-3 w-3"
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                        <span>{formatted}</span>
+                                      </span>
+                                    );
+                                  })()}
+                              </div>
                             ) : (
                               <p className="text-xs font-semibold text-muted-foreground">
                                 {t('results.pendingScoreLabel')}

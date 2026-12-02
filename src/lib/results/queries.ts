@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   assignments,
@@ -9,6 +9,7 @@ import {
   rubrics,
   submissions,
   type AssignmentPromptConfig,
+  type AssignmentStatus,
   type CriterionScore,
   type GraderType,
   type InlineAnnotation,
@@ -19,6 +20,10 @@ import {
 } from '@/db/schema';
 import { MAX_RUBRIC_SCORE, roundScore } from '@/lib/grading/rubric';
 import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
+import {
+  computeAttemptProgression,
+  type AttemptProgression,
+} from './revisions';
 
 const RECENT_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const CANONICAL_MODULE_ORDER = [
@@ -59,6 +64,8 @@ export interface StudentResultListItem {
   rubricTitle: string;
   rubricMaxScore: number;
   grade: StudentReleasedGradeSummary | null;
+  scoreDelta: number | null;
+  previousAttemptNo: number | null;
 }
 
 export interface StudentResultsClassOption {
@@ -113,10 +120,30 @@ export interface StudentReleasedGradeDetail {
   releasedAt: string | null;
 }
 
+export interface StudentSubmissionAttemptSummary {
+  submissionId: string;
+  attemptNo: number;
+  submissionStatus: SubmissionStatus;
+  resultStatus: StudentResultStatus;
+  submittedAt: string | null;
+  totalScore: number | null;
+  maxScore: number | null;
+  releasedAt: string | null;
+}
+
+export interface PreviousReleasedAttemptSummary {
+  submissionId: string;
+  attemptNo: number;
+  totalScore: number;
+  maxScore: number;
+  releasedAt: string | null;
+}
+
 export interface StudentSubmissionDetail {
   submissionId: string;
   assignmentId: string;
   assignmentTitle: string;
+  assignmentStatus: AssignmentStatus;
   moduleType: string;
   attemptNo: number;
   allowRevision: boolean;
@@ -145,6 +172,12 @@ export interface StudentSubmissionDetail {
   rubricCriteria: RubricCriterion[];
   rubricErrorCodes: RubricErrorCode[];
   grade: StudentReleasedGradeDetail | null;
+  attempts: StudentSubmissionAttemptSummary[];
+  latestAttemptNo: number;
+  hasPendingAttempt: boolean;
+  canSubmitRevision: boolean;
+  previousReleasedAttempt: PreviousReleasedAttemptSummary | null;
+  progression: AttemptProgression | null;
 }
 
 export type StudentSubmissionDetailResult =
@@ -192,6 +225,7 @@ type RawListRow = {
 type RawDetailRow = RawListRow & {
   studentId: string;
   studentCodeInClass?: string | null;
+  assignmentStatus?: AssignmentStatus | null;
   allowRevision: boolean;
   maxAttempts: number;
   durationSec: number;
@@ -204,6 +238,19 @@ type RawDetailRow = RawListRow & {
   gradeCriteriaScores: CriterionScore[] | null;
   gradeModelRewrite: string | null;
   gradeOverallFeedback: string | null;
+};
+
+type RawSiblingAttemptRow = {
+  submissionId: string;
+  attemptNo: number;
+  submissionStatus: SubmissionStatus;
+  submittedAt: Date | string | null;
+  gradeId: string | null;
+  gradeIsReleased: boolean | null;
+  gradeTotalScore: number | string | null;
+  gradeMaxScore: number | string | null;
+  gradeCriteriaScores: CriterionScore[] | null;
+  gradeReleasedAt: Date | string | null;
 };
 
 function toNullableIsoString(value: Date | string | null | undefined): string | null {
@@ -636,8 +683,40 @@ export async function listStudentResults(
         rubricTitle: row.rubricTitle,
         rubricMaxScore,
         grade,
+        scoreDelta: null,
+        previousAttemptNo: null,
       };
     });
+
+    // Compute in-memory score deltas across released attempts of the same assignment (0 extra SQL queries).
+    const releasedByAssignment = new Map<string, StudentResultListItem[]>();
+    for (const item of items) {
+      if (item.resultStatus === 'released' && item.grade !== null) {
+        const list = releasedByAssignment.get(item.assignmentId);
+        if (list) {
+          list.push(item);
+        } else {
+          releasedByAssignment.set(item.assignmentId, [item]);
+        }
+      }
+    }
+    for (const group of releasedByAssignment.values()) {
+      if (group.length < 2) {
+        continue;
+      }
+      group.sort((a, b) => a.attemptNo - b.attemptNo);
+      for (let i = 1; i < group.length; i += 1) {
+        const prev = group[i - 1];
+        const cur = group[i];
+        if (prev.grade && cur.grade) {
+          cur.scoreDelta = roundScore(
+            cur.grade.totalScore - prev.grade.totalScore,
+            2,
+          );
+          cur.previousAttemptNo = prev.attemptNo;
+        }
+      }
+    }
 
     const summary = computeStudentResultsSummary(items, options.now);
     const classOptions = Array.from(classMap.values()).sort((a, b) =>
@@ -690,6 +769,7 @@ export async function getStudentSubmissionDetail(
         studentId: submissions.studentId,
         assignmentId: submissions.assignmentId,
         assignmentTitle: assignments.title,
+        assignmentStatus: assignments.status,
         moduleType: assignments.moduleType,
         allowRevision: assignments.allowRevision,
         maxAttempts: assignments.maxAttempts,
@@ -795,16 +875,157 @@ export async function getStudentSubmissionDetail(
         ? row.rubricErrorCodes
         : [...STANDARD_ERROR_CODES];
 
+    const siblingRows = (await db
+      .select({
+        submissionId: submissions.id,
+        attemptNo: submissions.attemptNo,
+        submissionStatus: submissions.status,
+        submittedAt: submissions.submittedAt,
+        gradeId: grades.id,
+        gradeIsReleased: grades.isReleased,
+        gradeTotalScore: grades.totalScore,
+        gradeMaxScore: grades.maxScore,
+        gradeCriteriaScores: grades.criteriaScores,
+        gradeReleasedAt: grades.releasedAt,
+      })
+      .from(submissions)
+      .leftJoin(
+        grades,
+        and(eq(grades.submissionId, submissions.id), eq(grades.isReleased, true)),
+      )
+      .where(
+        and(
+          eq(submissions.assignmentId, row.assignmentId),
+          eq(submissions.studentId, trimmedStudentId),
+          ne(submissions.status, 'draft'),
+        ),
+      )
+      .orderBy(asc(submissions.attemptNo))) as RawSiblingAttemptRow[];
+
+    const normalizedSiblings = siblingRows
+      .filter((sibling) => sibling && sibling.submissionStatus !== 'draft')
+      .map((sibling) => {
+        // Defensive double-barrier: never expose scores unless grade is explicitly released.
+        const released = Boolean(
+          sibling.gradeId && sibling.gradeIsReleased === true,
+        );
+        const totalScore = released
+          ? roundScore(toSafeNumber(sibling.gradeTotalScore, 0), 2)
+          : null;
+        const maxScore = released
+          ? roundScore(toSafeNumber(sibling.gradeMaxScore, rubricMaxScore), 2)
+          : null;
+        const releasedAt = released
+          ? toNullableIsoString(sibling.gradeReleasedAt)
+          : null;
+        return {
+          summary: {
+            submissionId: sibling.submissionId,
+            attemptNo: sibling.attemptNo,
+            submissionStatus: sibling.submissionStatus,
+            resultStatus: (released ? 'released' : 'pending') as StudentResultStatus,
+            submittedAt: toNullableIsoString(sibling.submittedAt),
+            totalScore,
+            maxScore,
+            releasedAt,
+          } satisfies StudentSubmissionAttemptSummary,
+          releasedGrade: released
+            ? {
+                totalScore: totalScore as number,
+                maxScore: maxScore as number,
+                criteriaScores: normalizeCriteriaScores(sibling.gradeCriteriaScores),
+                releasedAt,
+              }
+            : null,
+        };
+      })
+      .sort((a, b) => a.summary.attemptNo - b.summary.attemptNo);
+
+    if (!normalizedSiblings.some((s) => s.summary.submissionId === row.submissionId)) {
+      normalizedSiblings.push({
+        summary: {
+          submissionId: row.submissionId,
+          attemptNo: row.attemptNo,
+          submissionStatus: row.submissionStatus,
+          resultStatus: grade ? 'released' : 'pending',
+          submittedAt: toNullableIsoString(row.submittedAt),
+          totalScore: grade ? grade.totalScore : null,
+          maxScore: grade ? grade.maxScore : null,
+          releasedAt: grade ? grade.releasedAt : null,
+        },
+        releasedGrade: grade
+          ? {
+              totalScore: grade.totalScore,
+              maxScore: grade.maxScore,
+              criteriaScores: grade.criteriaScores,
+              releasedAt: grade.releasedAt,
+            }
+          : null,
+      });
+      normalizedSiblings.sort((a, b) => a.summary.attemptNo - b.summary.attemptNo);
+    }
+
+    const attempts = normalizedSiblings.map((item) => item.summary);
+    const latestAttemptNo = attempts.reduce(
+      (max, item) => Math.max(max, item.attemptNo),
+      row.attemptNo,
+    );
+    const hasPendingAttempt = attempts.some(
+      (item) => item.resultStatus !== 'released',
+    );
+    const allowRevision = Boolean(row.allowRevision);
+    const maxAttempts = Math.max(1, row.maxAttempts ?? 1);
+    const assignmentStatus: AssignmentStatus =
+      row.assignmentStatus === 'draft' ||
+      row.assignmentStatus === 'open' ||
+      row.assignmentStatus === 'closed'
+        ? row.assignmentStatus
+        : 'draft';
+
+    const canSubmitRevision =
+      allowRevision &&
+      assignmentStatus !== 'draft' &&
+      isGradeReleased &&
+      !hasPendingAttempt &&
+      latestAttemptNo < maxAttempts;
+
+    const priorReleasedEntry = grade
+      ? [...normalizedSiblings]
+          .reverse()
+          .find(
+            (item) =>
+              item.summary.attemptNo < row.attemptNo &&
+              item.releasedGrade !== null,
+          )
+      : undefined;
+
+    const previousReleasedAttempt: PreviousReleasedAttemptSummary | null =
+      priorReleasedEntry && priorReleasedEntry.releasedGrade
+        ? {
+            submissionId: priorReleasedEntry.summary.submissionId,
+            attemptNo: priorReleasedEntry.summary.attemptNo,
+            totalScore: priorReleasedEntry.releasedGrade.totalScore,
+            maxScore: priorReleasedEntry.releasedGrade.maxScore,
+            releasedAt: priorReleasedEntry.releasedGrade.releasedAt,
+          }
+        : null;
+
+    const progression =
+      grade && priorReleasedEntry?.releasedGrade
+        ? computeAttemptProgression(grade, priorReleasedEntry.releasedGrade)
+        : null;
+
     return {
       status: 'ok',
       detail: {
         submissionId: row.submissionId,
         assignmentId: row.assignmentId,
         assignmentTitle: row.assignmentTitle,
+        assignmentStatus,
         moduleType: row.moduleType,
         attemptNo: row.attemptNo,
-        allowRevision: Boolean(row.allowRevision),
-        maxAttempts: Math.max(1, row.maxAttempts ?? 1),
+        allowRevision,
+        maxAttempts,
         wordCount: row.wordCount,
         durationSec: row.durationSec,
         submissionStatus: row.submissionStatus,
@@ -835,6 +1056,12 @@ export async function getStudentSubmissionDetail(
           : [],
         rubricErrorCodes,
         grade,
+        attempts,
+        latestAttemptNo,
+        hasPendingAttempt,
+        canSubmitRevision,
+        previousReleasedAttempt,
+        progression,
       },
     };
   } catch (error) {

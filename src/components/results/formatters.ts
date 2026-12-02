@@ -1,4 +1,5 @@
 import type { Locale, MessageKey } from '@/lib/i18n/messages';
+import type { DeltaDirection } from '@/lib/results/revisions';
 
 const MODULE_LABEL_KEYS: Record<string, MessageKey> = {
   sentence: 'results.module.sentence',
@@ -48,5 +49,16 @@ export function formatResultDate(
     }).format(date);
   } catch {
     return isoString.slice(0, 10);
+  }
+}
+
+export function getDeltaBadgeClasses(direction: DeltaDirection): string {
+  switch (direction) {
+    case 'up':
+      return 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-200 print:border-emerald-500 print:bg-emerald-50 print:text-emerald-900';
+    case 'down':
+      return 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/70 dark:text-rose-200 print:border-rose-500 print:bg-rose-50 print:text-rose-900';
+    default:
+      return 'border-border bg-surface-subtle text-muted-foreground print:border-gray-400 print:bg-gray-100 print:text-gray-800';
   }
 }

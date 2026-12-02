@@ -6,30 +6,52 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  FileEdit,
   FileText,
   MessageSquareText,
+  Minus,
   Printer,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { AnnotatedEssayViewer } from '@/components/grading/annotated-essay-viewer';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Toast } from '@/components/ui/toast';
 import type { RubricCriterion } from '@/lib/grading/rubric';
 import type { StudentSubmissionDetail } from '@/lib/results/queries';
+import type { DeltaDirection } from '@/lib/results/revisions';
 import { cn } from '@/lib/utils';
+import { AttemptSwitcher } from './attempt-switcher';
 import {
   formatResultDate,
   formatScoreValue,
+  getDeltaBadgeClasses,
   getModuleTypeLabel,
 } from './formatters';
+import {
+  RevisionWorkspace,
+  type RevisionToastNotification,
+} from './revision-workspace';
 
 interface ResultDetailClientProps {
   detail: StudentSubmissionDetail;
   studentName: string;
   studentCode: string | null;
+}
+
+function DeltaDirectionIcon({ direction }: { direction: DeltaDirection }) {
+  if (direction === 'up') {
+    return <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />;
+  }
+  if (direction === 'down') {
+    return <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />;
+  }
+  return <Minus className="h-3.5 w-3.5" aria-hidden="true" />;
 }
 
 export function ResultDetailClient({
@@ -38,7 +60,12 @@ export function ResultDetailClient({
   studentCode,
 }: ResultDetailClientProps) {
   const { locale, t } = useLanguage();
+  const [isRevisionOpen, setIsRevisionOpen] = useState(false);
+  const [toast, setToast] = useState<RevisionToastNotification | null>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+
   const isReleased = detail.resultStatus === 'released' && detail.grade !== null;
+  const nextAttemptNo = detail.latestAttemptNo + 1;
   const courseTitle =
     locale === 'en' ? detail.courseTitleEn : detail.courseTitleVi;
   const submittedDate = formatResultDate(detail.submittedAt, locale);
@@ -76,18 +103,60 @@ export function ResultDetailClient({
           <span>{t('results.detailBack')}</span>
         </Link>
 
-        {isReleased && (
-          <Button
-            type="button"
-            variant="default"
-            onClick={handlePrint}
-            data-testid="print-result-button"
-          >
-            <Printer className="h-4 w-4" aria-hidden="true" />
-            <span>{t('results.detailPrintButton')}</span>
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {detail.canSubmitRevision && isReleased && detail.grade && (
+            <Button
+              type="button"
+              variant={isRevisionOpen ? 'outline' : 'secondary'}
+              onClick={() => setIsRevisionOpen((prev) => !prev)}
+              aria-expanded={isRevisionOpen}
+              data-testid="open-revision-button"
+            >
+              <FileEdit className="h-4 w-4" aria-hidden="true" />
+              <span>
+                {t('results.revisionOpenButton')} ({t('results.attemptTabPrefix')}{' '}
+                {nextAttemptNo})
+              </span>
+            </Button>
+          )}
+
+          {isReleased && (
+            <Button
+              type="button"
+              variant="default"
+              onClick={handlePrint}
+              data-testid="print-result-button"
+            >
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              <span>{t('results.detailPrintButton')}</span>
+            </Button>
+          )}
+        </div>
       </div>
+
+      {/* Attempt Switcher (only shown when student has >= 2 attempts) */}
+      <AttemptSwitcher
+        attempts={detail.attempts}
+        currentSubmissionId={detail.submissionId}
+        maxAttempts={detail.maxAttempts}
+      />
+
+      {/* Side-by-side Revision Workspace (print:hidden) */}
+      {isRevisionOpen && detail.canSubmitRevision && isReleased && detail.grade && (
+        <RevisionWorkspace
+          submissionId={detail.submissionId}
+          nextAttemptNo={nextAttemptNo}
+          maxAttempts={detail.maxAttempts}
+          originalText={detail.essayText}
+          originalTitle={detail.essayTitle}
+          annotations={detail.grade.inlineAnnotations}
+          errorCodes={detail.rubricErrorCodes}
+          overallFeedback={detail.grade.overallFeedback}
+          promptConfig={detail.promptConfig}
+          onClose={() => setIsRevisionOpen(false)}
+          onNotify={setToast}
+        />
+      )}
 
       {/* Report Header Card (also serves as clean Print Header) */}
       <section className="print-avoid-break rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6">
@@ -210,6 +279,26 @@ export function ResultDetailClient({
                   / {formatScoreValue(detail.grade.maxScore)}
                 </span>
               </p>
+              {detail.progression && detail.previousReleasedAttempt && (
+                <div className="mt-2 flex flex-col items-end gap-0.5">
+                  <span
+                    data-testid="total-score-delta"
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold',
+                      getDeltaBadgeClasses(detail.progression.direction),
+                    )}
+                  >
+                    <DeltaDirectionIcon direction={detail.progression.direction} />
+                    <span>{detail.progression.formattedTotalDelta}</span>
+                  </span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('results.progressionVsPrefix')}{' '}
+                    {t('results.attemptTabPrefix')} #
+                    {detail.previousReleasedAttempt.attemptNo} (
+                    {formatScoreValue(detail.previousReleasedAttempt.totalScore)})
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -321,6 +410,8 @@ export function ResultDetailClient({
                     : 0;
                   const pct = safeMax > 0 ? (safeScore / safeMax) * 100 : 0;
                   const meta = rubricCriteriaMap.get(criterion.key);
+                  const criterionDelta =
+                    detail.progression?.criteria[criterion.key];
 
                   return (
                     <div
@@ -342,13 +433,30 @@ export function ResultDetailClient({
                             </p>
                           )}
                         </div>
-                        <p className="text-sm font-bold text-primary">
-                          {formatScoreValue(safeScore)}
-                          <span className="font-normal text-muted-foreground">
-                            {' '}
-                            / {formatScoreValue(safeMax)}
-                          </span>
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {criterionDelta && (
+                            <span
+                              data-testid={`criterion-delta-${criterion.key}`}
+                              title={`${t('results.progressionPreviousScore')}: ${formatScoreValue(criterionDelta.previousScore)}`}
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-bold',
+                                getDeltaBadgeClasses(criterionDelta.direction),
+                              )}
+                            >
+                              <DeltaDirectionIcon
+                                direction={criterionDelta.direction}
+                              />
+                              <span>{criterionDelta.formattedDelta}</span>
+                            </span>
+                          )}
+                          <p className="text-sm font-bold text-primary">
+                            {formatScoreValue(safeScore)}
+                            <span className="font-normal text-muted-foreground">
+                              {' '}
+                              / {formatScoreValue(safeMax)}
+                            </span>
+                          </p>
+                        </div>
                       </div>
 
                       <div
@@ -450,6 +558,16 @@ export function ResultDetailClient({
             </section>
           </div>
         </div>
+      )}
+
+      {toast && (
+        <Toast
+          variant={toast.variant}
+          message={toast.message}
+          onDismiss={dismissToast}
+          dismissLabel={t('results.revisionDismissToast')}
+          testId="revision-toast"
+        />
       )}
     </div>
   );
