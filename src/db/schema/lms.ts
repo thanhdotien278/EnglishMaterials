@@ -83,10 +83,16 @@ export interface AssignmentPromptConfig {
   metadata?: Record<string, unknown>;
 }
 
+export interface SubmissionPracticeState {
+  activeStepIndex: number;
+  stepElapsedSec: Record<string, number>;
+}
+
 export interface SubmissionContent {
   text?: string;
   title?: string;
   sections?: Record<string, string>;
+  practiceState?: SubmissionPracticeState;
 }
 
 export interface SubmissionPasteEvent {

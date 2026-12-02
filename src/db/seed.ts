@@ -6,6 +6,7 @@ import * as schema from '@/db/schema';
 import { courses, rubrics } from '@/db/schema';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 import { CANONICAL_RUBRICS } from '@/lib/grading/rubrics-catalog';
+import { seedPracticeAssignments } from '@/lib/writing/practice-service';
 
 export async function seedCourses(
   db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
@@ -123,8 +124,9 @@ async function runCli() {
 
   try {
     const { coursesCount, rubricsCount } = await seedDatabase(db);
+    const practiceCount = await seedPracticeAssignments(db);
     console.log(
-      `Seeded ${coursesCount} canonical courses and ${rubricsCount} canonical rubrics (idempotent).`,
+      `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, and ${practiceCount} timed practice templates (idempotent).`,
     );
   } catch (error) {
     console.error('Failed to seed database:', error);
