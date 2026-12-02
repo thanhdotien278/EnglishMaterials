@@ -1,44 +1,104 @@
+<div align="center">
+
 # EnglishMaterials
 
+**Self-hosted English Learning, Assessment & Writing Platform**
+
 [![CI](https://github.com/thanhdotien278/EnglishMaterials/actions/workflows/ci.yml/badge.svg)](https://github.com/thanhdotien278/EnglishMaterials/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/thanhdotien278/EnglishMaterials?color=6d28d9)](https://github.com/thanhdotien278/EnglishMaterials/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Next.js 16](https://img.shields.io/badge/Next.js-16-black)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)
+![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 
-Self-hosted English Learning, Assessment & AI Writing Platform built with **Next.js (App Router)**, **PostgreSQL**, **Drizzle ORM**, and **Better Auth**.
+A unified bilingual (**Vietnamese** default / **English**) web platform with persistent **Light & Dark** themes — built with **Next.js (App Router)**, **PostgreSQL**, **Drizzle ORM**, and **Better Auth**.
 
-EnglishMaterials consolidates fragmented course resources, role-based portals, student results tracking, and writing assessment workflows into a unified bilingual (**Vietnamese** default / **English**) web application with persistent **Light** and **Dark** themes.
+[Features](#-whats-in-v020) · [Quick Start](#-quick-start) · [Legacy Importer](#-legacy-results-importer) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+
+<br />
+
+<img src="docs/screenshots/course-hub-light.png" alt="EnglishMaterials Course Hub in Light Mode" width="100%" />
+
+</div>
 
 ---
 
-## Overview
+## Interface Preview
 
-Many academic English programs rely on disconnected static pages, shared static passwords, and ad-hoc grading spreadsheets. EnglishMaterials replaces those fragmented workflows with a single self-hosted web platform featuring:
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/results-detail.png" alt="Student Results Portal & Score Progression" width="100%" />
+      <br />
+      <strong>Student Results &amp; Revision Progression</strong><br />
+      <sub>Multi-attempt history (Attempt 1 → Attempt 2+ with score deltas) &amp; print-ready PDF</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/annotated-essay.png" alt="AnnotatedEssayViewer Inline Error Highlights" width="100%" />
+      <br />
+      <strong>Inline Error Annotations &amp; Model Rewrite</strong><br />
+      <sub>Interactive color-coded error tags (<code>VOC</code>, <code>COH</code>, <code>REG</code>, <code>GR</code>...) &amp; rubric breakdown</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/teacher-classes.png" alt="Teacher & Admin Class Management" width="100%" />
+      <br />
+      <strong>Class Management &amp; Join Codes</strong><br />
+      <sub>Multi-teacher assignments, rotatable Join Codes &amp; per-class AI daily quotas</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/course-hub-dark.png" alt="Course Hub in Dark Mode" width="100%" />
+      <br />
+      <strong>Persistent Dark Mode &amp; Bilingual UI</strong><br />
+      <sub>Instant <code>VI / EN</code> switching and accessible academic purple-gold theme</sub>
+    </td>
+  </tr>
+</table>
 
-- **Server-side RBAC & personal authentication** (`guest`, `student`, `teacher`, `admin`)
-- **Bilingual academic UI** (`VI` / `EN`) with instant switching while keeping English learning content in English
+---
+
+## Why EnglishMaterials?
+
+Many academic English programs rely on disconnected static pages, shared class passwords, and ad-hoc grading spreadsheets. **EnglishMaterials** consolidates those workflows into one self-hosted platform:
+
+- **Personal accounts & server-side RBAC** across `guest`, `student`, `teacher`, and `admin` roles
+- **Bilingual academic interface** (`VI` / `EN`) with instant switching while keeping English learning materials in English
 - **Portable PostgreSQL data layer** via Drizzle ORM (runs locally on Docker Compose PostgreSQL 16 and scales cleanly to managed PostgreSQL)
 
-## Current Status (`v0.1.0`)
+---
 
-The initial open-source release delivers the **Epic 1 foundation**:
+## What's in `v0.2.0`
 
-- **Unified Role-Aware App Shell** — Responsive sidebar, mobile drawer, sticky topbar, instant `VI / EN` switcher, and persistent `Light / Dark` mode.
-- **Personal Authentication & Profile Management** — Google OAuth, Email + Password, and Username + Password authentication powered by Better Auth, plus `/profile` management and forced password rotation (`must_change_password`).
-- **Server-Side RBAC & Route Guards** — Protected layouts and API routes for `student`, `teacher`, and `admin` roles with `Cache-Control: no-store` enforcement.
-- **Course Hub (`/courses`) & Idempotent Seed** — Searchable, filterable catalog across 6 canonical programs (`ck1`, `ch`, `life-pre`, `ielts`, `writing`, `speaking`) backed by idempotent PostgreSQL seeding (`npm run db:seed`), gating private external links from unauthenticated guests.
+### Epic 1 — App Shell, Auth, RBAC & Course Hub
+- **Unified Role-Aware App Shell** — Collapsible desktop sidebar, mobile drawer, sticky topbar, instant `VI / EN` switcher, and persistent `Light / Dark` themes.
+- **Personal Authentication & Profile** — Email + Password, Username + Password, and optional Google OAuth powered by Better Auth, plus `/profile` management and forced password rotation (`must_change_password`).
+- **Server-Side RBAC & Route Guards** — Protected layouts and API routes with origin validation and `Cache-Control: no-store` on private responses.
+- **Course Hub (`/courses`) & Idempotent Seed** — Searchable, filterable catalog across 6 canonical programmes (`ck1`, `ch`, `life-pre`, `ielts`, `writing`, `speaking`), gating private links from unauthenticated guests.
 
-See [ROADMAP.md](ROADMAP.md) for upcoming phases (Class Management & CSV Roster Import, Student Results & Inline Error Annotations, Teacher Split-View Grading, and Server-Side AI Writing Assessment).
+### Epic 2 — Class Management & Student Self-Enrollment
+- **Classes & Multi-Teacher Assignments (`/teacher/classes`)** — Create and manage classes per course, configure per-class AI daily quotas, rotate Join Codes, and assign multiple teachers with strict RBAC scoping.
+- **Student Self-Enrollment (`/profile`)** — Students join active classes using a Join Code and student code (`class_enrollments`).
+
+### Epic 3 — Grading Data Layer, Student Results Portal & Revision Loop
+- **Canonical Grading Schema & Rubrics** — PostgreSQL tables for `rubrics`, `assignments`, `submissions`, and `grades` with 4 seeded canonical rubrics (`sentence`, `paragraph`, `vstep_task1`, `essay`) and strict Zod payload validation.
+- **Legacy HTML Result Importer (`npm run legacy:import`)** — Deterministic parser and idempotent CLI importer to migrate historical static marking HTML reports into PostgreSQL.
+- **Student Results Portal (`/my-results` & `/my-results/[submissionId]`)** — Filterable results list, criterion-level rubric breakdown, interactive **`AnnotatedEssayViewer`** with keyboard-accessible inline error highlights, teacher overall feedback, model rewrite (strictly gated by `is_released = true`), and clean `@media print` PDF export.
+- **Revision Loop (`Attempt 2+`)** — Students can submit revised drafts when enabled on an assignment and compare score progression across attempts (`+delta` badges per criterion and total score).
+
+See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import, Teacher Split-View Grading Workspace, Class Analytics Reports, and Server-Side AI Writing Assessment).
 
 ---
 
 ## Tech Stack
 
-- **Framework:** Next.js 16 (App Router, React 19, TypeScript)
-- **Styling:** Tailwind CSS 4, `lucide-react`, `next-themes`
-- **Database & ORM:** PostgreSQL 16 (Docker Compose), Drizzle ORM, `pg`
-- **Authentication:** Better Auth (Drizzle adapter, `emailAndPassword`, `username` plugin, Google OAuth)
-- **Validation & Testing:** Zod 4, Vitest, Testing Library, JSDOM
+| Layer | Technologies |
+|---|---|
+| **Framework** | Next.js 16 (App Router, Turbopack), React 19, TypeScript 5.9 |
+| **Styling & UI** | Tailwind CSS 4, `lucide-react`, `next-themes`, `class-variance-authority` |
+| **Database & ORM** | PostgreSQL 16 (Docker Compose), Drizzle ORM, `pg` |
+| **Authentication** | Better Auth (Drizzle adapter, `emailAndPassword`, `username` plugin, Google OAuth) |
+| **Validation & Testing** | Zod 4, Vitest, Testing Library, JSDOM |
 
 ---
 
@@ -67,7 +127,7 @@ See [ROADMAP.md](ROADMAP.md) for upcoming phases (Class Management & CSV Roster 
 
    Update `BETTER_AUTH_SECRET` in `.env` with a secure random 32+ character string.
 
-3. **Start PostgreSQL and apply migrations:**
+3. **Start PostgreSQL, apply migrations, and seed canonical data:**
 
    ```bash
    docker compose up -d
@@ -82,6 +142,17 @@ See [ROADMAP.md](ROADMAP.md) for upcoming phases (Class Management & CSV Roster 
    ```
 
    Open [http://localhost:3500](http://localhost:3500).
+
+---
+
+## Legacy Results Importer
+
+Migrate historical static HTML marking reports into the PostgreSQL grading schema idempotently:
+
+```bash
+npm run legacy:import -- --dir ./path/to/legacy-html --dry-run
+npm run legacy:import -- --dir ./path/to/legacy-html
+```
 
 ---
 
@@ -121,20 +192,21 @@ npm run build
 Useful database scripts:
 
 ```bash
-npm run db:generate   # Generate Drizzle migrations after schema changes
-npm run db:migrate    # Apply pending migrations
-npm run db:seed       # Seed canonical courses idempotently
+npm run db:generate     # Generate Drizzle migrations after schema changes
+npm run db:migrate      # Apply pending migrations
+npm run db:seed         # Seed canonical courses and rubrics idempotently
+npm run legacy:import   # Import legacy static HTML grading reports
 ```
 
 ---
 
 ## Documentation & Community
 
-- [Roadmap](ROADMAP.md) — 3–6 month development plan and linked issues
+- [Roadmap](ROADMAP.md) — Development plan and linked issues
+- [Changelog](CHANGELOG.md) — Release history
 - [Contributing Guide](CONTRIBUTING.md) — Local setup, PR workflow, and coding standards
 - [Code of Conduct](CODE_OF_CONDUCT.md) — Community standards
 - [Security Policy](SECURITY.md) — Private vulnerability reporting process
-- [Changelog](CHANGELOG.md) — Release history
 - [GitHub Discussions](https://github.com/thanhdotien278/EnglishMaterials/discussions) — Questions, ideas, and community showcase
 - [GitHub Issues](https://github.com/thanhdotien278/EnglishMaterials/issues) — Bug reports, feature requests, and `good first issue` tasks
 

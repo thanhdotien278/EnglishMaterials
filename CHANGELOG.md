@@ -7,11 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **Class Management & Multi-Teacher Assignments (Story 2.1):** Added `classes` and `class_teachers` tables, RBAC-scoped teacher/admin management UI at `/teacher/classes`, Join Code generation and rotation, per-class AI daily quota settings, and teacher assignment APIs (`#18`).
+- **Student Self-Enrollment (Story 2.2):** Added `class_enrollments` schema and `/api/classes/join` endpoint enabling students to join active classes using a Join Code and student code from `/profile` (`#18`).
+- **Grading Schema & Canonical Rubrics (Story 3.1):** Added PostgreSQL schema for `rubrics`, `assignments`, `submissions`, and `grades`, idempotent seeding for 4 canonical rubrics (`sentence`, `paragraph`, `vstep_task1`, `essay`), and strict Zod grading/annotation validation (`#19`).
+- **Legacy HTML Results Importer (Story 3.2):** Added deterministic legacy HTML parser and idempotent CLI importer (`npm run legacy:import`) to migrate historical static marking reports into PostgreSQL (`#19`).
+- **Student Results Portal & AnnotatedEssayViewer (Story 3.3):** Added `/my-results` and `/my-results/[submissionId]` with filtering, criterion-level rubric breakdown, interactive keyboard-accessible `AnnotatedEssayViewer` inline error highlights, teacher feedback, model rewrites (gated by `is_released = true`), and `@media print` PDF stylesheet (`#19`).
+- **Revision Loop & Score Progression (Story 3.4):** Added multi-attempt revision submissions (`POST /api/my-results/[submissionId]/revisions`) for `Attempt 2+` with attempt history switching and score progression comparison deltas (`#19`).
+- **README Showcase:** Added desktop application screenshots (`docs/screenshots/`) covering Course Hub (Light/Dark), Student Results & Revision Progression, `AnnotatedEssayViewer`, and Teacher Class Management.
+
 ### Changed
-- **Course Hub & Seed Hardening (Story 1.4):** Extracted legacy course resources into `src/lib/courses/legacy-resources.ts`, wrapped `seedCourses` in a database transaction with symlink-safe CLI execution (`tsx` devDependency), and expanded test coverage for `/courses`, `/`, and course catalog queries.
+- **Course Hub & Seed Hardening (Story 1.4):** Extracted legacy course resources into `src/lib/courses/legacy-resources.ts`, wrapped `seedCourses` in a database transaction with symlink-safe CLI execution, and expanded test coverage for `/courses`, `/`, and course catalog queries (`#16`).
 
 ### Fixed
-- Removed local machine absolute path references from `docs/implementation-plan.md`.
+- Kept the sidebar expand button accessible in the sticky header when the desktop sidebar is collapsed (`#17`).
+- Removed local machine absolute path references from `docs/implementation-plan.md` (`#15`).
+- Resolved code review, i18n, accessibility, and security scan findings across Stories 2.1, 2.2, and 3.1–3.4.
 
 ## [0.1.0] - 2026-11-30
 

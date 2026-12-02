@@ -13,18 +13,17 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
   - [#2](https://github.com/thanhdotien278/EnglishMaterials/issues/2) — Add demo accounts option to database seed script (`good first issue`)
   - [#3](https://github.com/thanhdotien278/EnglishMaterials/issues/3) — Add i18n dictionary parity test for Vietnamese and English keys (`good first issue`)
 
-### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(Planned)*
-- Admin class management, Join Code rotation, and per-class `class_teachers` assignments
-- Student self-enrollment with Join Code + student code from `/profile`
-- Bulk CSV student roster import with initial credential sheet export
+### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(In Progress — Stories 2.1 & 2.2 shipped in `v0.2.0`)*
+- [x] Admin/teacher class management (`/teacher/classes`), Join Code rotation, and per-class `class_teachers` assignments
+- [x] Student self-enrollment with Join Code + student code from `/profile`
+- [ ] Bulk CSV student roster import with initial credential sheet export
 
-### Epic 3: Student Results Portal & Revision Loop *(Planned)*
-- Unified `/my-results` listing filterable by class, assignment, and status
-- Criterion-level rubric breakdown, `AnnotatedEssayViewer` inline error highlights, and model rewrites (strictly gated by `is_released = true`)
-- Multi-attempt revision loop (`Attempt 2+`) with score progression comparison
-- Idempotent import utility for historical static marking reports
-- Open starter task:
-  - [#4](https://github.com/thanhdotien278/EnglishMaterials/issues/4) — Add print stylesheet (`@media print`) for student results view (`good first issue`)
+### Epic 3: Student Results Portal & Revision Loop *(Completed in `v0.2.0`)*
+- [x] Canonical grading schema (`rubrics`, `assignments`, `submissions`, `grades`) and rubric validation
+- [x] Idempotent CLI import utility (`npm run legacy:import`) for historical static marking reports
+- [x] Unified `/my-results` listing filterable by class, assignment, and status
+- [x] Criterion-level rubric breakdown, `AnnotatedEssayViewer` inline error highlights, model rewrites (strictly gated by `is_released = true`), and `@media print` PDF export
+- [x] Multi-attempt revision loop (`Attempt 2+`) with score progression comparison
 
 ### Epic 4: Teacher Grading Workspace & Class Reports *(Planned)*
 - Centralized `/teacher/grading` queue with status and integrity flag filters
