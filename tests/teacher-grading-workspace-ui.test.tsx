@@ -675,9 +675,10 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       status: 'submitted',
     });
 
-    const quote = 'have many benefit';
+    const quote = 'help';
     const start = detail.essayText.indexOf(quote);
     const end = start + quote.length;
+    expect(start).toBeGreaterThanOrEqual(0);
 
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -706,8 +707,8 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
               end,
               quote,
               errorCode: 'GR',
-              comment: 'Use plural benefits.',
-              suggestion: 'have many benefits',
+              comment: 'Use third-person singular "helps".',
+              suggestion: 'helps',
             },
           ],
           modelRewrite: 'AI model rewrite paragraph.',
@@ -753,7 +754,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       'AI overall feedback summary.',
     );
     expect(screen.getByTestId('annotation-list-item-ann-1')).toBeInTheDocument();
-    expect(screen.getByTestId('annotator-highlight-ann-1')).toBeInTheDocument();
+    expect(screen.getByTestId('annotator-highlight-ann-1')).toHaveTextContent(
+      'help',
+    );
     expect(screen.getByTestId('ai-prefill-notice')).toBeInTheDocument();
     expect(screen.getByTestId('workspace-status-badge')).toHaveTextContent(
       'AI đã chấm',
@@ -829,5 +832,120 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
         'Kết quả chấm từ AI không đúng chuẩn Rubric. (QUOTE_MISMATCH)',
       );
     });
+  });
+
+  it('TeacherGradingWorkspaceClient initializes releasedAt from aiGrade and preserves teacher releasedAt across AI Pre-grade', async () => {
+    const aiReleasedDetail = makeDetail({
+      status: 'released',
+      teacherGrade: null,
+      aiGrade: {
+        id: 'grade-ai-released',
+        graderType: 'ai',
+        totalScore: 8,
+        maxScore: 10,
+        criteriaScores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+          key: c.key,
+          label: c.label,
+          score: 2,
+          max: c.max,
+          comment: 'Instant AI release',
+        })),
+        inlineAnnotations: [],
+        modelRewrite: 'AI rewrite',
+        overallFeedback: 'AI feedback',
+        isReleased: true,
+        releasedAt: '2026-12-03T09:00:00.000Z',
+        updatedAt: '2026-12-03T09:00:00.000Z',
+      },
+    });
+
+    const { unmount } = render(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient detail={aiReleasedDetail} />
+      </AppProviders>,
+    );
+    expect(screen.getByTestId('workspace-status-badge')).toHaveTextContent(
+      'Đã công bố',
+    );
+    expect(screen.getByText(/Công bố lúc:/)).toBeInTheDocument();
+    expect(screen.getByTestId('ai-prefill-notice')).toBeInTheDocument();
+    unmount();
+
+    const teacherReleasedDetail = makeDetail({
+      status: 'released',
+      aiGrade: null,
+      teacherGrade: {
+        id: 'grade-teacher-released',
+        graderType: 'teacher',
+        totalScore: 8.5,
+        maxScore: 10,
+        criteriaScores: PARAGRAPH_RUBRIC.criteria.map((c, idx) => ({
+          key: c.key,
+          label: c.label,
+          score: idx === 0 ? 2.5 : 2,
+          max: c.max,
+          comment: 'Teacher released comment',
+        })),
+        inlineAnnotations: [],
+        modelRewrite: 'Teacher rewrite',
+        overallFeedback: 'Teacher feedback',
+        isReleased: true,
+        releasedAt: '2026-12-02T09:00:00.000Z',
+        updatedAt: '2026-12-02T09:00:00.000Z',
+      },
+    });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        submissionId: teacherReleasedDetail.submissionId,
+        submissionStatus: 'released',
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        quota: { unlimited: true, used: 0, quota: null, remaining: null },
+        grade: {
+          id: 'grade-ai-unreleased',
+          graderType: 'ai',
+          totalScore: 7.5,
+          maxScore: 10,
+          criteriaScores: PARAGRAPH_RUBRIC.criteria.map((c, idx) => ({
+            key: c.key,
+            label: c.label,
+            score: idx === 0 ? 2.5 : 1.75,
+            max: c.max,
+            comment: 'AI suggestion',
+          })),
+          inlineAnnotations: [],
+          modelRewrite: 'AI rewrite suggestion',
+          overallFeedback: 'AI feedback suggestion',
+          isReleased: false,
+          releasedAt: null,
+          updatedAt: '2026-12-03T12:00:00.000Z',
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient detail={teacherReleasedDetail} />
+      </AppProviders>,
+    );
+
+    expect(screen.getByText(/Công bố lúc:/)).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-prefill-notice')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-pregrade-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-prefill-notice')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('workspace-status-badge')).toHaveTextContent(
+      'Đã công bố',
+    );
+    expect(screen.getByText(/Công bố lúc:/)).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-model-rewrite')).toHaveValue(
+      'AI rewrite suggestion',
+    );
   });
 });

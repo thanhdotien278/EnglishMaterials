@@ -10,9 +10,14 @@ import {
   AiProviderError,
   AnthropicProvider,
   createAiGradingProvider,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
   GeminiProvider,
+  isValidAiModelName,
   MAX_AI_TIMEOUT_MS,
   OpenAIProvider,
+  RECOMMENDED_AI_MODELS,
   resolveAiTimeoutMs,
 } from '@/lib/ai/provider';
 import {
@@ -75,6 +80,25 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
   it('validates snake_case, camelCase, and fenced JSON AI outputs with UTF-16 offset checks', () => {
     expect(aiGradeRequestSchema.safeParse({ submissionId: ' sub-1 ' }).success).toBe(true);
     expect(aiGradeRequestSchema.safeParse({ submissionId: '   ' }).success).toBe(false);
+    expect(
+      aiGradeRequestSchema.safeParse({
+        submissionId: 'sub-1',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+      }).success,
+    ).toBe(true);
+    expect(
+      aiGradeRequestSchema.safeParse({
+        submissionId: 'sub-1',
+        model: '../etc/passwd',
+      }).success,
+    ).toBe(false);
+    expect(
+      aiGradeRequestSchema.safeParse({
+        submissionId: 'sub-1',
+        model: 'https://evil.example/v1',
+      }).success,
+    ).toBe(false);
 
     const snakeResult = parseAiGradeOutput(
       makeValidPayloadString(SAMPLE_ESSAY, false),
@@ -95,6 +119,32 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       SAMPLE_ESSAY,
     );
     expect(camelResult.ok).toBe(true);
+
+    // Prose-wrapped markdown fences (e.g. Claude preamble/epilogue) and extra harmless LLM fields (total_score, max_score)
+    const withExtraFields = {
+      ...(JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false)) as Record<
+        string,
+        unknown
+      >),
+      total_score: 7.25,
+      max_score: 10,
+      reasoning: 'Evaluated against rubric.',
+    };
+    const proseWrappedJsonFence = `Here is the evaluation result:\n\n\`\`\`json\n${JSON.stringify(withExtraFields, null, 2)}\n\`\`\`\n\nPlease review the annotations above.`;
+    const proseFenceResult = parseAiGradeOutput(
+      proseWrappedJsonFence,
+      PARAGRAPH_RUBRIC,
+      SAMPLE_ESSAY,
+    );
+    expect(proseFenceResult.ok).toBe(true);
+    if (proseFenceResult.ok) {
+      expect(proseFenceResult.data.totalScore).toBe(7.25);
+    }
+
+    const genericProseFence = `Evaluation:\n\`\`\`\n${makeValidPayloadString(SAMPLE_ESSAY, true)}\n\`\`\`\nDone.`;
+    expect(
+      parseAiGradeOutput(genericProseFence, PARAGRAPH_RUBRIC, SAMPLE_ESSAY).ok,
+    ).toBe(true);
 
     // Lowercase / padded errorCode normalization in both snake_case and camelCase
     const lowercaseSnake = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false));
@@ -252,6 +302,21 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
   });
 
   it('supports Gemini (default), OpenAI, and Anthropic via fetch headers without leaking API keys', async () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-2.5-flash');
+    expect(DEFAULT_OPENAI_MODEL).toBe('gpt-4o');
+    expect(DEFAULT_ANTHROPIC_MODEL).toBe('claude-sonnet-4-6');
+    expect(RECOMMENDED_AI_MODELS.gemini).toContain(DEFAULT_GEMINI_MODEL);
+    expect(RECOMMENDED_AI_MODELS.openai).toContain(DEFAULT_OPENAI_MODEL);
+    expect(RECOMMENDED_AI_MODELS.anthropic).toContain(DEFAULT_ANTHROPIC_MODEL);
+
+    expect(isValidAiModelName('claude-sonnet-4-6')).toBe(true);
+    expect(isValidAiModelName('ft:gpt-4o:org::1')).toBe(true);
+    expect(isValidAiModelName('models/gemini-2.5-pro')).toBe(true);
+    expect(isValidAiModelName('../secret')).toBe(false);
+    expect(isValidAiModelName('https://evil.example/v1')).toBe(false);
+    expect(isValidAiModelName('gpt-4o?key=1')).toBe(false);
+    expect(isValidAiModelName('')).toBe(false);
+
     vi.stubEnv('AI_PROVIDER', '');
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini-key');
     const geminiFetch = vi.fn(async () =>
@@ -260,22 +325,29 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
           candidates: [
             { content: { parts: [{ text: '{"ok":true}' }] } },
           ],
-          usageMetadata: { promptTokenCount: 110, candidatesTokenCount: 45 },
+          usageMetadata: {
+            promptTokenCount: 110,
+            candidatesTokenCount: 45,
+            totalTokenCount: 210,
+          },
         }),
         { status: 200 },
       ),
     );
     const gemini = createAiGradingProvider({ fetchImpl: geminiFetch });
     expect(gemini).toBeInstanceOf(GeminiProvider);
+    expect(gemini.model).toBe('gemini-2.5-flash');
     const gOut = await gemini.generateGrade({
       systemPrompt: 'sys',
       userPrompt: 'usr',
     });
     expect(gOut).toMatchObject({
       provider: 'gemini',
+      model: 'gemini-2.5-flash',
       rawText: '{"ok":true}',
       promptTokens: 110,
       completionTokens: 45,
+      tokensUsed: 210,
     });
     const [gUrl, gInit] = geminiFetch.mock.calls[0] as unknown as [
       string,
@@ -292,22 +364,29 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       new Response(
         JSON.stringify({
           choices: [{ message: { content: '{"ok":"openai"}' } }],
-          usage: { prompt_tokens: 90, completion_tokens: 30 },
+          usage: {
+            prompt_tokens: 90,
+            completion_tokens: 30,
+            total_tokens: 125,
+          },
         }),
         { status: 200 },
       ),
     );
     const openai = createAiGradingProvider({ fetchImpl: openaiFetch });
     expect(openai).toBeInstanceOf(OpenAIProvider);
+    expect(openai.model).toBe('gpt-4o');
     const oOut = await openai.generateGrade({
       systemPrompt: 'sys',
       userPrompt: 'usr',
     });
     expect(oOut).toMatchObject({
       provider: 'openai',
+      model: 'gpt-4o',
       rawText: '{"ok":"openai"}',
       promptTokens: 90,
       completionTokens: 30,
+      tokensUsed: 125,
     });
     const [, oInit] = openaiFetch.mock.calls[0] as unknown as [
       string,
@@ -330,15 +409,18 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     );
     const anthropic = createAiGradingProvider({ fetchImpl: anthropicFetch });
     expect(anthropic).toBeInstanceOf(AnthropicProvider);
+    expect(anthropic.model).toBe('claude-sonnet-4-6');
     const aOut = await anthropic.generateGrade({
       systemPrompt: 'sys',
       userPrompt: 'usr',
     });
     expect(aOut).toMatchObject({
       provider: 'anthropic',
+      model: 'claude-sonnet-4-6',
       rawText: '{"ok":"claude"}',
       promptTokens: 120,
       completionTokens: 55,
+      tokensUsed: 175,
     });
     const [, aInit] = anthropicFetch.mock.calls[0] as unknown as [
       string,
@@ -347,9 +429,13 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     expect((aInit.headers as Record<string, string>)['x-api-key']).toBe(
       'secret-anthropic-key',
     );
+
+    expect(() =>
+      createAiGradingProvider({ provider: 'openai', model: '../evil' }),
+    ).toThrowError(AiProviderError);
   });
 
-  it('maps missing key, timeout, and HTTP errors cleanly without exposing secrets', async () => {
+  it('maps missing key, timeout (including cross-realm), and HTTP errors cleanly and cancels error bodies', async () => {
     vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('GEMINI_API_KEY', '');
     expect(() => createAiGradingProvider()).toThrowError(AiProviderError);
@@ -378,9 +464,33 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       status: 504,
     });
 
+    const crossRealmTimeoutProvider = new GeminiProvider({
+      apiKey: 'secret-key-xyz',
+      fetchImpl: vi.fn(async () => {
+        // Plain cross-realm object not inheriting from this realm's Error
+        throw { name: 'AbortError', message: 'Cross-realm abort' };
+      }),
+    });
+    await expect(
+      crossRealmTimeoutProvider.generateGrade({
+        systemPrompt: 's',
+        userPrompt: 'u',
+      }),
+    ).rejects.toMatchObject({
+      code: 'AI_PROVIDER_TIMEOUT',
+      status: 504,
+    });
+
+    const errorBodyCancel = vi.fn(async () => {});
     const httpErrorProvider = new OpenAIProvider({
       apiKey: 'secret-openai-xyz',
-      fetchImpl: vi.fn(async () => new Response('Server error', { status: 500 })),
+      fetchImpl: vi.fn(async () => {
+        const res = new Response('Server error', { status: 500 });
+        Object.defineProperty(res, 'body', {
+          value: { cancel: errorBodyCancel },
+        });
+        return res;
+      }),
     });
     await expect(
       httpErrorProvider.generateGrade({ systemPrompt: 's', userPrompt: 'u' }),
@@ -388,6 +498,29 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       code: 'AI_PROVIDER_ERROR',
       status: 502,
     });
+    expect(errorBodyCancel).toHaveBeenCalledTimes(1);
+
+    const upstreamTimeoutCancel = vi.fn(async () => {});
+    const upstreamTimeoutProvider = new OpenAIProvider({
+      apiKey: 'secret-openai-xyz',
+      fetchImpl: vi.fn(async () => {
+        const res = new Response('Gateway timeout', { status: 504 });
+        Object.defineProperty(res, 'body', {
+          value: { cancel: upstreamTimeoutCancel },
+        });
+        return res;
+      }),
+    });
+    await expect(
+      upstreamTimeoutProvider.generateGrade({
+        systemPrompt: 's',
+        userPrompt: 'u',
+      }),
+    ).rejects.toMatchObject({
+      code: 'AI_PROVIDER_TIMEOUT',
+      status: 504,
+    });
+    expect(upstreamTimeoutCancel).toHaveBeenCalledTimes(1);
   });
 
   it('filters Gemini thought parts and clamps timeoutMs within [1, 2_147_483_647] with instance default fallback', async () => {

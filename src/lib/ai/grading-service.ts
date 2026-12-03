@@ -8,7 +8,6 @@ import {
   grades,
   rubrics,
   submissions,
-  type AiProviderName,
   type AssignmentPromptConfig,
   type CriterionScore,
   type GraderType,
@@ -26,6 +25,7 @@ import {
   getAiGradingErrorMessages,
   getDailyQuotaWindow,
   parseAiGradeOutput,
+  type AiGradeSuccessData,
   type BilingualMessage,
   type DailyQuotaWindow,
 } from '@/lib/ai/grading';
@@ -33,6 +33,7 @@ import {
   createAiGradingProvider,
   isAiProviderError,
   type AiGradingProvider,
+  type CreateAiGradingProviderOptions,
 } from '@/lib/ai/provider';
 import { isStudentEnrolledInClassInDb } from '@/lib/classes/enrollments';
 import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
@@ -47,19 +48,7 @@ import {
 } from '@/lib/grading/workspace';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
 
-export interface AiGradeSuccessData {
-  submissionId: string;
-  submissionStatus: SubmissionStatus;
-  grade: TeacherGradeRecord;
-  provider: AiProviderName;
-  model: string;
-  quota: {
-    unlimited: boolean;
-    used: number;
-    quota: number | null;
-    remaining: number | null;
-  };
-}
+export type { AiGradeSuccessData };
 
 export type GradeSubmissionWithAiResult =
   | { ok: true; data: AiGradeSuccessData }
@@ -77,7 +66,7 @@ export type GradeSubmissionWithAiResult =
 
 export interface GradeSubmissionWithAiDeps {
   provider?: AiGradingProvider;
-  createProvider?: () => AiGradingProvider;
+  createProvider?: (options?: CreateAiGradingProviderOptions) => AiGradingProvider;
   now?: () => Date;
   isStudentEnrolled?: (userId: string, classId: string) => Promise<boolean>;
   isTeacherAssigned?: (userId: string, classId: string) => Promise<boolean>;
@@ -240,12 +229,24 @@ export async function gradeSubmissionWithAi(
     });
   }
 
+  const {
+    submissionId,
+    provider: requestedProvider,
+    model: requestedModel,
+  } = parsedInput.data;
+
+  if (
+    (requestedProvider !== undefined || requestedModel !== undefined) &&
+    actor.role !== 'admin'
+  ) {
+    return fail(403, 'FORBIDDEN');
+  }
+
   const db = getDb();
   if (!db) {
     return fail(503, 'DATABASE_UNAVAILABLE');
   }
 
-  const submissionId = parsedInput.data.submissionId;
   const getNow = deps.now ?? (() => new Date());
 
   let target: TargetSubmissionRow | undefined;
@@ -377,13 +378,23 @@ export async function gradeSubmissionWithAi(
     }
 
     // Resolve AI provider and call external network API strictly outside db.transaction.
+    const providerOptions: CreateAiGradingProviderOptions | undefined =
+      requestedProvider !== undefined || requestedModel !== undefined
+        ? {
+            ...(requestedProvider !== undefined
+              ? { provider: requestedProvider }
+              : {}),
+            ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+          }
+        : undefined;
+
     let provider: AiGradingProvider;
     try {
       provider =
         deps.provider ??
         (deps.createProvider
-          ? deps.createProvider()
-          : createAiGradingProvider());
+          ? deps.createProvider(providerOptions)
+          : createAiGradingProvider(providerOptions));
     } catch (error) {
       if (isAiProviderError(error)) {
         return fail(error.status, error.code);
@@ -539,6 +550,17 @@ export async function gradeSubmissionWithAi(
         usedAfterInsert = txUsedToday + 1;
       }
 
+      const tokensUsed =
+        typeof aiResponse.tokensUsed === 'number' &&
+        Number.isFinite(aiResponse.tokensUsed) &&
+        aiResponse.tokensUsed >= 0
+          ? Math.trunc(aiResponse.tokensUsed)
+          : Math.max(
+              0,
+              (aiResponse.promptTokens ?? 0) +
+                (aiResponse.completionTokens ?? 0),
+            );
+
       await tx.insert(aiUsageLogs).values({
         id: randomUUID(),
         userId: actor.id,
@@ -546,6 +568,7 @@ export async function gradeSubmissionWithAi(
         submissionId: txTarget.submissionId,
         provider: aiResponse.provider,
         model: aiResponse.model,
+        tokensUsed,
         promptTokens: aiResponse.promptTokens,
         completionTokens: aiResponse.completionTokens,
         createdAt: txNow,

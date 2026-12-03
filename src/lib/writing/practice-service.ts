@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb } from '@/db';
 import type * as schema from '@/db/schema';
 import {
   assignments,
+  classEnrollments,
   classes,
+  classTeachers,
   courses,
   grades,
   rubrics,
@@ -17,14 +19,6 @@ import {
   type SubmissionStatus,
   type SubmissionTelemetry,
 } from '@/db/schema';
-import {
-  isStudentEnrolledInClassInDb,
-  listEnrollmentsForUser,
-} from '@/lib/classes/enrollments';
-import {
-  isTeacherAssignedToClassInDb,
-  listClassesForUser,
-} from '@/lib/classes/queries';
 import { extractPgError } from '@/lib/classes/validation';
 import { canAccessClass } from '@/lib/rbac';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
@@ -39,12 +33,15 @@ import {
 import {
   assembleSubmissionText,
   evaluateStrictModeFlag,
+  mapPracticeZodErrorCode,
   mergeStepElapsedMonotonic,
   mergeTelemetryMonotonic,
   practiceDraftPayloadSchema,
   practiceSubmitPayloadSchema,
   sanitizeTelemetry,
+  type PracticeDraftPayload,
   type PracticeDraftPayloadInput,
+  type PracticeSubmitPayload,
   type PracticeSubmitPayloadInput,
 } from './practice-telemetry';
 import type {
@@ -63,6 +60,9 @@ type DbLike = Pick<
   NodePgDatabase<typeof schema>,
   'select' | 'insert' | 'update' | 'transaction'
 >;
+
+type ReadExecutor = Pick<NodePgDatabase<typeof schema>, 'select'>;
+type EnsureExecutor = Pick<NodePgDatabase<typeof schema>, 'select' | 'insert'>;
 
 export type PracticeHubResult =
   | { status: 'ok'; data: PracticeHubData }
@@ -89,6 +89,8 @@ export type SubmitPracticeResult =
       status: 400 | 403 | 404 | 409 | 503;
       code: string;
     };
+
+const TIMEOUT_GRACE_WINDOW_SEC = 5;
 
 function toIso(value: Date | string | null | undefined): string | null {
   if (!value) {
@@ -298,7 +300,7 @@ export async function seedPracticeAssignments(db: DbLike): Promise<number> {
  */
 export async function ensureCanonicalPracticeAssignmentInDb(
   assignmentId: string,
-  db: Pick<NodePgDatabase<typeof schema>, 'select' | 'insert'>,
+  db: EnsureExecutor,
 ): Promise<boolean> {
   const template = getCanonicalPracticeTemplateById(assignmentId);
   if (!template) {
@@ -359,58 +361,320 @@ export async function ensureCanonicalPracticeAssignmentInDb(
   return true;
 }
 
-interface ViewerSubmissionSummaryRow {
+interface SummaryLikeRow {
   id: string;
-  assignmentId: string;
   attemptNo: number;
   status: SubmissionStatus;
-  updatedAt: Date | string;
 }
 
-function summarizeSubmissionsByAssignment(
-  rows: readonly ViewerSubmissionSummaryRow[],
-): Map<
-  string,
-  {
-    draft: ViewerSubmissionSummaryRow | null;
-    submittedCount: number;
-    latestNonDraft: ViewerSubmissionSummaryRow | null;
-  }
-> {
-  const grouped = new Map<
-    string,
-    {
-      draft: ViewerSubmissionSummaryRow | null;
-      submittedCount: number;
-      latestNonDraft: ViewerSubmissionSummaryRow | null;
-    }
-  >();
+interface AttemptEvaluationResult<T extends SummaryLikeRow> {
+  eligibleDraft: T | null;
+  nonDrafts: T[];
+  latestNonDraft: T | null;
+  latestReleased: boolean;
+  hasPendingAttempt: boolean;
+  workspaceState: PracticeWorkspaceState;
+  attemptNo: number;
+  canStartNewAttempt: boolean;
+  mutationError: { status: 403 | 409; code: string } | null;
+}
 
-  for (const row of rows) {
-    const entry = grouped.get(row.assignmentId) ?? {
-      draft: null,
-      submittedCount: 0,
-      latestNonDraft: null,
-    };
+/**
+ * Unified eligibility evaluator shared by Hub, Workspace, Draft, and Submit flows.
+ * Invalidates stale drafts when assignment `maxAttempts`/`allowRevision` tightens
+ * or when a prior non-draft attempt is still pending grade release.
+ */
+function evaluateAttemptState<T extends SummaryLikeRow>(params: {
+  assignmentStatus: AssignmentStatus;
+  classId: string | null;
+  allowRevision: boolean;
+  maxAttempts: number;
+  siblings: readonly T[];
+  releasedSet: Set<string>;
+}): AttemptEvaluationResult<T> {
+  const effectiveMaxAttempts = Math.max(1, params.maxAttempts);
 
+  let draftRow: T | null = null;
+  const nonDrafts: T[] = [];
+
+  for (const row of params.siblings) {
     if (row.status === 'draft') {
-      if (!entry.draft || row.attemptNo >= entry.draft.attemptNo) {
-        entry.draft = row;
+      if (!draftRow || row.attemptNo >= draftRow.attemptNo) {
+        draftRow = row;
       }
     } else {
-      entry.submittedCount += 1;
-      if (
-        !entry.latestNonDraft ||
-        row.attemptNo > entry.latestNonDraft.attemptNo
-      ) {
-        entry.latestNonDraft = row;
-      }
+      nonDrafts.push(row);
     }
-
-    grouped.set(row.assignmentId, entry);
   }
 
-  return grouped;
+  nonDrafts.sort((a, b) => b.attemptNo - a.attemptNo);
+  const latestNonDraft = nonDrafts[0] ?? null;
+  const latestReleased = latestNonDraft
+    ? params.releasedSet.has(latestNonDraft.id)
+    : false;
+  const hasPendingAttempt =
+    Boolean(params.classId) &&
+    nonDrafts.some((row) => !params.releasedSet.has(row.id));
+
+  if (draftRow) {
+    const draftOverMax = draftRow.attemptNo > effectiveMaxAttempts;
+    const draftRevisionBlocked =
+      Boolean(params.classId) && draftRow.attemptNo > 1 && !params.allowRevision;
+    const draftBlockedByPending = Boolean(params.classId) && hasPendingAttempt;
+
+    if (!draftOverMax && !draftRevisionBlocked && !draftBlockedByPending) {
+      return {
+        eligibleDraft: draftRow,
+        nonDrafts,
+        latestNonDraft,
+        latestReleased,
+        hasPendingAttempt,
+        workspaceState:
+          params.assignmentStatus === 'closed' ? 'closed' : 'ready',
+        attemptNo: draftRow.attemptNo,
+        canStartNewAttempt: params.assignmentStatus === 'open',
+        mutationError:
+          params.assignmentStatus === 'open'
+            ? null
+            : { status: 403, code: 'ASSIGNMENT_NOT_OPEN' },
+      };
+    }
+
+    const fallbackAttemptNo = latestNonDraft?.attemptNo ?? draftRow.attemptNo;
+    if (params.assignmentStatus === 'closed') {
+      return {
+        eligibleDraft: null,
+        nonDrafts,
+        latestNonDraft,
+        latestReleased,
+        hasPendingAttempt,
+        workspaceState: 'closed',
+        attemptNo: fallbackAttemptNo,
+        canStartNewAttempt: false,
+        mutationError: { status: 403, code: 'ASSIGNMENT_NOT_OPEN' },
+      };
+    }
+    if (draftBlockedByPending) {
+      return {
+        eligibleDraft: null,
+        nonDrafts,
+        latestNonDraft,
+        latestReleased,
+        hasPendingAttempt,
+        workspaceState: 'pending_review',
+        attemptNo: fallbackAttemptNo,
+        canStartNewAttempt: false,
+        mutationError: { status: 409, code: 'PENDING_REVISION_EXISTS' },
+      };
+    }
+    if (draftRevisionBlocked) {
+      return {
+        eligibleDraft: null,
+        nonDrafts,
+        latestNonDraft,
+        latestReleased,
+        hasPendingAttempt,
+        workspaceState: 'submitted_locked',
+        attemptNo: fallbackAttemptNo,
+        canStartNewAttempt: false,
+        mutationError: { status: 409, code: 'ALREADY_SUBMITTED' },
+      };
+    }
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'submitted_locked',
+      attemptNo: fallbackAttemptNo,
+      canStartNewAttempt: false,
+      mutationError: { status: 403, code: 'MAX_ATTEMPTS_REACHED' },
+    };
+  }
+
+  if (params.assignmentStatus === 'closed') {
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'closed',
+      attemptNo: latestNonDraft?.attemptNo ?? 1,
+      canStartNewAttempt: false,
+      mutationError: { status: 403, code: 'ASSIGNMENT_NOT_OPEN' },
+    };
+  }
+
+  if (!latestNonDraft) {
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'ready',
+      attemptNo: 1,
+      canStartNewAttempt: true,
+      mutationError: null,
+    };
+  }
+
+  if (!params.classId) {
+    if (latestNonDraft.attemptNo < effectiveMaxAttempts) {
+      return {
+        eligibleDraft: null,
+        nonDrafts,
+        latestNonDraft,
+        latestReleased,
+        hasPendingAttempt,
+        workspaceState: 'ready',
+        attemptNo: latestNonDraft.attemptNo + 1,
+        canStartNewAttempt: true,
+        mutationError: null,
+      };
+    }
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'submitted_locked',
+      attemptNo: latestNonDraft.attemptNo,
+      canStartNewAttempt: false,
+      mutationError: { status: 403, code: 'MAX_ATTEMPTS_REACHED' },
+    };
+  }
+
+  if (latestNonDraft.attemptNo >= effectiveMaxAttempts) {
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'submitted_locked',
+      attemptNo: latestNonDraft.attemptNo,
+      canStartNewAttempt: false,
+      mutationError: { status: 403, code: 'MAX_ATTEMPTS_REACHED' },
+    };
+  }
+
+  if (!params.allowRevision) {
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'submitted_locked',
+      attemptNo: latestNonDraft.attemptNo,
+      canStartNewAttempt: false,
+      mutationError: { status: 409, code: 'ALREADY_SUBMITTED' },
+    };
+  }
+
+  if (hasPendingAttempt) {
+    return {
+      eligibleDraft: null,
+      nonDrafts,
+      latestNonDraft,
+      latestReleased,
+      hasPendingAttempt,
+      workspaceState: 'pending_review',
+      attemptNo: latestNonDraft.attemptNo,
+      canStartNewAttempt: false,
+      mutationError: { status: 409, code: 'PENDING_REVISION_EXISTS' },
+    };
+  }
+
+  return {
+    eligibleDraft: null,
+    nonDrafts,
+    latestNonDraft,
+    latestReleased,
+    hasPendingAttempt,
+    workspaceState: 'ready',
+    attemptNo: latestNonDraft.attemptNo + 1,
+    canStartNewAttempt: true,
+    mutationError: null,
+  };
+}
+
+async function isStudentEnrolledInClassWithExecutor(
+  executor: ReadExecutor,
+  userId: string,
+  classId: string,
+): Promise<boolean> {
+  const rows = await executor
+    .select({ id: classEnrollments.id })
+    .from(classEnrollments)
+    .where(
+      and(
+        eq(classEnrollments.classId, classId),
+        eq(classEnrollments.userId, userId),
+        eq(classEnrollments.status, 'active'),
+      ),
+    )
+    .limit(1);
+
+  return rows.length > 0;
+}
+
+async function isTeacherAssignedToClassWithExecutor(
+  executor: ReadExecutor,
+  userId: string,
+  classId: string,
+): Promise<boolean> {
+  const rows = await executor
+    .select({ classId: classTeachers.classId })
+    .from(classTeachers)
+    .where(
+      and(
+        eq(classTeachers.classId, classId),
+        eq(classTeachers.teacherId, userId),
+      ),
+    )
+    .limit(1);
+
+  return rows.length > 0;
+}
+
+/**
+ * Authorizes access using the caller's active `db` / `tx` executor so DB errors
+ * surface as 503 instead of 403 and no second connection is acquired inside transactions.
+ * Class-scoped mutations (`mode === 'write'`) are restricted to `student` viewers.
+ */
+async function authorizeAssignmentAccess(
+  executor: ReadExecutor,
+  viewer: { id: string; role: AuthenticatedRole },
+  classId: string | null,
+  mode: 'read' | 'write',
+): Promise<boolean> {
+  if (!classId) {
+    return true;
+  }
+  if (mode === 'write' && viewer.role !== 'student') {
+    return false;
+  }
+  return canAccessClass(
+    { id: viewer.id, role: viewer.role },
+    classId,
+    {
+      mode: 'read',
+      isStudentEnrolled: (userId, targetClassId) =>
+        isStudentEnrolledInClassWithExecutor(executor, userId, targetClassId),
+      isTeacherAssigned: (userId, targetClassId) =>
+        isTeacherAssignedToClassWithExecutor(executor, userId, targetClassId),
+    },
+  );
+}
+
+interface ViewerSubmissionSummaryRow extends SummaryLikeRow {
+  assignmentId: string;
+  updatedAt: Date | string;
 }
 
 /**
@@ -430,19 +694,25 @@ export async function listWritingPracticeHubData(viewer: {
     let accessibleClassIds: string[] = [];
 
     if (viewer.role === 'student') {
-      const enrollments = await listEnrollmentsForUser(viewer.id);
-      accessibleClassIds = enrollments
-        .filter((item) => item.status === 'active')
-        .map((item) => item.classId);
+      const enrollmentRows = await db
+        .select({ classId: classEnrollments.classId })
+        .from(classEnrollments)
+        .where(
+          and(
+            eq(classEnrollments.userId, viewer.id),
+            eq(classEnrollments.status, 'active'),
+          ),
+        );
+      accessibleClassIds = enrollmentRows.map((row) => row.classId);
+    } else if (viewer.role === 'teacher') {
+      const teacherRows = await db
+        .select({ classId: classTeachers.classId })
+        .from(classTeachers)
+        .where(eq(classTeachers.teacherId, viewer.id));
+      accessibleClassIds = teacherRows.map((row) => row.classId);
     } else {
-      const classResult = await listClassesForUser({
-        id: viewer.id,
-        role: viewer.role,
-      });
-      if (classResult.status === 'error') {
-        return { status: 'db_error' };
-      }
-      accessibleClassIds = classResult.classes.map((item) => item.id);
+      const allClassRows = await db.select({ id: classes.id }).from(classes);
+      accessibleClassIds = allClassRows.map((row) => row.id);
     }
 
     const classAssignmentRows =
@@ -479,15 +749,16 @@ export async function listWritingPracticeHubData(viewer: {
 
     const canonicalIds = CANONICAL_PRACTICE_ASSIGNMENTS.map((item) => item.id);
     const trackedAssignmentIds = Array.from(
-      new Set([
-        ...canonicalIds,
-        ...classAssignmentRows.map((row) => row.id),
-      ]),
+      new Set(
+        viewer.role === 'student'
+          ? [...canonicalIds, ...classAssignmentRows.map((row) => row.id)]
+          : canonicalIds,
+      ),
     );
 
     const viewerSubmissions =
       trackedAssignmentIds.length > 0
-        ? await db
+        ? ((await db
             .select({
               id: submissions.id,
               assignmentId: submissions.assignmentId,
@@ -502,11 +773,35 @@ export async function listWritingPracticeHubData(viewer: {
                 inArray(submissions.assignmentId, trackedAssignmentIds),
               ),
             )
-            .orderBy(desc(submissions.attemptNo))
+            .orderBy(desc(submissions.attemptNo))) as ViewerSubmissionSummaryRow[])
         : [];
 
-    const summaryByAssignment =
-      summarizeSubmissionsByAssignment(viewerSubmissions);
+    const nonDraftIds = viewerSubmissions
+      .filter((row) => row.status !== 'draft')
+      .map((row) => row.id);
+    const releasedRows =
+      nonDraftIds.length > 0
+        ? await db
+            .select({ submissionId: grades.submissionId })
+            .from(grades)
+            .where(
+              and(
+                inArray(grades.submissionId, nonDraftIds),
+                eq(grades.isReleased, true),
+              ),
+            )
+        : [];
+    const releasedSet = new Set(releasedRows.map((row) => row.submissionId));
+
+    const siblingsByAssignment = new Map<string, ViewerSubmissionSummaryRow[]>();
+    for (const row of viewerSubmissions) {
+      const list = siblingsByAssignment.get(row.assignmentId);
+      if (list) {
+        list.push(row);
+      } else {
+        siblingsByAssignment.set(row.assignmentId, [row]);
+      }
+    }
 
     const classAssignments: PracticeHubAssignmentItem[] = classAssignmentRows
       .filter((row): row is typeof row & { classId: string } =>
@@ -520,16 +815,43 @@ export async function listWritingPracticeHubData(viewer: {
           typeof row.timeLimitSec === 'number' && row.timeLimitSec > 0
             ? row.timeLimitSec
             : modeConfig.defaultTimeLimitSec;
-        const summary = summaryByAssignment.get(row.id);
-        const latestAttemptNo =
-          summary?.draft?.attemptNo ?? summary?.latestNonDraft?.attemptNo ?? 0;
-        const canStartNewAttempt = Boolean(
-          summary?.draft ||
-            !summary?.latestNonDraft ||
-            (row.allowRevision &&
-              summary.latestNonDraft.status === 'released' &&
-              summary.latestNonDraft.attemptNo < row.maxAttempts),
-        );
+
+        if (viewer.role !== 'student') {
+          return {
+            assignmentId: row.id,
+            classId: row.classId,
+            classCode: row.classCode,
+            className: row.className,
+            courseSlug: row.courseSlug,
+            modeId,
+            moduleType: row.moduleType,
+            title: row.title,
+            rubricTitle: row.rubricTitle,
+            timeLimitSec,
+            stepCount: modeConfig.steps.length,
+            strictMode: Boolean(row.strictMode),
+            blockPaste: Boolean(row.strictMode && row.blockPaste),
+            allowRevision: Boolean(row.allowRevision),
+            maxAttempts: row.maxAttempts,
+            draftInProgress: false,
+            draftUpdatedAt: null,
+            submittedCount: 0,
+            latestSubmissionId: null,
+            latestStatus: null,
+            latestIsReleased: false,
+            latestAttemptNo: 0,
+            canStartNewAttempt: false,
+          };
+        }
+
+        const evaluation = evaluateAttemptState({
+          assignmentStatus: 'open',
+          classId: row.classId,
+          allowRevision: Boolean(row.allowRevision),
+          maxAttempts: row.maxAttempts,
+          siblings: siblingsByAssignment.get(row.id) ?? [],
+          releasedSet,
+        });
 
         return {
           assignmentId: row.id,
@@ -547,20 +869,34 @@ export async function listWritingPracticeHubData(viewer: {
           blockPaste: Boolean(row.strictMode && row.blockPaste),
           allowRevision: Boolean(row.allowRevision),
           maxAttempts: row.maxAttempts,
-          draftInProgress: Boolean(summary?.draft),
-          draftUpdatedAt: summary?.draft ? toIso(summary.draft.updatedAt) : null,
-          submittedCount: summary?.submittedCount ?? 0,
-          latestSubmissionId: summary?.latestNonDraft?.id ?? null,
-          latestStatus: summary?.latestNonDraft?.status ?? null,
-          latestAttemptNo,
-          canStartNewAttempt,
+          draftInProgress: Boolean(evaluation.eligibleDraft),
+          draftUpdatedAt: evaluation.eligibleDraft
+            ? toIso(evaluation.eligibleDraft.updatedAt)
+            : null,
+          submittedCount: evaluation.nonDrafts.length,
+          latestSubmissionId: evaluation.latestNonDraft?.id ?? null,
+          latestStatus: evaluation.latestNonDraft?.status ?? null,
+          latestIsReleased: evaluation.latestReleased,
+          latestAttemptNo:
+            evaluation.eligibleDraft?.attemptNo ??
+            evaluation.latestNonDraft?.attemptNo ??
+            0,
+          canStartNewAttempt: evaluation.canStartNewAttempt,
         };
       });
 
     const selfPracticeModes: PracticeHubModeItem[] =
       CANONICAL_PRACTICE_ASSIGNMENTS.map((template) => {
         const modeConfig = getPracticeModeConfig(template.modeId);
-        const summary = summaryByAssignment.get(template.id);
+        const evaluation = evaluateAttemptState({
+          assignmentStatus: 'open',
+          classId: null,
+          allowRevision: template.allowRevision,
+          maxAttempts: template.maxAttempts,
+          siblings: siblingsByAssignment.get(template.id) ?? [],
+          releasedSet,
+        });
+
         return {
           assignmentId: template.id,
           modeId: template.modeId,
@@ -572,12 +908,18 @@ export async function listWritingPracticeHubData(viewer: {
           stepCount: modeConfig.steps.length,
           recommendedMinWords: modeConfig.recommendedMinWords,
           recommendedMaxWords: modeConfig.recommendedMaxWords,
-          draftInProgress: Boolean(summary?.draft),
-          draftUpdatedAt: summary?.draft ? toIso(summary.draft.updatedAt) : null,
-          submittedCount: summary?.submittedCount ?? 0,
-          latestSubmissionId: summary?.latestNonDraft?.id ?? null,
+          maxAttempts: template.maxAttempts,
+          draftInProgress: Boolean(evaluation.eligibleDraft),
+          draftUpdatedAt: evaluation.eligibleDraft
+            ? toIso(evaluation.eligibleDraft.updatedAt)
+            : null,
+          submittedCount: evaluation.nonDrafts.length,
+          latestSubmissionId: evaluation.latestNonDraft?.id ?? null,
           latestAttemptNo:
-            summary?.draft?.attemptNo ?? summary?.latestNonDraft?.attemptNo ?? 0,
+            evaluation.eligibleDraft?.attemptNo ??
+            evaluation.latestNonDraft?.attemptNo ??
+            0,
+          canStartNewAttempt: evaluation.canStartNewAttempt,
         };
       });
 
@@ -594,22 +936,39 @@ export async function listWritingPracticeHubData(viewer: {
   }
 }
 
-async function authorizeAssignmentAccess(
-  viewer: { id: string; role: AuthenticatedRole },
-  classId: string | null,
-): Promise<boolean> {
-  if (!classId) {
-    return true;
-  }
-  return canAccessClass(
-    { id: viewer.id, role: viewer.role },
-    classId,
-    {
-      mode: 'read',
-      isStudentEnrolled: isStudentEnrolledInClassInDb,
-      isTeacherAssigned: isTeacherAssignedToClassInDb,
-    },
-  );
+async function queryWorkspaceAssignmentRow(
+  executor: ReadExecutor,
+  assignmentId: string,
+) {
+  const rows = await executor
+    .select({
+      id: assignments.id,
+      title: assignments.title,
+      courseId: assignments.courseId,
+      courseSlug: courses.slug,
+      classId: assignments.classId,
+      classCode: classes.code,
+      className: classes.name,
+      rubricId: assignments.rubricId,
+      rubricCode: rubrics.code,
+      rubricTitle: rubrics.title,
+      moduleType: assignments.moduleType,
+      promptConfig: assignments.promptConfig,
+      timeLimitSec: assignments.timeLimitSec,
+      allowRevision: assignments.allowRevision,
+      maxAttempts: assignments.maxAttempts,
+      strictMode: assignments.strictMode,
+      blockPaste: assignments.blockPaste,
+      status: assignments.status,
+    })
+    .from(assignments)
+    .innerJoin(courses, eq(assignments.courseId, courses.id))
+    .innerJoin(rubrics, eq(assignments.rubricId, rubrics.id))
+    .leftJoin(classes, eq(assignments.classId, classes.id))
+    .where(eq(assignments.id, assignmentId))
+    .limit(1);
+
+  return rows[0];
 }
 
 /**
@@ -631,42 +990,24 @@ export async function getWritingPracticeWorkspace(
   }
 
   try {
-    await ensureCanonicalPracticeAssignmentInDb(trimmedId, db);
+    let assignment = await queryWorkspaceAssignmentRow(db, trimmedId);
+    if (!assignment && getCanonicalPracticeTemplateById(trimmedId)) {
+      const ensured = await ensureCanonicalPracticeAssignmentInDb(trimmedId, db);
+      if (ensured) {
+        assignment = await queryWorkspaceAssignmentRow(db, trimmedId);
+      }
+    }
 
-    const rows = await db
-      .select({
-        id: assignments.id,
-        title: assignments.title,
-        courseId: assignments.courseId,
-        courseSlug: courses.slug,
-        classId: assignments.classId,
-        classCode: classes.code,
-        className: classes.name,
-        rubricId: assignments.rubricId,
-        rubricCode: rubrics.code,
-        rubricTitle: rubrics.title,
-        moduleType: assignments.moduleType,
-        promptConfig: assignments.promptConfig,
-        timeLimitSec: assignments.timeLimitSec,
-        allowRevision: assignments.allowRevision,
-        maxAttempts: assignments.maxAttempts,
-        strictMode: assignments.strictMode,
-        blockPaste: assignments.blockPaste,
-        status: assignments.status,
-      })
-      .from(assignments)
-      .innerJoin(courses, eq(assignments.courseId, courses.id))
-      .innerJoin(rubrics, eq(assignments.rubricId, rubrics.id))
-      .leftJoin(classes, eq(assignments.classId, classes.id))
-      .where(eq(assignments.id, trimmedId))
-      .limit(1);
-
-    const assignment = rows[0];
     if (!assignment) {
       return { status: 'not_found' };
     }
 
-    const allowed = await authorizeAssignmentAccess(viewer, assignment.classId);
+    const allowed = await authorizeAssignmentAccess(
+      db,
+      viewer,
+      assignment.classId,
+      'read',
+    );
     if (!allowed) {
       return { status: 'forbidden' };
     }
@@ -684,35 +1025,37 @@ export async function getWritingPracticeWorkspace(
         : modeConfig.defaultTimeLimitSec;
     const effectiveSteps = buildEffectiveSteps(modeConfig, effectiveTimeLimitSec);
 
-    const siblingRows = await db
-      .select({
-        id: submissions.id,
-        attemptNo: submissions.attemptNo,
-        content: submissions.content,
-        wordCount: submissions.wordCount,
-        durationSec: submissions.durationSec,
-        telemetry: submissions.telemetry,
-        isFlagged: submissions.isFlagged,
-        status: submissions.status,
-        submittedAt: submissions.submittedAt,
-        updatedAt: submissions.updatedAt,
-      })
-      .from(submissions)
-      .where(
-        and(
-          eq(submissions.assignmentId, assignment.id),
-          eq(submissions.studentId, viewer.id),
-        ),
-      )
-      .orderBy(desc(submissions.attemptNo));
+    const readOnlyPreview = Boolean(
+      assignment.classId && viewer.role !== 'student',
+    );
 
-    const draftRow = siblingRows.find((row) => row.status === 'draft') ?? null;
+    const siblingRows = readOnlyPreview
+      ? []
+      : await db
+          .select({
+            id: submissions.id,
+            attemptNo: submissions.attemptNo,
+            content: submissions.content,
+            wordCount: submissions.wordCount,
+            durationSec: submissions.durationSec,
+            telemetry: submissions.telemetry,
+            isFlagged: submissions.isFlagged,
+            status: submissions.status,
+            submittedAt: submissions.submittedAt,
+            updatedAt: submissions.updatedAt,
+          })
+          .from(submissions)
+          .where(
+            and(
+              eq(submissions.assignmentId, assignment.id),
+              eq(submissions.studentId, viewer.id),
+            ),
+          )
+          .orderBy(desc(submissions.attemptNo));
+
     const nonDraftRows = siblingRows.filter((row) => row.status !== 'draft');
-    const latestNonDraft = nonDraftRows[0] ?? null;
-
-    let latestReleased = false;
-    let hasPendingAttempt = false;
-    if (nonDraftRows.length > 0) {
+    let releasedSet = new Set<string>();
+    if (nonDraftRows.length > 0 && assignment.classId) {
       const releasedRows = await db
         .select({ submissionId: grades.submissionId })
         .from(grades)
@@ -725,50 +1068,25 @@ export async function getWritingPracticeWorkspace(
             eq(grades.isReleased, true),
           ),
         );
-      const releasedSet = new Set(releasedRows.map((row) => row.submissionId));
-      latestReleased = latestNonDraft ? releasedSet.has(latestNonDraft.id) : false;
-      hasPendingAttempt = nonDraftRows.some((row) => !releasedSet.has(row.id));
+      releasedSet = new Set(releasedRows.map((row) => row.submissionId));
     }
 
-    let state: PracticeWorkspaceState = 'ready';
-    let attemptNo = 1;
-
-    if (assignment.status === 'closed') {
-      state = 'closed';
-      attemptNo = draftRow?.attemptNo ?? latestNonDraft?.attemptNo ?? 1;
-    } else if (draftRow) {
-      state = 'ready';
-      attemptNo = draftRow.attemptNo;
-    } else if (!latestNonDraft) {
-      state = 'ready';
-      attemptNo = 1;
-    } else if (!assignment.classId) {
-      // Self-practice allows restarting up to maxAttempts without waiting on teacher review.
-      if (latestNonDraft.attemptNo < assignment.maxAttempts) {
-        state = 'ready';
-        attemptNo = latestNonDraft.attemptNo + 1;
-      } else {
-        state = 'submitted_locked';
-        attemptNo = latestNonDraft.attemptNo;
-      }
-    } else {
-      if (
-        !assignment.allowRevision ||
-        latestNonDraft.attemptNo >= assignment.maxAttempts
-      ) {
-        state = 'submitted_locked';
-        attemptNo = latestNonDraft.attemptNo;
-      } else if (hasPendingAttempt) {
-        state = 'pending_review';
-        attemptNo = latestNonDraft.attemptNo;
-      } else {
-        state = 'ready';
-        attemptNo = latestNonDraft.attemptNo + 1;
-      }
-    }
+    const evaluation = evaluateAttemptState({
+      assignmentStatus: assignment.status as AssignmentStatus,
+      classId: assignment.classId,
+      allowRevision: Boolean(assignment.allowRevision),
+      maxAttempts: assignment.maxAttempts,
+      siblings: siblingRows,
+      releasedSet,
+    });
 
     let draft: PracticeDraftSnapshot | null = null;
-    if (draftRow && state === 'ready') {
+    if (
+      !readOnlyPreview &&
+      evaluation.eligibleDraft &&
+      evaluation.workspaceState === 'ready'
+    ) {
+      const draftRow = evaluation.eligibleDraft;
       const parts = extractDraftParts(draftRow.content, effectiveSteps.length);
       draft = {
         submissionId: draftRow.id,
@@ -778,7 +1096,10 @@ export async function getWritingPracticeWorkspace(
         sections: parts.sections,
         practiceState: parts.practiceState,
         wordCount: draftRow.wordCount,
-        durationSec: Math.min(effectiveTimeLimitSec, Math.max(0, draftRow.durationSec)),
+        durationSec: Math.min(
+          effectiveTimeLimitSec,
+          Math.max(0, draftRow.durationSec),
+        ),
         telemetry: assignment.strictMode
           ? sanitizeTelemetry(draftRow.telemetry)
           : { tabSwitches: 0, pasteEvents: [] },
@@ -787,23 +1108,25 @@ export async function getWritingPracticeWorkspace(
       };
     }
 
-    const latestSubmitted: PracticeSubmittedSnapshot | null = latestNonDraft
-      ? {
-          submissionId: latestNonDraft.id,
-          attemptNo: latestNonDraft.attemptNo,
-          status: latestNonDraft.status,
-          wordCount: latestNonDraft.wordCount,
-          durationSec: latestNonDraft.durationSec,
-          submittedAt: toIso(latestNonDraft.submittedAt),
-          isReleased: latestReleased,
-        }
-      : null;
+    const latestSubmitted: PracticeSubmittedSnapshot | null =
+      !readOnlyPreview && evaluation.latestNonDraft
+        ? {
+            submissionId: evaluation.latestNonDraft.id,
+            attemptNo: evaluation.latestNonDraft.attemptNo,
+            status: evaluation.latestNonDraft.status,
+            wordCount: evaluation.latestNonDraft.wordCount,
+            durationSec: evaluation.latestNonDraft.durationSec,
+            submittedAt: toIso(evaluation.latestNonDraft.submittedAt),
+            isReleased: evaluation.latestReleased,
+          }
+        : null;
 
     return {
       status: 'ok',
       workspace: {
-        state,
+        state: evaluation.workspaceState,
         viewerId: viewer.id,
+        readOnlyPreview,
         assignment: {
           id: assignment.id,
           title: assignment.title,
@@ -827,7 +1150,7 @@ export async function getWritingPracticeWorkspace(
         },
         modeConfig,
         effectiveSteps,
-        attemptNo,
+        attemptNo: evaluation.attemptNo,
         draft,
         latestSubmitted,
       },
@@ -838,81 +1161,81 @@ export async function getWritingPracticeWorkspace(
   }
 }
 
-interface TxSubmissionRow {
-  id: string;
-  attemptNo: number;
-  status: SubmissionStatus;
+interface TxSubmissionRow extends SummaryLikeRow {
   durationSec: number;
   telemetry: SubmissionTelemetry;
+  isFlagged: boolean;
   content: SubmissionContent;
 }
 
-function resolveNextAttemptEligibility(params: {
-  classId: string | null;
-  allowRevision: boolean;
-  maxAttempts: number;
-  siblings: readonly TxSubmissionRow[];
-  releasedSet: Set<string>;
-}):
-  | { ok: true; draft: TxSubmissionRow | null; attemptNo: number }
-  | { ok: false; status: 403 | 409; code: string } {
-  const draft = params.siblings.find((row) => row.status === 'draft') ?? null;
-  if (draft) {
-    return { ok: true, draft, attemptNo: draft.attemptNo };
-  }
+async function queryMutationAssignmentRow(
+  executor: ReadExecutor,
+  assignmentId: string,
+) {
+  const rows = await executor
+    .select({
+      id: assignments.id,
+      classId: assignments.classId,
+      moduleType: assignments.moduleType,
+      promptConfig: assignments.promptConfig,
+      timeLimitSec: assignments.timeLimitSec,
+      allowRevision: assignments.allowRevision,
+      maxAttempts: assignments.maxAttempts,
+      strictMode: assignments.strictMode,
+      status: assignments.status,
+    })
+    .from(assignments)
+    .where(eq(assignments.id, assignmentId))
+    .limit(1);
 
-  const nonDrafts = params.siblings.filter((row) => row.status !== 'draft');
-  const latestNonDraft = nonDrafts[0] ?? null;
-  if (!latestNonDraft) {
-    return { ok: true, draft: null, attemptNo: 1 };
-  }
-
-  const maxAttempts = Math.max(1, params.maxAttempts);
-  if (latestNonDraft.attemptNo >= maxAttempts) {
-    return { ok: false, status: 403, code: 'MAX_ATTEMPTS_REACHED' };
-  }
-
-  if (params.classId) {
-    if (!params.allowRevision) {
-      return { ok: false, status: 409, code: 'ALREADY_SUBMITTED' };
-    }
-    const hasPending = nonDrafts.some((row) => !params.releasedSet.has(row.id));
-    if (hasPending) {
-      return { ok: false, status: 409, code: 'PENDING_REVISION_EXISTS' };
-    }
-  }
-
-  return { ok: true, draft: null, attemptNo: latestNonDraft.attemptNo + 1 };
+  return rows[0];
 }
 
-/**
- * Persists an autosaved or manual writing practice draft (`status = 'draft'`)
- * with monotonic duration/telemetry merging and `strict_mode` auto-flagging.
- */
-export async function saveWritingPracticeDraft(
-  viewer: { id: string; role: AuthenticatedRole },
-  assignmentId: string,
-  rawInput: PracticeDraftPayloadInput,
-): Promise<SavePracticeDraftResult> {
-  const trimmedId = typeof assignmentId === 'string' ? assignmentId.trim() : '';
+type PracticeMutationResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: 400 | 403 | 404 | 409 | 503;
+      code: string;
+    };
+
+async function persistWritingPracticeMutation(params: {
+  mode: 'draft';
+  viewer: { id: string; role: AuthenticatedRole };
+  assignmentId: string;
+  input: PracticeDraftPayload;
+}): Promise<SavePracticeDraftResult>;
+async function persistWritingPracticeMutation(params: {
+  mode: 'submit';
+  viewer: { id: string; role: AuthenticatedRole };
+  assignmentId: string;
+  input: PracticeSubmitPayload;
+}): Promise<SubmitPracticeResult>;
+async function persistWritingPracticeMutation(params: {
+  mode: 'draft' | 'submit';
+  viewer: { id: string; role: AuthenticatedRole };
+  assignmentId: string;
+  input: PracticeDraftPayload | PracticeSubmitPayload;
+}): Promise<
+  PracticeMutationResult<SavePracticeDraftResultData | SubmitPracticeResultData>
+> {
+  const trimmedId =
+    typeof params.assignmentId === 'string' ? params.assignmentId.trim() : '';
   if (!trimmedId) {
     return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
   }
 
-  const parsed = practiceDraftPayloadSchema.safeParse(rawInput);
-  if (!parsed.success) {
-    const firstMsg = parsed.error.issues[0]?.message;
-    return {
-      ok: false,
-      status: 400,
-      code:
-        firstMsg === 'PRACTICE_TEXT_TOO_LONG' ||
-        firstMsg === 'PRACTICE_TITLE_TOO_LONG'
-          ? firstMsg
-          : 'VALIDATION_ERROR',
-    };
+  const isSubmit = params.mode === 'submit';
+  const submitInput = isSubmit ? (params.input as PracticeSubmitPayload) : null;
+
+  if (
+    isSubmit &&
+    !submitInput!.autoSubmit &&
+    assembleSubmissionText(params.input.text, params.input.sections).trim()
+      .length === 0
+  ) {
+    return { ok: false, status: 400, code: 'PRACTICE_TEXT_REQUIRED' };
   }
-  const input = parsed.data;
 
   const db = getDb();
   if (!db) {
@@ -920,31 +1243,33 @@ export async function saveWritingPracticeDraft(
   }
 
   try {
-    await ensureCanonicalPracticeAssignmentInDb(trimmedId, db);
-
     return await db.transaction(async (tx) => {
-      const assignmentRows = await tx
-        .select({
-          id: assignments.id,
-          classId: assignments.classId,
-          moduleType: assignments.moduleType,
-          promptConfig: assignments.promptConfig,
-          timeLimitSec: assignments.timeLimitSec,
-          allowRevision: assignments.allowRevision,
-          maxAttempts: assignments.maxAttempts,
-          strictMode: assignments.strictMode,
-          status: assignments.status,
-        })
-        .from(assignments)
-        .where(eq(assignments.id, trimmedId))
-        .limit(1);
+      // Serialize per-(assignment, viewer) mutations across Attempt 1 & N+1 phantom inserts.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`writing_practice:${trimmedId}`}), hashtext(${params.viewer.id}))`,
+      );
 
-      const assignment = assignmentRows[0];
+      let assignment = await queryMutationAssignmentRow(tx, trimmedId);
+      if (!assignment && getCanonicalPracticeTemplateById(trimmedId)) {
+        const ensured = await ensureCanonicalPracticeAssignmentInDb(
+          trimmedId,
+          tx,
+        );
+        if (ensured) {
+          assignment = await queryMutationAssignmentRow(tx, trimmedId);
+        }
+      }
+
       if (!assignment) {
         return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
       }
 
-      const allowed = await authorizeAssignmentAccess(viewer, assignment.classId);
+      const allowed = await authorizeAssignmentAccess(
+        tx,
+        params.viewer,
+        assignment.classId,
+        'write',
+      );
       if (!allowed) {
         return { ok: false, status: 403, code: 'FORBIDDEN' };
       }
@@ -969,13 +1294,14 @@ export async function saveWritingPracticeDraft(
           status: submissions.status,
           durationSec: submissions.durationSec,
           telemetry: submissions.telemetry,
+          isFlagged: submissions.isFlagged,
           content: submissions.content,
         })
         .from(submissions)
         .where(
           and(
             eq(submissions.assignmentId, assignment.id),
-            eq(submissions.studentId, viewer.id),
+            eq(submissions.studentId, params.viewer.id),
           ),
         )
         .orderBy(desc(submissions.attemptNo))
@@ -998,7 +1324,8 @@ export async function saveWritingPracticeDraft(
           : [];
       const releasedSet = new Set(releasedRows.map((row) => row.submissionId));
 
-      const eligibility = resolveNextAttemptEligibility({
+      const evaluation = evaluateAttemptState({
+        assignmentStatus: assignment.status as AssignmentStatus,
         classId: assignment.classId,
         allowRevision: Boolean(assignment.allowRevision),
         maxAttempts: assignment.maxAttempts,
@@ -1006,30 +1333,29 @@ export async function saveWritingPracticeDraft(
         releasedSet,
       });
 
-      if (!eligibility.ok) {
-        return { ok: false, status: eligibility.status, code: eligibility.code };
+      if (evaluation.mutationError) {
+        return {
+          ok: false,
+          status: evaluation.mutationError.status,
+          code: evaluation.mutationError.code,
+        };
       }
 
-      const existingDraft = eligibility.draft;
+      const existingDraft = evaluation.eligibleDraft;
       const existingParts = existingDraft
         ? extractDraftParts(existingDraft.content, modeConfig.steps.length)
         : null;
 
       const clampedStepIndex = Math.max(
         0,
-        Math.min(modeConfig.steps.length - 1, input.activeStepIndex),
+        Math.min(modeConfig.steps.length - 1, params.input.activeStepIndex),
       );
       const mergedStepElapsed = mergeStepElapsedMonotonic(
         existingParts?.practiceState.stepElapsedSec ?? {},
-        input.stepElapsedSec,
+        params.input.stepElapsedSec,
       );
 
-      const mergedDurationSec = Math.min(
-        effectiveTimeLimitSec,
-        Math.max(existingDraft?.durationSec ?? 0, input.durationSec),
-      );
-
-      const incomingTelemetry = sanitizeTelemetry(input.telemetry);
+      const incomingTelemetry = sanitizeTelemetry(params.input.telemetry);
       const mergedTelemetry: SubmissionTelemetry = assignment.strictMode
         ? mergeTelemetryMonotonic(
             sanitizeTelemetry(existingDraft?.telemetry),
@@ -1037,21 +1363,97 @@ export async function saveWritingPracticeDraft(
           )
         : { tabSwitches: 0, pasteEvents: [] };
 
-      const isFlagged = evaluateStrictModeFlag(
-        Boolean(assignment.strictMode),
-        mergedTelemetry,
+      const isFlagged = assignment.strictMode
+        ? Boolean(existingDraft?.isFlagged) ||
+          evaluateStrictModeFlag(true, mergedTelemetry)
+        : false;
+
+      const maxObservedDurationSec = Math.max(
+        existingDraft?.durationSec ?? 0,
+        params.input.durationSec,
       );
 
-      const assembledText = assembleSubmissionText(input.text, input.sections);
-      const wordCount = countWords(assembledText);
-      const content = buildSubmissionContentPayload({
-        text: input.text,
-        title: input.title,
-        sections: input.sections,
-        activeStepIndex: clampedStepIndex,
-        stepElapsedSec: mergedStepElapsed,
-      });
+      let mergedDurationSec = Math.min(
+        effectiveTimeLimitSec,
+        maxObservedDurationSec,
+      );
+      let wordCount = 0;
+      let content: SubmissionContent;
+      let effectiveAutoSubmitted = false;
+
+      if (isSubmit) {
+        const autoSubmit = Boolean(submitInput?.autoSubmit);
+        const hasIncomingText = params.input.text.trim().length > 0;
+        const hasIncomingSections = Object.values(params.input.sections).some(
+          (val) => val.trim().length > 0,
+        );
+
+        const resolvedRawText =
+          autoSubmit &&
+          !hasIncomingText &&
+          existingParts &&
+          existingParts.text.trim().length > 0
+            ? existingParts.text
+            : params.input.text;
+        const resolvedSections =
+          autoSubmit &&
+          !hasIncomingSections &&
+          existingParts &&
+          Object.keys(existingParts.sections).length > 0
+            ? existingParts.sections
+            : params.input.sections;
+        const resolvedTitle =
+          params.input.title ??
+          (autoSubmit && existingParts?.title ? existingParts.title : undefined);
+
+        const resolvedText = assembleSubmissionText(
+          resolvedRawText,
+          resolvedSections,
+        );
+        const timeoutThreshold = Math.max(
+          0,
+          effectiveTimeLimitSec - TIMEOUT_GRACE_WINDOW_SEC,
+        );
+        const isAtOrNearTimeout = maxObservedDurationSec >= timeoutThreshold;
+
+        if (
+          resolvedText.trim().length === 0 &&
+          !(autoSubmit && isAtOrNearTimeout)
+        ) {
+          return { ok: false, status: 400, code: 'PRACTICE_TEXT_REQUIRED' };
+        }
+
+        effectiveAutoSubmitted = autoSubmit && isAtOrNearTimeout;
+        if (effectiveAutoSubmitted) {
+          mergedDurationSec = effectiveTimeLimitSec;
+        }
+
+        wordCount = countWords(resolvedText);
+        content = buildSubmissionContentPayload({
+          text: resolvedText,
+          title: resolvedTitle,
+          sections: resolvedSections,
+          activeStepIndex: clampedStepIndex,
+          stepElapsedSec: mergedStepElapsed,
+        });
+      } else {
+        const assembledText = assembleSubmissionText(
+          params.input.text,
+          params.input.sections,
+        );
+        wordCount = countWords(assembledText);
+        content = buildSubmissionContentPayload({
+          text: params.input.text,
+          title: params.input.title,
+          sections: params.input.sections,
+          activeStepIndex: clampedStepIndex,
+          stepElapsedSec: mergedStepElapsed,
+        });
+      }
+
       const now = new Date();
+      const targetStatus: SubmissionStatus = isSubmit ? 'submitted' : 'draft';
+      const submittedAt = isSubmit ? now : null;
 
       let submissionId: string;
       if (existingDraft) {
@@ -1064,8 +1466,8 @@ export async function saveWritingPracticeDraft(
             durationSec: mergedDurationSec,
             telemetry: mergedTelemetry,
             isFlagged,
-            status: 'draft',
-            submittedAt: null,
+            status: targetStatus,
+            submittedAt,
             updatedAt: now,
           })
           .where(
@@ -1084,26 +1486,45 @@ export async function saveWritingPracticeDraft(
         await tx.insert(submissions).values({
           id: submissionId,
           assignmentId: assignment.id,
-          studentId: viewer.id,
+          studentId: params.viewer.id,
           classId: assignment.classId ?? null,
-          attemptNo: eligibility.attemptNo,
+          attemptNo: evaluation.attemptNo,
           content,
           wordCount,
           durationSec: mergedDurationSec,
           telemetry: mergedTelemetry,
           isFlagged,
-          status: 'draft',
-          submittedAt: null,
+          status: targetStatus,
+          submittedAt,
           createdAt: now,
           updatedAt: now,
         });
+      }
+
+      if (isSubmit) {
+        return {
+          ok: true,
+          data: {
+            submissionId,
+            assignmentId: assignment.id,
+            classId: assignment.classId ?? null,
+            attemptNo: evaluation.attemptNo,
+            wordCount,
+            durationSec: mergedDurationSec,
+            isFlagged,
+            telemetry: mergedTelemetry,
+            status: 'submitted',
+            submittedAt: now.toISOString(),
+            autoSubmitted: effectiveAutoSubmitted,
+          },
+        };
       }
 
       return {
         ok: true,
         data: {
           submissionId,
-          attemptNo: eligibility.attemptNo,
+          attemptNo: evaluation.attemptNo,
           wordCount,
           durationSec: mergedDurationSec,
           isFlagged,
@@ -1115,11 +1536,53 @@ export async function saveWritingPracticeDraft(
   } catch (error) {
     const pgError = extractPgError(error);
     if (pgError.code === '23505') {
-      return { ok: false, status: 409, code: 'DRAFT_CONFLICT' };
+      return {
+        ok: false,
+        status: 409,
+        code: isSubmit ? 'SUBMISSION_CONFLICT' : 'DRAFT_CONFLICT',
+      };
     }
-    console.error('[writing-practice] Failed to save draft:', error);
+    console.error(
+      isSubmit
+        ? '[writing-practice] Failed to submit writing:'
+        : '[writing-practice] Failed to save draft:',
+      error,
+    );
     return { ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' };
   }
+}
+
+/**
+ * Persists an autosaved or manual writing practice draft (`status = 'draft'`)
+ * with monotonic duration/telemetry merging and `strict_mode` auto-flagging.
+ */
+export async function saveWritingPracticeDraft(
+  viewer: { id: string; role: AuthenticatedRole },
+  assignmentId: string,
+  rawInput: PracticeDraftPayloadInput | PracticeDraftPayload,
+  options?: { prevalidated?: boolean },
+): Promise<SavePracticeDraftResult> {
+  let validatedInput: PracticeDraftPayload;
+  if (options?.prevalidated) {
+    validatedInput = rawInput as PracticeDraftPayload;
+  } else {
+    const parsed = practiceDraftPayloadSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        status: 400,
+        code: mapPracticeZodErrorCode(parsed.error),
+      };
+    }
+    validatedInput = parsed.data;
+  }
+
+  return persistWritingPracticeMutation({
+    mode: 'draft',
+    viewer,
+    assignmentId,
+    input: validatedInput,
+  });
 }
 
 /**
@@ -1129,245 +1592,28 @@ export async function saveWritingPracticeDraft(
 export async function submitWritingPractice(
   viewer: { id: string; role: AuthenticatedRole },
   assignmentId: string,
-  rawInput: PracticeSubmitPayloadInput,
+  rawInput: PracticeSubmitPayloadInput | PracticeSubmitPayload,
+  options?: { prevalidated?: boolean },
 ): Promise<SubmitPracticeResult> {
-  const trimmedId = typeof assignmentId === 'string' ? assignmentId.trim() : '';
-  if (!trimmedId) {
-    return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
-  }
-
-  const parsed = practiceSubmitPayloadSchema.safeParse(rawInput);
-  if (!parsed.success) {
-    const firstMsg = parsed.error.issues[0]?.message;
-    return {
-      ok: false,
-      status: 400,
-      code:
-        firstMsg === 'PRACTICE_TEXT_TOO_LONG' ||
-        firstMsg === 'PRACTICE_TITLE_TOO_LONG'
-          ? firstMsg
-          : 'VALIDATION_ERROR',
-    };
-  }
-  const input = parsed.data;
-
-  const finalText = assembleSubmissionText(input.text, input.sections);
-  if (!input.autoSubmit && finalText.trim().length === 0) {
-    return { ok: false, status: 400, code: 'PRACTICE_TEXT_REQUIRED' };
-  }
-
-  const db = getDb();
-  if (!db) {
-    return { ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' };
-  }
-
-  try {
-    await ensureCanonicalPracticeAssignmentInDb(trimmedId, db);
-
-    return await db.transaction(async (tx) => {
-      const assignmentRows = await tx
-        .select({
-          id: assignments.id,
-          classId: assignments.classId,
-          moduleType: assignments.moduleType,
-          promptConfig: assignments.promptConfig,
-          timeLimitSec: assignments.timeLimitSec,
-          allowRevision: assignments.allowRevision,
-          maxAttempts: assignments.maxAttempts,
-          strictMode: assignments.strictMode,
-          status: assignments.status,
-        })
-        .from(assignments)
-        .where(eq(assignments.id, trimmedId))
-        .limit(1);
-
-      const assignment = assignmentRows[0];
-      if (!assignment) {
-        return { ok: false, status: 404, code: 'ASSIGNMENT_NOT_FOUND' };
-      }
-
-      const allowed = await authorizeAssignmentAccess(viewer, assignment.classId);
-      if (!allowed) {
-        return { ok: false, status: 403, code: 'FORBIDDEN' };
-      }
-
-      if (assignment.status !== 'open') {
-        return { ok: false, status: 403, code: 'ASSIGNMENT_NOT_OPEN' };
-      }
-
-      const promptConfig = sanitizePromptConfig(assignment.promptConfig);
-      const modeConfig = getPracticeModeConfig(
-        resolvePracticeModeId(assignment.moduleType, promptConfig),
-      );
-      const effectiveTimeLimitSec =
-        typeof assignment.timeLimitSec === 'number' && assignment.timeLimitSec > 0
-          ? assignment.timeLimitSec
-          : modeConfig.defaultTimeLimitSec;
-
-      const siblings = (await tx
-        .select({
-          id: submissions.id,
-          attemptNo: submissions.attemptNo,
-          status: submissions.status,
-          durationSec: submissions.durationSec,
-          telemetry: submissions.telemetry,
-          content: submissions.content,
-        })
-        .from(submissions)
-        .where(
-          and(
-            eq(submissions.assignmentId, assignment.id),
-            eq(submissions.studentId, viewer.id),
-          ),
-        )
-        .orderBy(desc(submissions.attemptNo))
-        .for('update')) as TxSubmissionRow[];
-
-      const nonDraftIds = siblings
-        .filter((row) => row.status !== 'draft')
-        .map((row) => row.id);
-      const releasedRows =
-        nonDraftIds.length > 0 && assignment.classId
-          ? await tx
-              .select({ submissionId: grades.submissionId })
-              .from(grades)
-              .where(
-                and(
-                  inArray(grades.submissionId, nonDraftIds),
-                  eq(grades.isReleased, true),
-                ),
-              )
-          : [];
-      const releasedSet = new Set(releasedRows.map((row) => row.submissionId));
-
-      const eligibility = resolveNextAttemptEligibility({
-        classId: assignment.classId,
-        allowRevision: Boolean(assignment.allowRevision),
-        maxAttempts: assignment.maxAttempts,
-        siblings,
-        releasedSet,
-      });
-
-      if (!eligibility.ok) {
-        return { ok: false, status: eligibility.status, code: eligibility.code };
-      }
-
-      const existingDraft = eligibility.draft;
-      const existingParts = existingDraft
-        ? extractDraftParts(existingDraft.content, modeConfig.steps.length)
-        : null;
-
-      const clampedStepIndex = Math.max(
-        0,
-        Math.min(modeConfig.steps.length - 1, input.activeStepIndex),
-      );
-      const mergedStepElapsed = mergeStepElapsedMonotonic(
-        existingParts?.practiceState.stepElapsedSec ?? {},
-        input.stepElapsedSec,
-      );
-
-      const mergedDurationSec = Math.min(
-        effectiveTimeLimitSec,
-        Math.max(
-          existingDraft?.durationSec ?? 0,
-          input.autoSubmit
-            ? Math.max(input.durationSec, effectiveTimeLimitSec)
-            : input.durationSec,
-        ),
-      );
-
-      const incomingTelemetry = sanitizeTelemetry(input.telemetry);
-      const mergedTelemetry: SubmissionTelemetry = assignment.strictMode
-        ? mergeTelemetryMonotonic(
-            sanitizeTelemetry(existingDraft?.telemetry),
-            incomingTelemetry,
-          )
-        : { tabSwitches: 0, pasteEvents: [] };
-
-      const isFlagged = evaluateStrictModeFlag(
-        Boolean(assignment.strictMode),
-        mergedTelemetry,
-      );
-
-      const wordCount = countWords(finalText);
-      const content = buildSubmissionContentPayload({
-        text: finalText,
-        title: input.title,
-        sections: input.sections,
-        activeStepIndex: clampedStepIndex,
-        stepElapsedSec: mergedStepElapsed,
-      });
-      const now = new Date();
-
-      let submissionId: string;
-      if (existingDraft) {
-        submissionId = existingDraft.id;
-        const updatedRows = await tx
-          .update(submissions)
-          .set({
-            content,
-            wordCount,
-            durationSec: mergedDurationSec,
-            telemetry: mergedTelemetry,
-            isFlagged,
-            status: 'submitted',
-            submittedAt: now,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(submissions.id, existingDraft.id),
-              eq(submissions.status, 'draft'),
-            ),
-          )
-          .returning({ id: submissions.id });
-
-        if (updatedRows.length === 0) {
-          return { ok: false, status: 409, code: 'ALREADY_SUBMITTED' };
-        }
-      } else {
-        submissionId = randomUUID();
-        await tx.insert(submissions).values({
-          id: submissionId,
-          assignmentId: assignment.id,
-          studentId: viewer.id,
-          classId: assignment.classId ?? null,
-          attemptNo: eligibility.attemptNo,
-          content,
-          wordCount,
-          durationSec: mergedDurationSec,
-          telemetry: mergedTelemetry,
-          isFlagged,
-          status: 'submitted',
-          submittedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-
+  let validatedInput: PracticeSubmitPayload;
+  if (options?.prevalidated) {
+    validatedInput = rawInput as PracticeSubmitPayload;
+  } else {
+    const parsed = practiceSubmitPayloadSchema.safeParse(rawInput);
+    if (!parsed.success) {
       return {
-        ok: true,
-        data: {
-          submissionId,
-          assignmentId: assignment.id,
-          classId: assignment.classId ?? null,
-          attemptNo: eligibility.attemptNo,
-          wordCount,
-          durationSec: mergedDurationSec,
-          isFlagged,
-          telemetry: mergedTelemetry,
-          status: 'submitted',
-          submittedAt: now.toISOString(),
-          autoSubmitted: input.autoSubmit,
-        },
+        ok: false,
+        status: 400,
+        code: mapPracticeZodErrorCode(parsed.error),
       };
-    });
-  } catch (error) {
-    const pgError = extractPgError(error);
-    if (pgError.code === '23505') {
-      return { ok: false, status: 409, code: 'SUBMISSION_CONFLICT' };
     }
-    console.error('[writing-practice] Failed to submit writing:', error);
-    return { ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' };
+    validatedInput = parsed.data;
   }
+
+  return persistWritingPracticeMutation({
+    mode: 'submit',
+    viewer,
+    assignmentId,
+    input: validatedInput,
+  });
 }

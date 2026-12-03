@@ -42,7 +42,7 @@ import {
   type TeacherGradeRecord,
   type TeacherSubmissionDetail,
 } from '@/lib/grading/workspace';
-import type { AiGradeSuccessData } from '@/lib/ai/grading-service';
+import type { AiGradeSuccessData } from '@/lib/ai/grading';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { formatScoreDelta } from '@/lib/results/revisions';
 import { cn } from '@/lib/utils';
@@ -84,17 +84,17 @@ export function TeacherGradingWorkspaceClient({
   const [aiGrade, setAiGrade] = useState<TeacherGradeRecord | null>(
     detail.aiGrade,
   );
-  const [hasSavedTeacherGrade, setHasSavedTeacherGrade] = useState<boolean>(
-    Boolean(detail.teacherGrade),
+  const [aiPrefillActive, setAiPrefillActive] = useState<boolean>(
+    () => !detail.teacherGrade && Boolean(detail.aiGrade),
   );
-  const usingAiSeed = !hasSavedTeacherGrade && Boolean(aiGrade);
+  const usingAiSeed = aiPrefillActive && Boolean(aiGrade);
   const [confirmUnreleaseDraft, setConfirmUnreleaseDraft] = useState(false);
 
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>(
     detail.status,
   );
   const [releasedAt, setReleasedAt] = useState<string | null>(
-    detail.teacherGrade?.releasedAt ?? null,
+    detail.teacherGrade?.releasedAt ?? detail.aiGrade?.releasedAt ?? null,
   );
   const [criteriaScores, setCriteriaScores] = useState<CriterionScore[]>(() =>
     buildInitialCriteriaScores(
@@ -272,10 +272,15 @@ export function TeacherGradingWorkspaceClient({
       }
 
       setAiGrade(payload.grade);
-      setHasSavedTeacherGrade(false);
+      setAiPrefillActive(true);
       setConfirmUnreleaseDraft(false);
       setSubmissionStatus(payload.submissionStatus);
-      setReleasedAt(payload.grade.releasedAt);
+      if (
+        payload.grade.releasedAt !== null ||
+        payload.submissionStatus !== 'released'
+      ) {
+        setReleasedAt(payload.grade.releasedAt);
+      }
       setCriteriaScores(
         buildInitialCriteriaScores(
           detail.rubric.criteria,
@@ -351,7 +356,7 @@ export function TeacherGradingWorkspaceClient({
         return;
       }
 
-      setHasSavedTeacherGrade(true);
+      setAiPrefillActive(false);
       setConfirmUnreleaseDraft(false);
       setSubmissionStatus(payload.submissionStatus);
       setReleasedAt(payload.grade.releasedAt);

@@ -583,6 +583,11 @@ export async function saveTeacherGrade(
 
   try {
     return await db.transaction(async (tx) => {
+      // Lock submissions row before touching grades to match gradeSubmissionWithAi lock ordering and prevent 40P01 deadlocks.
+      await tx.execute(
+        sql`SELECT 1 FROM submissions WHERE id = ${trimmedSubmissionId} FOR UPDATE`,
+      );
+
       const targetRows = await tx
         .select({
           submissionId: submissions.id,

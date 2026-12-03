@@ -11,7 +11,10 @@ export const MAX_PRACTICE_TEXT_LENGTH = 50_000;
 export const MAX_PRACTICE_TITLE_LENGTH = 200;
 export const MAX_PRACTICE_SECTION_LENGTH = 10_000;
 export const MAX_PRACTICE_SECTIONS = 12;
+export const MAX_PRACTICE_RECORD_KEY_LENGTH = 100;
+export const MAX_PRACTICE_STEP_KEYS = 20;
 export const MAX_PRACTICE_DURATION_SEC = 86_400;
+export const FUTURE_TIMESTAMP_SKEW_MS = 60_000;
 
 const PROTOTYPE_POLLUTION_KEYS = new Set([
   '__proto__',
@@ -19,19 +22,101 @@ const PROTOTYPE_POLLUTION_KEYS = new Set([
   'prototype',
 ]);
 
+/**
+ * Normalizes an ISO timestamp to UTC (`...Z`) and clamps future timestamps
+ * beyond `nowMs + 60s` to prevent chronological tampering.
+ */
+export function normalizePasteEventAt(
+  rawAt: string,
+  nowMs = Date.now(),
+): string {
+  const parsedMs = Date.parse(rawAt);
+  if (!Number.isFinite(parsedMs)) {
+    return new Date(nowMs).toISOString();
+  }
+  const clampedMs = Math.min(parsedMs, nowMs + FUTURE_TIMESTAMP_SKEW_MS);
+  return new Date(clampedMs).toISOString();
+}
+
+export function isViolationPasteEvent(event: SubmissionPasteEvent): boolean {
+  return (
+    event.blocked || event.chars >= STRICT_MODE_SINGLE_PASTE_CHARS_THRESHOLD
+  );
+}
+
+function compareEventsByEpochMs(
+  a: SubmissionPasteEvent,
+  b: SubmissionPasteEvent,
+): number {
+  const diff = Date.parse(a.at) - Date.parse(b.at);
+  if (Number.isFinite(diff) && diff !== 0) {
+    return diff;
+  }
+  return a.at.localeCompare(b.at);
+}
+
+/**
+ * Keeps up to `MAX_TELEMETRY_PASTE_EVENTS` entries sorted chronologically while
+ * prioritizing `blocked` or threshold-exceeding violation events so evidence
+ * cannot be evicted by flooding benign events.
+ */
+export function pruneAndSortPasteEvents(
+  events: readonly SubmissionPasteEvent[],
+): SubmissionPasteEvent[] {
+  if (events.length <= MAX_TELEMETRY_PASTE_EVENTS) {
+    return [...events].sort(compareEventsByEpochMs);
+  }
+
+  const violations: SubmissionPasteEvent[] = [];
+  const nonViolations: SubmissionPasteEvent[] = [];
+
+  for (const event of events) {
+    if (isViolationPasteEvent(event)) {
+      violations.push(event);
+    } else {
+      nonViolations.push(event);
+    }
+  }
+
+  violations.sort(compareEventsByEpochMs);
+  nonViolations.sort(compareEventsByEpochMs);
+
+  const keptViolations = violations.slice(-MAX_TELEMETRY_PASTE_EVENTS);
+  const remainingSlots = MAX_TELEMETRY_PASTE_EVENTS - keptViolations.length;
+  const keptNonViolations =
+    remainingSlots > 0 ? nonViolations.slice(-remainingSlots) : [];
+
+  return [...keptViolations, ...keptNonViolations].sort(compareEventsByEpochMs);
+}
+
 export const practicePasteEventSchema = z.object({
-  at: z.iso.datetime({ offset: true }),
-  chars: z.number().int().min(0).max(MAX_PRACTICE_TEXT_LENGTH),
+  at: z.iso
+    .datetime({ offset: true })
+    .transform((at) => normalizePasteEventAt(at)),
+  chars: z
+    .number()
+    .finite()
+    .min(0)
+    .transform((n) => Math.min(MAX_PRACTICE_TEXT_LENGTH, Math.floor(n))),
   blocked: z.boolean(),
 });
 
 export const practiceTelemetryInputSchema = z.object({
-  tabSwitches: z.number().int().min(0).max(MAX_TELEMETRY_TAB_SWITCHES),
-  pasteEvents: z.array(practicePasteEventSchema).max(MAX_TELEMETRY_PASTE_EVENTS),
+  tabSwitches: z
+    .number()
+    .finite()
+    .min(0)
+    .transform((n) => Math.min(MAX_TELEMETRY_TAB_SWITCHES, Math.floor(n))),
+  pasteEvents: z
+    .array(practicePasteEventSchema)
+    .transform((events) => pruneAndSortPasteEvents(events)),
 });
 
 const safeSectionsSchema = z
-  .record(z.string(), z.string().max(MAX_PRACTICE_SECTION_LENGTH, 'PRACTICE_TEXT_TOO_LONG'))
+  .record(
+    z.string().max(MAX_PRACTICE_RECORD_KEY_LENGTH, 'VALIDATION_ERROR'),
+    z.string().max(MAX_PRACTICE_SECTION_LENGTH, 'PRACTICE_TEXT_TOO_LONG'),
+  )
   .refine(
     (obj) => Object.keys(obj).length <= MAX_PRACTICE_SECTIONS,
     'VALIDATION_ERROR',
@@ -49,8 +134,11 @@ const safeSectionsSchema = z
   });
 
 const safeStepElapsedSchema = z
-  .record(z.string(), z.number().int().min(0).max(MAX_PRACTICE_DURATION_SEC))
-  .refine((obj) => Object.keys(obj).length <= 20, 'VALIDATION_ERROR')
+  .record(
+    z.string().max(MAX_PRACTICE_RECORD_KEY_LENGTH, 'VALIDATION_ERROR'),
+    z.number().int().min(0).max(MAX_PRACTICE_DURATION_SEC),
+  )
+  .refine((obj) => Object.keys(obj).length <= MAX_PRACTICE_STEP_KEYS, 'VALIDATION_ERROR')
   .transform((obj) => {
     const clean: Record<string, number> = {};
     for (const [key, value] of Object.entries(obj)) {
@@ -109,6 +197,23 @@ export type PracticeDraftPayloadInput = z.input<
 export type PracticeSubmitPayloadInput = z.input<
   typeof practiceSubmitPayloadSchema
 >;
+export type PracticeDraftPayload = z.infer<typeof practiceDraftPayloadSchema>;
+export type PracticeSubmitPayload = z.infer<
+  typeof practiceSubmitPayloadSchema
+>;
+
+export function mapPracticeZodErrorCode(
+  error: z.ZodError,
+): 'PRACTICE_TEXT_TOO_LONG' | 'PRACTICE_TITLE_TOO_LONG' | 'VALIDATION_ERROR' {
+  const firstMsg = error.issues[0]?.message;
+  if (
+    firstMsg === 'PRACTICE_TEXT_TOO_LONG' ||
+    firstMsg === 'PRACTICE_TITLE_TOO_LONG'
+  ) {
+    return firstMsg;
+  }
+  return 'VALIDATION_ERROR';
+}
 
 export function sanitizeTelemetry(raw: unknown): SubmissionTelemetry {
   if (!raw || typeof raw !== 'object') {
@@ -133,13 +238,26 @@ export function sanitizeTelemetry(raw: unknown): SubmissionTelemetry {
       if (parsed.success) {
         pasteEvents.push(parsed.data);
       }
-      if (pasteEvents.length >= MAX_TELEMETRY_PASTE_EVENTS) {
-        break;
-      }
     }
   }
 
-  return { tabSwitches, pasteEvents };
+  return {
+    tabSwitches,
+    pasteEvents: pruneAndSortPasteEvents(pasteEvents),
+  };
+}
+
+function normalizePasteEventList(
+  events: readonly SubmissionPasteEvent[],
+): SubmissionPasteEvent[] {
+  const normalized: SubmissionPasteEvent[] = [];
+  for (const event of events) {
+    const parsed = practicePasteEventSchema.safeParse(event);
+    if (parsed.success) {
+      normalized.push(parsed.data);
+    }
+  }
+  return normalized;
 }
 
 export function mergeTelemetryMonotonic(
@@ -151,23 +269,41 @@ export function mergeTelemetryMonotonic(
     Math.max(existing.tabSwitches, incoming.tabSwitches),
   );
 
-  const seen = new Set<string>();
+  const countByKey = (events: readonly SubmissionPasteEvent[]) => {
+    const counts = new Map<string, { event: SubmissionPasteEvent; count: number }>();
+    for (const event of events) {
+      const key = `${event.at}|${event.chars}|${event.blocked ? '1' : '0'}`;
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, { event, count: 1 });
+      }
+    }
+    return counts;
+  };
+
+  const existingCounts = countByKey(normalizePasteEventList(existing.pasteEvents));
+  const incomingCounts = countByKey(normalizePasteEventList(incoming.pasteEvents));
+  const allKeys = new Set([...existingCounts.keys(), ...incomingCounts.keys()]);
   const combined: SubmissionPasteEvent[] = [];
 
-  for (const event of [...existing.pasteEvents, ...incoming.pasteEvents]) {
-    const key = `${event.at}|${event.chars}|${event.blocked ? '1' : '0'}`;
-    if (seen.has(key)) {
+  for (const key of allKeys) {
+    const ex = existingCounts.get(key);
+    const inc = incomingCounts.get(key);
+    const sample = ex?.event ?? inc?.event;
+    if (!sample) {
       continue;
     }
-    seen.add(key);
-    combined.push(event);
+    const maxCopies = Math.max(ex?.count ?? 0, inc?.count ?? 0);
+    for (let i = 0; i < maxCopies; i += 1) {
+      combined.push(sample);
+    }
   }
-
-  combined.sort((a, b) => a.at.localeCompare(b.at));
 
   return {
     tabSwitches,
-    pasteEvents: combined.slice(-MAX_TELEMETRY_PASTE_EVENTS),
+    pasteEvents: pruneAndSortPasteEvents(combined),
   };
 }
 

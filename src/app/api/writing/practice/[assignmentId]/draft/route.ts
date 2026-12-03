@@ -1,13 +1,6 @@
 import { NextResponse } from 'next/server';
-import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
-import { normalizeRole } from '@/lib/navigation';
-import {
-  isAuthError,
-  NO_STORE_HEADERS,
-  requireSession,
-  toAuthErrorResponse,
-} from '@/lib/rbac';
-import type { AuthenticatedRole } from '@/lib/rbac-policy';
+import { NO_STORE_HEADERS } from '@/lib/rbac';
+import { parseWritingPracticeRouteRequest } from '@/lib/writing/practice-route';
 import { saveWritingPracticeDraft } from '@/lib/writing/practice-service';
 import { practiceDraftPayloadSchema } from '@/lib/writing/practice-telemetry';
 
@@ -16,66 +9,20 @@ interface PracticeRouteContext {
 }
 
 export async function PUT(request: Request, context: PracticeRouteContext) {
-  if (!isAllowedRequestOrigin(request)) {
-    return NextResponse.json(
-      { error: 'FORBIDDEN_ORIGIN' },
-      { status: 403, headers: NO_STORE_HEADERS },
-    );
-  }
-
-  let session;
-  try {
-    session = await requireSession();
-  } catch (error) {
-    if (isAuthError(error)) {
-      return toAuthErrorResponse(error);
-    }
-    throw error;
-  }
-
-  const role = normalizeRole(session.user.role);
-  if (role === 'guest') {
-    return NextResponse.json(
-      { error: 'UNAUTHORIZED' },
-      { status: 401, headers: NO_STORE_HEADERS },
-    );
-  }
-
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: 'INVALID_JSON' },
-      { status: 400, headers: NO_STORE_HEADERS },
-    );
-  }
-
-  const parsed = practiceDraftPayloadSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    const firstMsg = parsed.error.issues[0]?.message;
-    const safeCode =
-      firstMsg === 'PRACTICE_TEXT_TOO_LONG' ||
-      firstMsg === 'PRACTICE_TITLE_TOO_LONG'
-        ? firstMsg
-        : 'VALIDATION_ERROR';
-    return NextResponse.json(
-      {
-        error: safeCode,
-        issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
-      },
-      { status: 400, headers: NO_STORE_HEADERS },
-    );
+  const parsed = await parseWritingPracticeRouteRequest(
+    request,
+    practiceDraftPayloadSchema,
+  );
+  if (!parsed.ok) {
+    return parsed.response;
   }
 
   const { assignmentId } = await context.params;
   const result = await saveWritingPracticeDraft(
-    { id: session.user.id, role: role as AuthenticatedRole },
+    parsed.viewer,
     assignmentId,
     parsed.data,
+    { prevalidated: true },
   );
 
   if (!result.ok) {

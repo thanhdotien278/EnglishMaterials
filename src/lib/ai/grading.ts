@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import type { AssignmentPromptConfig } from '@/db/schema/lms';
+import {
+  AI_PROVIDER_NAMES,
+  type AiProviderName,
+  type AssignmentPromptConfig,
+  type SubmissionStatus,
+} from '@/db/schema/lms';
+import { isValidAiModelName } from '@/lib/ai/provider';
 import {
   criterionScoreSchema,
   inlineAnnotationSchema,
@@ -12,6 +18,7 @@ import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
 import {
   MAX_MODEL_REWRITE_LENGTH,
   MAX_OVERALL_FEEDBACK_LENGTH,
+  type TeacherGradeRecord,
 } from '@/lib/grading/workspace';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
 
@@ -25,27 +32,47 @@ export interface BilingualMessage {
   en: string;
 }
 
+export interface AiGradeSuccessData {
+  submissionId: string;
+  submissionStatus: SubmissionStatus;
+  grade: TeacherGradeRecord;
+  provider: AiProviderName;
+  model: string;
+  quota: {
+    unlimited: boolean;
+    used: number;
+    quota: number | null;
+    remaining: number | null;
+  };
+}
+
 export const aiGradeRequestSchema = z.object({
   submissionId: z
     .string({ error: 'SUBMISSION_ID_REQUIRED' })
     .trim()
     .min(1, 'SUBMISSION_ID_REQUIRED'),
+  provider: z
+    .enum(AI_PROVIDER_NAMES, { error: 'INVALID_AI_PROVIDER' })
+    .optional(),
+  model: z
+    .string({ error: 'INVALID_AI_MODEL' })
+    .trim()
+    .refine(isValidAiModelName, 'INVALID_AI_MODEL')
+    .optional(),
 });
 
 export type AiGradeRequestInput = z.infer<typeof aiGradeRequestSchema>;
 
-const aiOutputObjectSchema = z
-  .object({
-    criteriaScores: z.array(criterionScoreSchema).optional(),
-    criteria_scores: z.array(criterionScoreSchema).optional(),
-    inlineAnnotations: z.array(inlineAnnotationSchema).optional(),
-    inline_annotations: z.array(inlineAnnotationSchema).optional(),
-    modelRewrite: z.string().max(MAX_MODEL_REWRITE_LENGTH).optional(),
-    model_rewrite: z.string().max(MAX_MODEL_REWRITE_LENGTH).optional(),
-    overallFeedback: z.string().max(MAX_OVERALL_FEEDBACK_LENGTH).optional(),
-    overall_feedback: z.string().max(MAX_OVERALL_FEEDBACK_LENGTH).optional(),
-  })
-  .strict();
+const aiOutputObjectSchema = z.object({
+  criteriaScores: z.array(criterionScoreSchema).optional(),
+  criteria_scores: z.array(criterionScoreSchema).optional(),
+  inlineAnnotations: z.array(inlineAnnotationSchema).optional(),
+  inline_annotations: z.array(inlineAnnotationSchema).optional(),
+  modelRewrite: z.string().max(MAX_MODEL_REWRITE_LENGTH).optional(),
+  model_rewrite: z.string().max(MAX_MODEL_REWRITE_LENGTH).optional(),
+  overallFeedback: z.string().max(MAX_OVERALL_FEEDBACK_LENGTH).optional(),
+  overall_feedback: z.string().max(MAX_OVERALL_FEEDBACK_LENGTH).optional(),
+});
 
 export type ParseAiGradeOutputResult =
   | { ok: true; data: ValidatedGradePayload }
@@ -53,8 +80,24 @@ export type ParseAiGradeOutputResult =
 
 function stripMarkdownJsonFence(rawText: string): string {
   const trimmed = rawText.trim();
-  const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenceMatch ? fenceMatch[1].trim() : trimmed;
+  if (trimmed.startsWith('{')) {
+    return trimmed;
+  }
+  const anchoredFenceMatch = trimmed.match(
+    /^```(?:json)?\s*([\s\S]*)\s*```$/i,
+  );
+  if (anchoredFenceMatch) {
+    return anchoredFenceMatch[1].trim();
+  }
+  const jsonFenceMatch = trimmed.match(/```json\s*([\s\S]*?)\s*```/i);
+  if (jsonFenceMatch) {
+    return jsonFenceMatch[1].trim();
+  }
+  const genericFenceMatch = trimmed.match(/```\s*([\s\S]*?)\s*```/);
+  if (genericFenceMatch) {
+    return genericFenceMatch[1].trim();
+  }
+  return trimmed;
 }
 
 function normalizeInlineAnnotationErrorCodes(
@@ -161,7 +204,7 @@ export function parseAiGradeOutput(
     };
   }
 
-  const payloadValidation = validateGradePayload(rubric, normalizedCandidate, {
+  const payloadValidation = validateGradePayload(rubric, zodParsed.data, {
     text: essayText,
   });
 

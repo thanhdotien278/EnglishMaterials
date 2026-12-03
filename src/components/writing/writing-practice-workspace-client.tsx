@@ -6,6 +6,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Eye,
   FileText,
   Lock,
   Save,
@@ -40,6 +41,16 @@ import {
 import {
   assembleSubmissionText,
   mapPracticeApiErrorToMessageKey,
+  MAX_PRACTICE_DURATION_SEC,
+  MAX_PRACTICE_RECORD_KEY_LENGTH,
+  MAX_PRACTICE_SECTION_LENGTH,
+  MAX_PRACTICE_SECTIONS,
+  MAX_PRACTICE_STEP_KEYS,
+  MAX_PRACTICE_TEXT_LENGTH,
+  MAX_PRACTICE_TITLE_LENGTH,
+  MAX_TELEMETRY_TAB_SWITCHES,
+  mergeStepElapsedMonotonic,
+  mergeTelemetryMonotonic,
   sanitizeTelemetry,
 } from '@/lib/writing/practice-telemetry';
 import type {
@@ -55,6 +66,7 @@ type AutosaveState = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
 
 interface LocalBackupPayload {
   updatedAt: string;
+  baseServerUpdatedAt: string | null;
   text: string;
   title: string;
   sections: Record<string, string>;
@@ -64,6 +76,73 @@ interface LocalBackupPayload {
   telemetry: SubmissionTelemetry;
 }
 
+const PROTOTYPE_POLLUTION_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
+const EMPTY_TELEMETRY: SubmissionTelemetry = {
+  tabSwitches: 0,
+  pasteEvents: [],
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sanitizeLocalSections(raw: unknown): Record<string, string> {
+  if (!isPlainObject(raw)) {
+    return {};
+  }
+  const clean: Record<string, string> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    const trimmedKey = key.trim();
+    if (
+      !trimmedKey ||
+      trimmedKey.length > MAX_PRACTICE_RECORD_KEY_LENGTH ||
+      PROTOTYPE_POLLUTION_KEYS.has(trimmedKey) ||
+      typeof value !== 'string'
+    ) {
+      continue;
+    }
+    clean[trimmedKey] = value.slice(0, MAX_PRACTICE_SECTION_LENGTH);
+    count += 1;
+    if (count >= MAX_PRACTICE_SECTIONS) {
+      break;
+    }
+  }
+  return clean;
+}
+
+function sanitizeLocalStepElapsed(raw: unknown): Record<string, number> {
+  if (!isPlainObject(raw)) {
+    return {};
+  }
+  const clean: Record<string, number> = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    const trimmedKey = key.trim();
+    if (
+      !trimmedKey ||
+      trimmedKey.length > MAX_PRACTICE_RECORD_KEY_LENGTH ||
+      PROTOTYPE_POLLUTION_KEYS.has(trimmedKey) ||
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < 0
+    ) {
+      continue;
+    }
+    clean[trimmedKey] = Math.min(MAX_PRACTICE_DURATION_SEC, Math.floor(value));
+    count += 1;
+    if (count >= MAX_PRACTICE_STEP_KEYS) {
+      break;
+    }
+  }
+  return clean;
+}
+
 function getBackupStorageKey(workspace: PracticeWorkspaceData): string {
   return `em:writing-practice:v1:${workspace.viewerId}:${workspace.assignment.id}:${workspace.attemptNo}`;
 }
@@ -71,6 +150,7 @@ function getBackupStorageKey(workspace: PracticeWorkspaceData): string {
 function readLocalBackup(
   key: string,
   serverUpdatedAt: string | null,
+  strictMode: boolean,
 ): LocalBackupPayload | null {
   if (typeof window === 'undefined') {
     return null;
@@ -80,42 +160,59 @@ function readLocalBackup(
     if (!raw) {
       return null;
     }
-    const parsed = JSON.parse(raw) as Partial<LocalBackupPayload>;
-    if (!parsed || typeof parsed.updatedAt !== 'string') {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!isPlainObject(parsed) || typeof parsed.updatedAt !== 'string') {
       return null;
     }
+    const localMs = Date.parse(parsed.updatedAt);
+    if (!Number.isFinite(localMs)) {
+      return null;
+    }
+
+    const baseServerUpdatedAt =
+      typeof parsed.baseServerUpdatedAt === 'string'
+        ? parsed.baseServerUpdatedAt
+        : null;
+
     if (serverUpdatedAt) {
-      const localMs = Date.parse(parsed.updatedAt);
-      const serverMs = Date.parse(serverUpdatedAt);
-      if (Number.isFinite(localMs) && Number.isFinite(serverMs) && localMs <= serverMs) {
-        return null;
+      const matchesServerBase =
+        baseServerUpdatedAt !== null && baseServerUpdatedAt === serverUpdatedAt;
+      if (!matchesServerBase) {
+        const serverMs = Date.parse(serverUpdatedAt);
+        if (Number.isFinite(serverMs) && localMs <= serverMs) {
+          return null;
+        }
       }
     }
+
     return {
       updatedAt: parsed.updatedAt,
-      text: typeof parsed.text === 'string' ? parsed.text : '',
-      title: typeof parsed.title === 'string' ? parsed.title : '',
-      sections:
-        parsed.sections && typeof parsed.sections === 'object'
-          ? (parsed.sections as Record<string, string>)
-          : {},
+      baseServerUpdatedAt,
+      text:
+        typeof parsed.text === 'string'
+          ? parsed.text.slice(0, MAX_PRACTICE_TEXT_LENGTH)
+          : '',
+      title:
+        typeof parsed.title === 'string'
+          ? parsed.title.slice(0, MAX_PRACTICE_TITLE_LENGTH)
+          : '',
+      sections: sanitizeLocalSections(parsed.sections),
       activeStepIndex:
         typeof parsed.activeStepIndex === 'number' &&
         Number.isInteger(parsed.activeStepIndex) &&
         parsed.activeStepIndex >= 0
           ? parsed.activeStepIndex
           : 0,
-      stepElapsedSec:
-        parsed.stepElapsedSec && typeof parsed.stepElapsedSec === 'object'
-          ? (parsed.stepElapsedSec as Record<string, number>)
-          : {},
+      stepElapsedSec: sanitizeLocalStepElapsed(parsed.stepElapsedSec),
       durationSec:
         typeof parsed.durationSec === 'number' &&
         Number.isFinite(parsed.durationSec) &&
         parsed.durationSec >= 0
-          ? Math.floor(parsed.durationSec)
+          ? Math.min(MAX_PRACTICE_DURATION_SEC, Math.floor(parsed.durationSec))
           : 0,
-      telemetry: sanitizeTelemetry(parsed.telemetry),
+      telemetry: strictMode
+        ? sanitizeTelemetry(parsed.telemetry)
+        : { ...EMPTY_TELEMETRY },
     };
   } catch {
     return null;
@@ -127,56 +224,28 @@ export function WritingPracticeWorkspaceClient({
 }: WritingPracticeWorkspaceClientProps) {
   const { locale, t } = useLanguage();
   const storageKey = useMemo(() => getBackupStorageKey(workspace), [workspace]);
+  const isReadOnlyPreview = Boolean(workspace.readOnlyPreview);
 
-  const initialRestored = useMemo(() => {
-    const serverDraft = workspace.draft;
-    const localBackup =
-      workspace.state === 'ready'
-        ? readLocalBackup(storageKey, serverDraft?.updatedAt ?? null)
-        : null;
-
-    if (localBackup && !serverDraft) {
-      return {
-        text: localBackup.text,
-        title: localBackup.title,
-        sections: localBackup.sections,
-        activeStepIndex: Math.min(
-          localBackup.activeStepIndex,
-          Math.max(0, workspace.effectiveSteps.length - 1),
-        ),
-        stepElapsedSec: localBackup.stepElapsedSec,
-        durationSec: Math.min(
-          workspace.assignment.timeLimitSec,
-          localBackup.durationSec,
-        ),
-        telemetry: localBackup.telemetry,
-        savedAt: localBackup.updatedAt,
-      };
-    }
-
+  // Deterministic initial state from server draft only (prevents SSR/client hydration mismatch).
+  const initialServerState = useMemo(() => {
+    const serverDraft = !isReadOnlyPreview ? workspace.draft : null;
     if (serverDraft) {
-      const useLocal = Boolean(localBackup);
       return {
-        text: useLocal ? localBackup!.text : serverDraft.text,
-        title: useLocal ? localBackup!.title : serverDraft.title,
-        sections: useLocal ? localBackup!.sections : serverDraft.sections,
+        text: serverDraft.text,
+        title: serverDraft.title,
+        sections: serverDraft.sections,
         activeStepIndex: Math.min(
-          useLocal
-            ? localBackup!.activeStepIndex
-            : serverDraft.practiceState.activeStepIndex,
+          serverDraft.practiceState.activeStepIndex,
           Math.max(0, workspace.effectiveSteps.length - 1),
         ),
-        stepElapsedSec: useLocal
-          ? localBackup!.stepElapsedSec
-          : serverDraft.practiceState.stepElapsedSec,
+        stepElapsedSec: serverDraft.practiceState.stepElapsedSec,
         durationSec: Math.min(
           workspace.assignment.timeLimitSec,
-          Math.max(
-            serverDraft.durationSec,
-            useLocal ? localBackup!.durationSec : 0,
-          ),
+          Math.max(0, serverDraft.durationSec),
         ),
-        telemetry: useLocal ? localBackup!.telemetry : serverDraft.telemetry,
+        telemetry: workspace.assignment.strictMode
+          ? serverDraft.telemetry
+          : { ...EMPTY_TELEMETRY },
         savedAt: serverDraft.updatedAt,
       };
     }
@@ -188,33 +257,36 @@ export function WritingPracticeWorkspaceClient({
       activeStepIndex: 0,
       stepElapsedSec: {} as Record<string, number>,
       durationSec: 0,
-      telemetry: { tabSwitches: 0, pasteEvents: [] } as SubmissionTelemetry,
+      telemetry: { ...EMPTY_TELEMETRY },
       savedAt: null as string | null,
     };
-  }, [storageKey, workspace]);
+  }, [isReadOnlyPreview, workspace]);
 
-  const [text, setText] = useState(initialRestored.text);
-  const [title, setTitle] = useState(initialRestored.title);
+  const [text, setText] = useState(initialServerState.text);
+  const [title, setTitle] = useState(initialServerState.title);
   const [sections, setSections] = useState<Record<string, string>>(
-    initialRestored.sections,
+    initialServerState.sections,
   );
   const [activeStepIndex, setActiveStepIndex] = useState(
-    initialRestored.activeStepIndex,
+    initialServerState.activeStepIndex,
   );
   const [stepElapsedSec, setStepElapsedSec] = useState<Record<string, number>>(
-    initialRestored.stepElapsedSec,
+    initialServerState.stepElapsedSec,
   );
-  const [durationSec, setDurationSec] = useState(initialRestored.durationSec);
+  const [durationSec, setDurationSec] = useState(
+    initialServerState.durationSec,
+  );
   const [telemetry, setTelemetry] = useState<SubmissionTelemetry>(
-    initialRestored.telemetry,
+    initialServerState.telemetry,
   );
 
   const [autosaveState, setAutosaveState] = useState<AutosaveState>(
-    initialRestored.savedAt ? 'saved' : 'idle',
+    initialServerState.savedAt ? 'saved' : 'idle',
   );
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(
-    initialRestored.savedAt,
+    initialServerState.savedAt,
   );
+  const [localBackupRestoreTick, setLocalBackupRestoreTick] = useState(0);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isAutoSubmitting, setIsAutoSubmitting] = useState(false);
@@ -230,13 +302,13 @@ export function WritingPracticeWorkspaceClient({
 
   // Refs hold the freshest mutable state for timers, unload, and async save/submit calls.
   const latestPayloadRef = useRef({
-    text: initialRestored.text,
-    title: initialRestored.title,
-    sections: initialRestored.sections,
-    activeStepIndex: initialRestored.activeStepIndex,
-    stepElapsedSec: initialRestored.stepElapsedSec,
-    durationSec: initialRestored.durationSec,
-    telemetry: initialRestored.telemetry,
+    text: initialServerState.text,
+    title: initialServerState.title,
+    sections: initialServerState.sections,
+    activeStepIndex: initialServerState.activeStepIndex,
+    stepElapsedSec: initialServerState.stepElapsedSec,
+    durationSec: initialServerState.durationSec,
+    telemetry: initialServerState.telemetry,
   });
   latestPayloadRef.current = {
     text,
@@ -248,6 +320,9 @@ export function WritingPracticeWorkspaceClient({
     telemetry,
   };
 
+  const lastSavedAtRef = useRef<string | null>(initialServerState.savedAt);
+  const hasHydratedLocalBackupRef = useRef(false);
+  const editRevisionRef = useRef(0);
   const isDirtyRef = useRef(false);
   const isSubmittingRef = useRef(false);
   const autoSubmitTriggeredRef = useRef(false);
@@ -256,7 +331,9 @@ export function WritingPracticeWorkspaceClient({
 
   const totalLimitSec = workspace.assignment.timeLimitSec;
   const remainingSec = computeRemainingSeconds(totalLimitSec, durationSec);
-  const isReadyEditable = workspace.state === 'ready' && !submitResult;
+  const isTimedOut = remainingSec <= 0;
+  const isReadyEditable =
+    workspace.state === 'ready' && !submitResult && !isReadOnlyPreview;
 
   const activeStep =
     workspace.effectiveSteps[activeStepIndex] ?? workspace.effectiveSteps[0];
@@ -267,11 +344,11 @@ export function WritingPracticeWorkspaceClient({
     ? Math.max(0, activeStep.durationSec - activeStepElapsed)
     : 0;
 
-  const assembledText = useMemo(
-    () => assembleSubmissionText(text, sections),
-    [text, sections],
+  const mainWordCount = useMemo(() => countWords(text), [text]);
+  const notesWordCount = useMemo(
+    () => countWords(assembleSubmissionText('', sections)),
+    [sections],
   );
-  const wordCount = useMemo(() => countWords(assembledText), [assembledText]);
 
   const minWords =
     workspace.assignment.promptConfig.minWords ??
@@ -279,22 +356,34 @@ export function WritingPracticeWorkspaceClient({
   const maxWords =
     workspace.assignment.promptConfig.maxWords ??
     workspace.modeConfig.recommendedMaxWords;
-  const isWordCountInRange = wordCount >= minWords && wordCount <= maxWords;
+  const isWordCountInRange =
+    mainWordCount >= minWords && mainWordCount <= maxWords;
+
+  const markDirty = useCallback(() => {
+    editRevisionRef.current += 1;
+    isDirtyRef.current = true;
+    setAutosaveState('unsaved');
+  }, []);
 
   const writeLocalBackup = useCallback(() => {
-    if (typeof window === 'undefined' || submitResult || workspace.state !== 'ready') {
+    if (
+      !hasHydratedLocalBackupRef.current ||
+      !isReadyEditable ||
+      typeof window === 'undefined'
+    ) {
       return;
     }
     try {
       const payload: LocalBackupPayload = {
         updatedAt: new Date().toISOString(),
+        baseServerUpdatedAt: lastSavedAtRef.current,
         ...latestPayloadRef.current,
       };
       window.localStorage.setItem(storageKey, JSON.stringify(payload));
     } catch {
       // Ignore storage quota / private mode failures.
     }
-  }, [storageKey, submitResult, workspace.state]);
+  }, [isReadyEditable, storageKey]);
 
   const clearLocalBackup = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -307,8 +396,87 @@ export function WritingPracticeWorkspaceClient({
     }
   }, [storageKey]);
 
+  // Restore & merge unsynced localStorage backup after hydration so SSR HTML matches client render #1.
+  useEffect(() => {
+    if (!isReadyEditable) {
+      hasHydratedLocalBackupRef.current = true;
+      return;
+    }
+    if (hasHydratedLocalBackupRef.current) {
+      return;
+    }
+    hasHydratedLocalBackupRef.current = true;
+
+    const serverDraft = workspace.draft;
+    const localBackup = readLocalBackup(
+      storageKey,
+      serverDraft?.updatedAt ?? null,
+      workspace.assignment.strictMode,
+    );
+    if (!localBackup) {
+      return;
+    }
+
+    const maxStepIdx = Math.max(0, workspace.effectiveSteps.length - 1);
+    const nextActiveStep = Math.min(localBackup.activeStepIndex, maxStepIdx);
+    const mergedSteps = mergeStepElapsedMonotonic(
+      serverDraft?.practiceState.stepElapsedSec ?? {},
+      localBackup.stepElapsedSec,
+    );
+    const mergedDuration = Math.min(
+      workspace.assignment.timeLimitSec,
+      Math.max(serverDraft?.durationSec ?? 0, localBackup.durationSec),
+    );
+    const mergedTelemetry = workspace.assignment.strictMode
+      ? mergeTelemetryMonotonic(
+          serverDraft?.telemetry ?? { ...EMPTY_TELEMETRY },
+          localBackup.telemetry,
+        )
+      : { ...EMPTY_TELEMETRY };
+
+    latestPayloadRef.current = {
+      text: localBackup.text,
+      title: localBackup.title,
+      sections: localBackup.sections,
+      activeStepIndex: nextActiveStep,
+      stepElapsedSec: mergedSteps,
+      durationSec: mergedDuration,
+      telemetry: mergedTelemetry,
+    };
+
+    editRevisionRef.current += 1;
+    isDirtyRef.current = true;
+
+    setText(localBackup.text);
+    setTitle(localBackup.title);
+    setSections(localBackup.sections);
+    setActiveStepIndex(nextActiveStep);
+    setStepElapsedSec(mergedSteps);
+    setDurationSec(mergedDuration);
+    setTelemetry(mergedTelemetry);
+    setAutosaveState('unsaved');
+    setLocalBackupRestoreTick((n) => n + 1);
+  }, [
+    isReadyEditable,
+    storageKey,
+    workspace.assignment.strictMode,
+    workspace.assignment.timeLimitSec,
+    workspace.draft,
+    workspace.effectiveSteps.length,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      draftAbortControllerRef.current?.abort();
+    };
+  }, []);
+
   const persistDraftNow = useCallback(async (): Promise<boolean> => {
-    if (!isReadyEditable || isSubmittingRef.current) {
+    if (
+      !isReadyEditable ||
+      isSubmittingRef.current ||
+      latestPayloadRef.current.durationSec >= totalLimitSec
+    ) {
       return false;
     }
 
@@ -316,6 +484,7 @@ export function WritingPracticeWorkspaceClient({
     const controller = new AbortController();
     draftAbortControllerRef.current = controller;
 
+    const revisionAtStart = editRevisionRef.current;
     setAutosaveState('saving');
     const snapshot = latestPayloadRef.current;
 
@@ -340,6 +509,10 @@ export function WritingPracticeWorkspaceClient({
         },
       );
 
+      if (controller.signal.aborted) {
+        return false;
+      }
+
       if (!response.ok) {
         setAutosaveState('error');
         return false;
@@ -349,9 +522,17 @@ export function WritingPracticeWorkspaceClient({
         draft?: { savedAt?: string };
       };
       const savedIso = data.draft?.savedAt ?? new Date().toISOString();
-      isDirtyRef.current = false;
+      lastSavedAtRef.current = savedIso;
       setLastSavedAt(savedIso);
-      setAutosaveState('saved');
+
+      if (editRevisionRef.current === revisionAtStart) {
+        isDirtyRef.current = false;
+        setAutosaveState('saved');
+        clearLocalBackup();
+      } else {
+        isDirtyRef.current = true;
+        setAutosaveState('unsaved');
+      }
       return true;
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') {
@@ -360,7 +541,13 @@ export function WritingPracticeWorkspaceClient({
       setAutosaveState('error');
       return false;
     }
-  }, [isReadyEditable, workspace.assignment.id, workspace.assignment.strictMode]);
+  }, [
+    clearLocalBackup,
+    isReadyEditable,
+    totalLimitSec,
+    workspace.assignment.id,
+    workspace.assignment.strictMode,
+  ]);
 
   const submitEssay = useCallback(
     async (autoSubmit: boolean) => {
@@ -432,20 +619,21 @@ export function WritingPracticeWorkspaceClient({
     ],
   );
 
-  // Wall-clock synced 1-second timer for total + per-step countdowns.
+  // Drift-free wall-clock synced 1-second timer for total + per-step countdowns.
   useEffect(() => {
-    if (!isReadyEditable) {
+    if (!isReadyEditable || isTimedOut) {
       return;
     }
     lastTickMsRef.current = Date.now();
 
     const interval = window.setInterval(() => {
       const now = Date.now();
-      const deltaSec = Math.max(
-        1,
-        Math.floor((now - lastTickMsRef.current) / 1000),
-      );
-      lastTickMsRef.current = now;
+      const elapsedMs = now - lastTickMsRef.current;
+      if (elapsedMs < 1000) {
+        return;
+      }
+      const deltaSec = Math.floor(elapsedMs / 1000);
+      lastTickMsRef.current += deltaSec * 1000;
 
       setDurationSec((prev) => Math.min(totalLimitSec, prev + deltaSec));
 
@@ -461,23 +649,22 @@ export function WritingPracticeWorkspaceClient({
     }, 1000);
 
     return () => window.clearInterval(interval);
-  }, [isReadyEditable, totalLimitSec, workspace.effectiveSteps]);
+  }, [isReadyEditable, isTimedOut, totalLimitSec, workspace.effectiveSteps]);
 
-  // Trigger automatic submission once remaining time hits 0.
+  // Trigger automatic submission & close confirm bar once remaining time hits 0.
   useEffect(() => {
-    if (
-      isReadyEditable &&
-      remainingSec <= 0 &&
-      !autoSubmitTriggeredRef.current
-    ) {
-      autoSubmitTriggeredRef.current = true;
-      void submitEssay(true);
+    if (isReadyEditable && isTimedOut) {
+      setConfirmSubmit(false);
+      if (!autoSubmitTriggeredRef.current) {
+        autoSubmitTriggeredRef.current = true;
+        void submitEssay(true);
+      }
     }
-  }, [isReadyEditable, remainingSec, submitEssay]);
+  }, [isReadyEditable, isTimedOut, submitEssay]);
 
   // Debounced autosave (1.5s after content changes) + localStorage safety mirror.
   useEffect(() => {
-    if (!isReadyEditable || !isDirtyRef.current) {
+    if (!isReadyEditable || isTimedOut || !isDirtyRef.current) {
       return;
     }
     writeLocalBackup();
@@ -488,6 +675,8 @@ export function WritingPracticeWorkspaceClient({
   }, [
     activeStepIndex,
     isReadyEditable,
+    isTimedOut,
+    localBackupRestoreTick,
     persistDraftNow,
     sections,
     text,
@@ -497,7 +686,7 @@ export function WritingPracticeWorkspaceClient({
 
   // Periodic 15s sync to persist timer progress even while reading/thinking.
   useEffect(() => {
-    if (!isReadyEditable) {
+    if (!isReadyEditable || isTimedOut) {
       return;
     }
     const interval = window.setInterval(() => {
@@ -507,9 +696,9 @@ export function WritingPracticeWorkspaceClient({
       }
     }, 15_000);
     return () => window.clearInterval(interval);
-  }, [isReadyEditable, persistDraftNow, writeLocalBackup]);
+  }, [isReadyEditable, isTimedOut, persistDraftNow, writeLocalBackup]);
 
-  // Best-effort keepalive flush on page unload.
+  // Best-effort keepalive flush on page unload (< 60 KiB keepalive guard).
   useEffect(() => {
     if (!isReadyEditable) {
       return;
@@ -520,26 +709,37 @@ export function WritingPracticeWorkspaceClient({
       }
       writeLocalBackup();
       const snapshot = latestPayloadRef.current;
+      if (snapshot.durationSec >= totalLimitSec) {
+        return;
+      }
       try {
+        const body = JSON.stringify({
+          text: snapshot.text,
+          title: snapshot.title || null,
+          sections: snapshot.sections,
+          activeStepIndex: snapshot.activeStepIndex,
+          stepElapsedSec: snapshot.stepElapsedSec,
+          durationSec: snapshot.durationSec,
+          telemetry: workspace.assignment.strictMode
+            ? snapshot.telemetry
+            : undefined,
+        });
+        const byteLength =
+          typeof TextEncoder !== 'undefined'
+            ? new TextEncoder().encode(body).length
+            : body.length;
+        if (byteLength >= KEEPALIVE_MAX_BYTES) {
+          return;
+        }
         void fetch(
           `/api/writing/practice/${encodeURIComponent(workspace.assignment.id)}/draft`,
           {
             method: 'PUT',
             keepalive: true,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: snapshot.text,
-              title: snapshot.title || null,
-              sections: snapshot.sections,
-              activeStepIndex: snapshot.activeStepIndex,
-              stepElapsedSec: snapshot.stepElapsedSec,
-              durationSec: snapshot.durationSec,
-              telemetry: workspace.assignment.strictMode
-                ? snapshot.telemetry
-                : undefined,
-            }),
+            body,
           },
-        );
+        ).catch(() => {});
       } catch {
         // Ignore best-effort unload errors.
       }
@@ -548,6 +748,7 @@ export function WritingPracticeWorkspaceClient({
     return () => window.removeEventListener('pagehide', handlePageHide);
   }, [
     isReadyEditable,
+    totalLimitSec,
     workspace.assignment.id,
     workspace.assignment.strictMode,
     writeLocalBackup,
@@ -555,18 +756,21 @@ export function WritingPracticeWorkspaceClient({
 
   // Strict-mode visibilitychange tab-switch listener.
   useEffect(() => {
-    if (!isReadyEditable || !workspace.assignment.strictMode) {
+    if (!isReadyEditable || isTimedOut || !workspace.assignment.strictMode) {
       return;
     }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         const nextTelemetry: SubmissionTelemetry = {
           ...latestPayloadRef.current.telemetry,
-          tabSwitches: latestPayloadRef.current.telemetry.tabSwitches + 1,
+          tabSwitches: Math.min(
+            MAX_TELEMETRY_TAB_SWITCHES,
+            latestPayloadRef.current.telemetry.tabSwitches + 1,
+          ),
         };
         latestPayloadRef.current.telemetry = nextTelemetry;
         setTelemetry(nextTelemetry);
-        isDirtyRef.current = true;
+        markDirty();
         writeLocalBackup();
         void persistDraftNow();
       }
@@ -576,6 +780,8 @@ export function WritingPracticeWorkspaceClient({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
   }, [
     isReadyEditable,
+    isTimedOut,
+    markDirty,
     persistDraftNow,
     workspace.assignment.strictMode,
     writeLocalBackup,
@@ -583,12 +789,19 @@ export function WritingPracticeWorkspaceClient({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
-      if (!workspace.assignment.strictMode) {
+      if (
+        !isReadyEditable ||
+        isTimedOut ||
+        !workspace.assignment.strictMode
+      ) {
         return;
       }
 
       const pastedText = event.clipboardData?.getData('text') ?? '';
-      const chars = pastedText.length;
+      const chars = Math.min(
+        MAX_PRACTICE_TEXT_LENGTH,
+        Math.max(0, pastedText.length),
+      );
       const blocked = workspace.assignment.blockPaste;
 
       if (blocked) {
@@ -599,8 +812,8 @@ export function WritingPracticeWorkspaceClient({
         });
       }
 
-      const nextTelemetry: SubmissionTelemetry = {
-        ...latestPayloadRef.current.telemetry,
+      const nextTelemetry = sanitizeTelemetry({
+        tabSwitches: latestPayloadRef.current.telemetry.tabSwitches,
         pasteEvents: [
           ...latestPayloadRef.current.telemetry.pasteEvents,
           {
@@ -609,15 +822,18 @@ export function WritingPracticeWorkspaceClient({
             blocked,
           },
         ],
-      };
+      });
 
       latestPayloadRef.current.telemetry = nextTelemetry;
       setTelemetry(nextTelemetry);
-      isDirtyRef.current = true;
+      markDirty();
       writeLocalBackup();
       void persistDraftNow();
     },
     [
+      isReadyEditable,
+      isTimedOut,
+      markDirty,
       persistDraftNow,
       t,
       workspace.assignment.blockPaste,
@@ -634,9 +850,10 @@ export function WritingPracticeWorkspaceClient({
     ) {
       return;
     }
-    isDirtyRef.current = true;
+    if (isReadyEditable && !isTimedOut) {
+      markDirty();
+    }
     setActiveStepIndex(nextIndex);
-    setAutosaveState('unsaved');
   };
 
   if (workspace.state !== 'ready') {
@@ -670,7 +887,7 @@ export function WritingPracticeWorkspaceClient({
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Link
             href="/writing/practice"
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-subtle"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>{t('writing.practice.backToHub')}</span>
@@ -678,7 +895,7 @@ export function WritingPracticeWorkspaceClient({
           {workspace.latestSubmitted ? (
             <Link
               href={`/my-results/${encodeURIComponent(workspace.latestSubmitted.submissionId)}`}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>{t('writing.practice.viewSubmissionResults')}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -692,6 +909,7 @@ export function WritingPracticeWorkspaceClient({
   if (submitResult) {
     return (
       <section
+        role="status"
         className="mx-auto max-w-2xl rounded-2xl border border-emerald-300/60 bg-surface p-6 shadow-xs dark:border-emerald-800/70 sm:p-8"
         data-testid="practice-submitted-card"
       >
@@ -749,7 +967,7 @@ export function WritingPracticeWorkspaceClient({
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Link
             href="/writing/practice"
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-subtle"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>{t('writing.practice.backToHub')}</span>
@@ -757,7 +975,7 @@ export function WritingPracticeWorkspaceClient({
           <Link
             href={`/my-results/${encodeURIComponent(submitResult.submissionId)}`}
             data-testid="submitted-view-results-link"
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary-hover"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{t('writing.practice.viewSubmissionResults')}</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -766,6 +984,12 @@ export function WritingPracticeWorkspaceClient({
       </section>
     );
   }
+
+  const workspaceHeading = !workspace.assignment.classId
+    ? locale === 'en'
+      ? workspace.modeConfig.titleEn
+      : workspace.modeConfig.titleVi
+    : workspace.assignment.title;
 
   const promptText =
     workspace.assignment.promptConfig.prompt ??
@@ -782,6 +1006,21 @@ export function WritingPracticeWorkspaceClient({
     ? formatSavedTimeHHMM(lastSavedAt)
     : null;
 
+  const autosaveStatusLabel = isReadOnlyPreview
+    ? t('writing.practice.teacherPreviewTitle')
+    : autosaveState === 'saving'
+      ? t('writing.practice.autosaveSaving')
+      : autosaveState === 'error'
+        ? t('writing.practice.autosaveError')
+        : autosaveState === 'unsaved'
+          ? t('writing.practice.autosaveUnsaved')
+          : autosaveState === 'saved' && formattedSavedTime
+            ? t('writing.practice.autosaveSavedAt').replace(
+                '{time}',
+                formattedSavedTime,
+              )
+            : t('writing.practice.autosaveIdle');
+
   return (
     <div className="space-y-5" data-testid="writing-practice-workspace">
       {/* Top Bar: Context, Timers, Word Count & Autosave Status */}
@@ -790,7 +1029,7 @@ export function WritingPracticeWorkspaceClient({
           <div className="space-y-1.5">
             <Link
               href="/writing/practice"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-primary"
+              className="inline-flex items-center gap-1.5 rounded text-xs font-medium text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t('writing.practice.backToHub')}</span>
@@ -813,7 +1052,7 @@ export function WritingPracticeWorkspaceClient({
               </Badge>
             </div>
             <h1 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">
-              {workspace.assignment.title}
+              {workspaceHeading}
             </h1>
           </div>
 
@@ -823,7 +1062,7 @@ export function WritingPracticeWorkspaceClient({
               data-testid="total-countdown"
               className={cn(
                 'rounded-xl border px-3.5 py-2 text-right',
-                remainingSec <= 120
+                remainingSec <= 120 && !isReadOnlyPreview
                   ? 'border-destructive/40 bg-destructive-bg/30 text-destructive-text'
                   : 'border-border bg-surface-subtle/60 text-foreground',
               )}
@@ -863,7 +1102,7 @@ export function WritingPracticeWorkspaceClient({
                 {t('writing.practice.wordCountLabel')}
               </p>
               <p className="mt-0.5 font-mono text-lg font-bold tabular-nums text-foreground">
-                {wordCount}
+                {mainWordCount}
               </p>
               <p
                 className={cn(
@@ -880,6 +1119,17 @@ export function WritingPracticeWorkspaceClient({
                   .replace('{min}', String(minWords))
                   .replace('{max}', String(maxWords))}
               </p>
+              {notesWordCount > 0 ? (
+                <p
+                  data-testid="step-notes-word-count"
+                  className="text-[11px] text-muted-foreground"
+                >
+                  {t('writing.practice.stepNotesCountHint').replace(
+                    '{words}',
+                    String(notesWordCount),
+                  )}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -892,26 +1142,24 @@ export function WritingPracticeWorkspaceClient({
             data-testid="autosave-status"
             className="flex items-center gap-2 text-xs font-medium text-muted-foreground"
           >
-            <Save className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>
-              {autosaveState === 'saving'
-                ? t('writing.practice.autosaveSaving')
-                : autosaveState === 'error'
-                  ? t('writing.practice.autosaveError')
-                  : formattedSavedTime
-                    ? t('writing.practice.autosaveSavedAt').replace(
-                        '{time}',
-                        formattedSavedTime,
-                      )
-                    : t('writing.practice.autosaveUnsaved')}
-            </span>
+            {isReadOnlyPreview ? (
+              <Eye className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            ) : (
+              <Save className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            )}
+            <span>{autosaveStatusLabel}</span>
           </div>
 
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={isSubmitting || autosaveState === 'saving'}
+            disabled={
+              !isReadyEditable ||
+              isSubmitting ||
+              isTimedOut ||
+              autosaveState === 'saving'
+            }
             onClick={() => void persistDraftNow()}
             data-testid="save-draft-button"
             className="gap-1.5"
@@ -921,6 +1169,25 @@ export function WritingPracticeWorkspaceClient({
           </Button>
         </div>
       </section>
+
+      {/* Teacher / Admin Read-Only Preview Banner */}
+      {isReadOnlyPreview ? (
+        <section
+          role="status"
+          data-testid="teacher-preview-banner"
+          className="flex items-start gap-2.5 rounded-2xl border border-primary/35 bg-primary/5 p-4 text-xs leading-relaxed text-foreground shadow-xs"
+        >
+          <Eye className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="text-sm font-bold">
+              {t('writing.practice.teacherPreviewTitle')}
+            </p>
+            <p className="text-muted-foreground">
+              {t('writing.practice.teacherPreviewDesc')}
+            </p>
+          </div>
+        </section>
+      ) : null}
 
       {/* Transparent strict_mode Banner */}
       {workspace.assignment.strictMode ? (
@@ -981,7 +1248,7 @@ export function WritingPracticeWorkspaceClient({
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive-bg px-4 py-3 text-sm font-medium text-destructive-text"
         >
           <span>{t(errorMessageKey)}</span>
-          {remainingSec <= 0 ? (
+          {isTimedOut && isReadyEditable ? (
             <Button
               type="button"
               size="sm"
@@ -1036,6 +1303,10 @@ export function WritingPracticeWorkspaceClient({
                 const isActive = index === activeStepIndex;
                 const stepDone =
                   (stepElapsedSec[step.id] ?? 0) >= step.durationSec;
+                const stepMinutes = Math.max(
+                  1,
+                  Math.round(step.durationSec / 60),
+                );
                 return (
                   <button
                     key={step.id}
@@ -1053,8 +1324,17 @@ export function WritingPracticeWorkspaceClient({
                     <span className="truncate">
                       {t('writing.practice.stepLabel')} {step.order}
                     </span>
-                    <span className="font-mono text-[11px] opacity-80">
-                      {stepDone ? '✓' : `${Math.max(1, Math.round(step.durationSec / 60))}m`}
+                    <span className="font-mono text-[11px]">
+                      {stepDone ? (
+                        <>
+                          <span aria-hidden="true">✓</span>
+                          <span className="sr-only">
+                            {t('writing.practice.stepCompleted')}
+                          </span>
+                        </>
+                      ) : (
+                        `${stepMinutes} ${t('writing.practice.minutesUnit')}`
+                      )}
                     </span>
                   </button>
                 );
@@ -1119,17 +1399,17 @@ export function WritingPracticeWorkspaceClient({
                   <textarea
                     id={`step-notes-${activeStep.id}`}
                     rows={3}
-                    disabled={isSubmitting || remainingSec <= 0}
+                    maxLength={MAX_PRACTICE_SECTION_LENGTH}
+                    disabled={!isReadyEditable || isSubmitting || isTimedOut}
                     value={sections[activeStep.id] ?? ''}
                     onPaste={handlePaste}
                     onChange={(event) => {
                       const val = event.target.value;
-                      isDirtyRef.current = true;
+                      markDirty();
                       setSections((prev) => ({
                         ...prev,
                         [activeStep.id]: val,
                       }));
-                      setAutosaveState('unsaved');
                     }}
                     placeholder={
                       activeStep.placeholderEn ??
@@ -1176,13 +1456,13 @@ export function WritingPracticeWorkspaceClient({
                 </Label>
                 <Input
                   id="practice-title-input"
+                  maxLength={MAX_PRACTICE_TITLE_LENGTH}
                   value={title}
-                  disabled={isSubmitting || remainingSec <= 0}
+                  disabled={!isReadyEditable || isSubmitting || isTimedOut}
                   onPaste={handlePaste}
                   onChange={(event) => {
-                    isDirtyRef.current = true;
+                    markDirty();
                     setTitle(event.target.value);
-                    setAutosaveState('unsaved');
                   }}
                   placeholder={t('writing.practice.titleFieldPlaceholder')}
                 />
@@ -1198,13 +1478,13 @@ export function WritingPracticeWorkspaceClient({
                 data-testid="practice-editor"
                 lang="en"
                 rows={16}
-                disabled={isSubmitting || remainingSec <= 0}
+                maxLength={MAX_PRACTICE_TEXT_LENGTH}
+                disabled={!isReadyEditable || isSubmitting || isTimedOut}
                 value={text}
                 onPaste={handlePaste}
                 onChange={(event) => {
-                  isDirtyRef.current = true;
+                  markDirty();
                   setText(event.target.value);
-                  setAutosaveState('unsaved');
                 }}
                 placeholder={t('writing.practice.editorPlaceholder')}
                 className="min-h-[340px] w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
@@ -1216,7 +1496,7 @@ export function WritingPracticeWorkspaceClient({
             {!confirmSubmit ? (
               <Button
                 type="button"
-                disabled={isSubmitting || remainingSec <= 0}
+                disabled={!isReadyEditable || isSubmitting || isTimedOut}
                 onClick={() => setConfirmSubmit(true)}
                 data-testid="practice-submit-button"
                 className="gap-2"
@@ -1235,7 +1515,7 @@ export function WritingPracticeWorkspaceClient({
                 <Button
                   type="button"
                   size="sm"
-                  disabled={isSubmitting}
+                  disabled={!isReadyEditable || isSubmitting || isTimedOut}
                   onClick={() => void submitEssay(false)}
                   data-testid="practice-submit-confirm-action"
                 >
@@ -1247,7 +1527,7 @@ export function WritingPracticeWorkspaceClient({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={isSubmitting}
+                  disabled={!isReadyEditable || isSubmitting || isTimedOut}
                   onClick={() => setConfirmSubmit(false)}
                 >
                   {t('writing.practice.submitCancelAction')}

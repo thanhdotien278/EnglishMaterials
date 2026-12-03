@@ -1,3 +1,5 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession } from '@/lib/auth';
 import * as classQueries from '@/lib/classes/queries';
@@ -460,6 +462,7 @@ describe('Story 4.2: Workspace service & API routes', () => {
     mockGetDb.mockReturnValue({
       transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
+          execute: vi.fn(async () => ({ rows: [] })),
           select: vi
             .fn()
             .mockReturnValueOnce(makeQueryChain([targetRow]))
@@ -482,6 +485,7 @@ describe('Story 4.2: Workspace service & API routes', () => {
     mockGetDb.mockReturnValue({
       transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
+          execute: vi.fn(async () => ({ rows: [] })),
           select: vi
             .fn()
             .mockReturnValueOnce(makeQueryChain([targetRow]))
@@ -504,26 +508,38 @@ describe('Story 4.2: Workspace service & API routes', () => {
       expect(badOffset.code).toBe('VALIDATION_ERROR');
     }
 
-    // 3. Valid release: clears AI released flag, upserts teacher grade, updates submission status
+    // 3. Valid release: locks submission row FOR UPDATE first, clears AI released flag, upserts teacher grade, updates submission status
     const updateCalls: Array<{ setArg: Record<string, unknown> }> = [];
+    const executedQueries: unknown[] = [];
+    const txSequence: string[] = [];
     let insertedValues: Record<string, unknown> | null = null;
     const savedAt = new Date('2026-12-02T08:00:00Z');
 
     mockGetDb.mockReturnValue({
       transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
-          select: vi
-            .fn()
-            .mockReturnValueOnce(makeQueryChain([targetRow]))
-            .mockReturnValueOnce(makeQueryChain([{ classId: 'class-1' }])),
+          execute: vi.fn(async (query: unknown) => {
+            txSequence.push('execute');
+            executedQueries.push(query);
+            return { rows: [] };
+          }),
+          select: vi.fn().mockImplementation(() => {
+            txSequence.push('select');
+            const selectCall = txSequence.filter((op) => op === 'select').length;
+            return selectCall === 1
+              ? makeQueryChain([targetRow])
+              : makeQueryChain([{ classId: 'class-1' }]);
+          }),
           update: vi.fn().mockImplementation(() => ({
             set: (setArg: Record<string, unknown>) => {
+              txSequence.push('update');
               updateCalls.push({ setArg });
               return { where: async () => [] };
             },
           })),
           insert: vi.fn().mockImplementation(() => ({
             values: (vals: Record<string, unknown>) => {
+              txSequence.push('insert');
               insertedValues = vals;
               return {
                 onConflictDoUpdate: () => ({
@@ -569,6 +585,11 @@ describe('Story 4.2: Workspace service & API routes', () => {
       expect(released.data.grade.releasedAt).not.toBeNull();
       expect(released.data.grade.totalScore).toBe(6);
     }
+    expect(txSequence[0]).toBe('execute');
+    expect(executedQueries).toHaveLength(1);
+    const compiledForUpdate = new PgDialect().sqlToQuery(executedQueries[0] as SQL);
+    expect(compiledForUpdate.sql).toContain('FOR UPDATE');
+    expect(compiledForUpdate.params).toEqual(['sub-1']);
     expect(insertedValues).not.toBeNull();
     expect(insertedValues!.isReleased).toBe(true);
     // First update clears AI grade released flag; last update sets submission status = 'released'
@@ -586,6 +607,7 @@ describe('Story 4.2: Workspace service & API routes', () => {
     mockGetDb.mockReturnValue({
       transaction: async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
+          execute: vi.fn(async () => ({ rows: [] })),
           select: vi
             .fn()
             .mockReturnValueOnce(makeQueryChain([targetRow]))
