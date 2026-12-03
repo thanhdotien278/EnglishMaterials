@@ -140,6 +140,20 @@ See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import and Ser
    npm run db:seed
    ```
 
+   *(Optional — local development only)* Seed anonymized demo accounts (`admin`, `teacher`, `student`) with `--with-demo` or `SEED_DEMO_USERS=true` (refused automatically when `NODE_ENV=production` and never overwrites existing users):
+
+   ```bash
+   npm run db:seed -- --with-demo
+   # or
+   SEED_DEMO_USERS=true npm run db:seed
+   ```
+
+   | Role | Username | Email | Password |
+   |---|---|---|---|
+   | `admin` | `demo_admin` | `admin.demo@example.com` | `DemoPass123!` |
+   | `teacher` | `demo_teacher` | `teacher.demo@example.com` | `DemoPass123!` |
+   | `student` | `demo_student` | `student.demo@example.com` | `DemoPass123!` |
+
 4. **Start the development server:**
 
    ```bash

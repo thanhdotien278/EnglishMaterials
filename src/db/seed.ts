@@ -1,9 +1,10 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { hashPassword } from 'better-auth/crypto';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb, getPool } from '@/db';
 import * as schema from '@/db/schema';
-import { courses, rubrics } from '@/db/schema';
+import { account, courses, rubrics, user } from '@/db/schema';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 import { CANONICAL_RUBRICS } from '@/lib/grading/rubrics-catalog';
 import { seedPracticeAssignments } from '@/lib/writing/practice-service';
@@ -95,6 +96,117 @@ export async function seedDatabase(
   return { coursesCount, rubricsCount };
 }
 
+export const DEMO_USER_PASSWORD = 'DemoPass123!';
+
+export const DEMO_USERS = [
+  {
+    id: 'demo-admin',
+    accountId: 'demo-account-admin',
+    name: 'Demo Admin',
+    email: 'admin.demo@example.com',
+    username: 'demo_admin',
+    role: 'admin',
+    studentCode: null,
+  },
+  {
+    id: 'demo-teacher',
+    accountId: 'demo-account-teacher',
+    name: 'Demo Teacher',
+    email: 'teacher.demo@example.com',
+    username: 'demo_teacher',
+    role: 'teacher',
+    studentCode: null,
+  },
+  {
+    id: 'demo-student',
+    accountId: 'demo-account-student',
+    name: 'Demo Student',
+    email: 'student.demo@example.com',
+    username: 'demo_student',
+    role: 'student',
+    studentCode: 'DEMO-HV01',
+  },
+] as const;
+
+export function shouldSeedDemoUsers(
+  argv: readonly string[] = process.argv.slice(2),
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (
+    argv.includes('--with-demo') ||
+    env.SEED_DEMO_USERS?.trim().toLowerCase() === 'true'
+  );
+}
+
+/**
+ * Seeds anonymized local-development demo accounts (admin, teacher, student) idempotently.
+ * Never overwrites existing users or runs when NODE_ENV === 'production'.
+ */
+export async function seedDemoUsers(
+  db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
+  options?: { nodeEnv?: string },
+): Promise<{ createdCount: number; skippedCount: number }> {
+  const envName = options?.nodeEnv ?? process.env.NODE_ENV;
+  if (envName === 'production') {
+    throw new Error(
+      'Refusing to seed demo accounts when NODE_ENV is production.',
+    );
+  }
+
+  const now = new Date();
+  const passwordHashes = await Promise.all(
+    DEMO_USERS.map(() => hashPassword(DEMO_USER_PASSWORD)),
+  );
+
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  await db.transaction(async (tx) => {
+    for (const [index, demo] of DEMO_USERS.entries()) {
+      const inserted = await tx
+        .insert(user)
+        .values({
+          id: demo.id,
+          name: demo.name,
+          email: demo.email,
+          emailVerified: true,
+          username: demo.username,
+          displayUsername: demo.username,
+          role: demo.role,
+          studentCode: demo.studentCode,
+          preferredLang: 'vi',
+          mustChangePassword: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: user.id });
+
+      if (inserted.length === 0) {
+        skippedCount += 1;
+        continue;
+      }
+
+      await tx
+        .insert(account)
+        .values({
+          id: demo.accountId,
+          accountId: demo.id,
+          providerId: 'credential',
+          userId: demo.id,
+          password: passwordHashes[index],
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing();
+
+      createdCount += 1;
+    }
+  });
+
+  return { createdCount, skippedCount };
+}
+
 function isExecutedAsCli(): boolean {
   if (typeof process === 'undefined' || !Array.isArray(process.argv)) {
     return false;
@@ -128,6 +240,12 @@ async function runCli() {
     console.log(
       `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, and ${practiceCount} timed practice templates (idempotent).`,
     );
+    if (shouldSeedDemoUsers()) {
+      const { createdCount, skippedCount } = await seedDemoUsers(db);
+      console.log(
+        `Seeded demo users: ${createdCount} created, ${skippedCount} skipped (local development only).`,
+      );
+    }
   } catch (error) {
     console.error('Failed to seed database:', error);
     process.exitCode = 1;
