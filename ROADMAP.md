@@ -33,12 +33,12 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 
 ---
 
-## Phase 2 — Writing Studio & Server-Side AI Pre-Grading *(Planned)*
+## Phase 2 — Writing Studio & Server-Side AI Pre-Grading *(Completed on `main` — Pending Next Release)*
 
 ### Epic 5: Unified Writing Guides, Timed Practice & Pluggable AI Grading
-- Interactive writing guides (`/writing/guides`) with toggleable clause color-coding
-- JSON-driven timed writing workspace (`/writing/practice`) with autosave, timeout auto-submit, and configurable `strict_mode` integrity telemetry
-- Server-side multi-provider AI grading adapter (`Gemini`, `OpenAI`, `Anthropic`) producing structured rubric scores and inline annotations with per-class daily student quotas
+- [x] Interactive writing guides (`/writing/guides`) with toggleable clause color-coding
+- [x] JSON-driven timed writing workspace (`/writing/practice`) with autosave, timeout auto-submit, and configurable `strict_mode` integrity telemetry
+- [x] Server-side multi-provider AI grading adapter (`Gemini`, `OpenAI`, `Anthropic`) producing structured rubric scores and inline annotations with per-class daily student quotas
 
 ---
 
