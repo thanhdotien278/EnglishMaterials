@@ -1,0 +1,545 @@
+import { AI_PROVIDER_NAMES, type AiProviderName } from '@/db/schema/lms';
+
+export const DEFAULT_AI_PROVIDER: AiProviderName = 'gemini';
+export const DEFAULT_AI_TIMEOUT_MS = 30_000;
+export const MAX_AI_TIMEOUT_MS = 2_147_483_647;
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-latest';
+
+export type AiProviderErrorCode =
+  | 'AI_PROVIDER_UNCONFIGURED'
+  | 'AI_PROVIDER_TIMEOUT'
+  | 'AI_PROVIDER_ERROR';
+
+export class AiProviderError extends Error {
+  readonly code: AiProviderErrorCode;
+  readonly status: 502 | 503 | 504;
+  readonly provider?: AiProviderName;
+
+  constructor(
+    code: AiProviderErrorCode,
+    status: 502 | 503 | 504,
+    message: string,
+    provider?: AiProviderName,
+  ) {
+    super(message);
+    this.name = new.target.name;
+    this.code = code;
+    this.status = status;
+    this.provider = provider;
+  }
+}
+
+export function isAiProviderError(error: unknown): error is AiProviderError {
+  return error instanceof AiProviderError;
+}
+
+export interface AiGenerateGradeInput {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}
+
+export interface AiGenerateGradeOutput {
+  provider: AiProviderName;
+  model: string;
+  rawText: string;
+  promptTokens: number | null;
+  completionTokens: number | null;
+}
+
+export interface AiGradingProvider {
+  readonly name: AiProviderName;
+  readonly model: string;
+  generateGrade(input: AiGenerateGradeInput): Promise<AiGenerateGradeOutput>;
+}
+
+export interface AiProviderOptions {
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface CreateAiGradingProviderOptions extends AiProviderOptions {
+  provider?: string;
+}
+
+function normalizeOptionalNonNegativeInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : null;
+}
+
+function clampAiTimeoutMs(value: number): number {
+  return Math.min(MAX_AI_TIMEOUT_MS, Math.max(1, Math.trunc(value)));
+}
+
+export function resolveAiTimeoutMs(
+  overrideMs?: number,
+  fallbackMs?: number,
+): number {
+  if (
+    typeof overrideMs === 'number' &&
+    Number.isFinite(overrideMs) &&
+    overrideMs > 0
+  ) {
+    return clampAiTimeoutMs(overrideMs);
+  }
+  if (
+    typeof fallbackMs === 'number' &&
+    Number.isFinite(fallbackMs) &&
+    fallbackMs > 0
+  ) {
+    return clampAiTimeoutMs(fallbackMs);
+  }
+  const envRaw = process.env.AI_TIMEOUT_MS?.trim();
+  if (envRaw) {
+    const parsed = Number(envRaw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return clampAiTimeoutMs(parsed);
+    }
+  }
+  return DEFAULT_AI_TIMEOUT_MS;
+}
+
+export function resolveConfiguredAiProviderName(
+  rawProvider?: string | null,
+): AiProviderName {
+  const candidate = (
+    rawProvider ??
+    process.env.AI_PROVIDER ??
+    DEFAULT_AI_PROVIDER
+  )
+    .trim()
+    .toLowerCase();
+
+  if (!candidate) {
+    return DEFAULT_AI_PROVIDER;
+  }
+
+  if ((AI_PROVIDER_NAMES as readonly string[]).includes(candidate)) {
+    return candidate as AiProviderName;
+  }
+
+  throw new AiProviderError(
+    'AI_PROVIDER_UNCONFIGURED',
+    503,
+    `Unsupported AI_PROVIDER "${candidate}".`,
+  );
+}
+
+function isTimeoutFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  return error.name === 'TimeoutError' || error.name === 'AbortError';
+}
+
+async function postJsonToProvider(params: {
+  provider: AiProviderName;
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+}): Promise<unknown> {
+  const signal = AbortSignal.timeout(params.timeoutMs);
+
+  let response: Response;
+  try {
+    response = await params.fetchImpl(params.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...params.headers,
+      },
+      body: JSON.stringify(params.body),
+      signal,
+    });
+  } catch (error) {
+    if (isTimeoutFailure(error)) {
+      throw new AiProviderError(
+        'AI_PROVIDER_TIMEOUT',
+        504,
+        `${params.provider} request timed out after ${params.timeoutMs}ms.`,
+        params.provider,
+      );
+    }
+    throw new AiProviderError(
+      'AI_PROVIDER_ERROR',
+      502,
+      `${params.provider} network request failed.`,
+      params.provider,
+    );
+  }
+
+  if (response.status === 408 || response.status === 504) {
+    throw new AiProviderError(
+      'AI_PROVIDER_TIMEOUT',
+      504,
+      `${params.provider} upstream timeout (${response.status}).`,
+      params.provider,
+    );
+  }
+
+  if (!response.ok) {
+    throw new AiProviderError(
+      'AI_PROVIDER_ERROR',
+      502,
+      `${params.provider} returned HTTP ${response.status}.`,
+      params.provider,
+    );
+  }
+
+  try {
+    return await response.json();
+  } catch {
+    throw new AiProviderError(
+      'AI_PROVIDER_ERROR',
+      502,
+      `${params.provider} returned malformed JSON response.`,
+      params.provider,
+    );
+  }
+}
+
+export class GeminiProvider implements AiGradingProvider {
+  readonly name: AiProviderName = 'gemini';
+  readonly model: string;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly defaultTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: AiProviderOptions = {}) {
+    this.apiKey = (options.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
+    this.model =
+      (options.model ?? process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL).trim() ||
+      DEFAULT_GEMINI_MODEL;
+    this.baseUrl = (
+      options.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta'
+    ).replace(/\/+$/, '');
+    this.defaultTimeoutMs = resolveAiTimeoutMs(options.timeoutMs);
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  }
+
+  async generateGrade(
+    input: AiGenerateGradeInput,
+  ): Promise<AiGenerateGradeOutput> {
+    if (!this.apiKey) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        'Gemini API key is not configured.',
+        this.name,
+      );
+    }
+
+    const url = `${this.baseUrl}/models/${encodeURIComponent(this.model)}:generateContent`;
+    const payload = (await postJsonToProvider({
+      provider: this.name,
+      url,
+      headers: {
+        'x-goog-api-key': this.apiKey,
+      },
+      body: {
+        systemInstruction: {
+          parts: [{ text: input.systemPrompt }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: input.userPrompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      },
+      timeoutMs: resolveAiTimeoutMs(input.timeoutMs, this.defaultTimeoutMs),
+      fetchImpl: this.fetchImpl,
+    })) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{ text?: unknown; thought?: unknown }>;
+        };
+      }>;
+      usageMetadata?: {
+        promptTokenCount?: unknown;
+        candidatesTokenCount?: unknown;
+      };
+    };
+
+    const parts = payload?.candidates?.[0]?.content?.parts;
+    const rawText = Array.isArray(parts)
+      ? parts
+          .filter(
+            (part) =>
+              part?.thought !== true && typeof part?.text === 'string',
+          )
+          .map((part) => part.text as string)
+          .join('')
+          .trim()
+      : '';
+
+    if (!rawText) {
+      throw new AiProviderError(
+        'AI_PROVIDER_ERROR',
+        502,
+        'Gemini returned an empty response.',
+        this.name,
+      );
+    }
+
+    return {
+      provider: this.name,
+      model: this.model,
+      rawText,
+      promptTokens: normalizeOptionalNonNegativeInt(
+        payload?.usageMetadata?.promptTokenCount,
+      ),
+      completionTokens: normalizeOptionalNonNegativeInt(
+        payload?.usageMetadata?.candidatesTokenCount,
+      ),
+    };
+  }
+}
+
+export class OpenAIProvider implements AiGradingProvider {
+  readonly name: AiProviderName = 'openai';
+  readonly model: string;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly defaultTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: AiProviderOptions = {}) {
+    this.apiKey = (options.apiKey ?? process.env.OPENAI_API_KEY ?? '').trim();
+    this.model =
+      (options.model ?? process.env.OPENAI_MODEL ?? DEFAULT_OPENAI_MODEL).trim() ||
+      DEFAULT_OPENAI_MODEL;
+    this.baseUrl = (options.baseUrl ?? 'https://api.openai.com/v1').replace(
+      /\/+$/,
+      '',
+    );
+    this.defaultTimeoutMs = resolveAiTimeoutMs(options.timeoutMs);
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  }
+
+  async generateGrade(
+    input: AiGenerateGradeInput,
+  ): Promise<AiGenerateGradeOutput> {
+    if (!this.apiKey) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        'OpenAI API key is not configured.',
+        this.name,
+      );
+    }
+
+    const url = `${this.baseUrl}/chat/completions`;
+    const payload = (await postJsonToProvider({
+      provider: this.name,
+      url,
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: {
+        model: this.model,
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: input.systemPrompt },
+          { role: 'user', content: input.userPrompt },
+        ],
+      },
+      timeoutMs: resolveAiTimeoutMs(input.timeoutMs, this.defaultTimeoutMs),
+      fetchImpl: this.fetchImpl,
+    })) as {
+      choices?: Array<{
+        message?: {
+          content?: unknown;
+        };
+      }>;
+      usage?: {
+        prompt_tokens?: unknown;
+        completion_tokens?: unknown;
+      };
+    };
+
+    const content = payload?.choices?.[0]?.message?.content;
+    const rawText = typeof content === 'string' ? content.trim() : '';
+
+    if (!rawText) {
+      throw new AiProviderError(
+        'AI_PROVIDER_ERROR',
+        502,
+        'OpenAI returned an empty response.',
+        this.name,
+      );
+    }
+
+    return {
+      provider: this.name,
+      model: this.model,
+      rawText,
+      promptTokens: normalizeOptionalNonNegativeInt(
+        payload?.usage?.prompt_tokens,
+      ),
+      completionTokens: normalizeOptionalNonNegativeInt(
+        payload?.usage?.completion_tokens,
+      ),
+    };
+  }
+}
+
+export class AnthropicProvider implements AiGradingProvider {
+  readonly name: AiProviderName = 'anthropic';
+  readonly model: string;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly defaultTimeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(options: AiProviderOptions = {}) {
+    this.apiKey = (
+      options.apiKey ??
+      process.env.ANTHROPIC_API_KEY ??
+      ''
+    ).trim();
+    this.model =
+      (
+        options.model ??
+        process.env.ANTHROPIC_MODEL ??
+        DEFAULT_ANTHROPIC_MODEL
+      ).trim() || DEFAULT_ANTHROPIC_MODEL;
+    this.baseUrl = (options.baseUrl ?? 'https://api.anthropic.com/v1').replace(
+      /\/+$/,
+      '',
+    );
+    this.defaultTimeoutMs = resolveAiTimeoutMs(options.timeoutMs);
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  }
+
+  async generateGrade(
+    input: AiGenerateGradeInput,
+  ): Promise<AiGenerateGradeOutput> {
+    if (!this.apiKey) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        'Anthropic API key is not configured.',
+        this.name,
+      );
+    }
+
+    const url = `${this.baseUrl}/messages`;
+    const payload = (await postJsonToProvider({
+      provider: this.name,
+      url,
+      headers: {
+        'x-api-key': this.apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: {
+        model: this.model,
+        max_tokens: 4096,
+        temperature: 0.2,
+        system: input.systemPrompt,
+        messages: [{ role: 'user', content: input.userPrompt }],
+      },
+      timeoutMs: resolveAiTimeoutMs(input.timeoutMs, this.defaultTimeoutMs),
+      fetchImpl: this.fetchImpl,
+    })) as {
+      content?: Array<{
+        type?: unknown;
+        text?: unknown;
+      }>;
+      usage?: {
+        input_tokens?: unknown;
+        output_tokens?: unknown;
+      };
+    };
+
+    const blocks = payload?.content;
+    const rawText = Array.isArray(blocks)
+      ? blocks
+          .filter(
+            (block) =>
+              block?.type === 'text' && typeof block?.text === 'string',
+          )
+          .map((block) => block.text as string)
+          .join('')
+          .trim()
+      : '';
+
+    if (!rawText) {
+      throw new AiProviderError(
+        'AI_PROVIDER_ERROR',
+        502,
+        'Anthropic returned an empty response.',
+        this.name,
+      );
+    }
+
+    return {
+      provider: this.name,
+      model: this.model,
+      rawText,
+      promptTokens: normalizeOptionalNonNegativeInt(
+        payload?.usage?.input_tokens,
+      ),
+      completionTokens: normalizeOptionalNonNegativeInt(
+        payload?.usage?.output_tokens,
+      ),
+    };
+  }
+}
+
+export function createAiGradingProvider(
+  options: CreateAiGradingProviderOptions = {},
+): AiGradingProvider {
+  const providerName = resolveConfiguredAiProviderName(options.provider);
+
+  if (providerName === 'gemini') {
+    const key = (options.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
+    if (!key) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        'GEMINI_API_KEY is not configured.',
+        'gemini',
+      );
+    }
+    return new GeminiProvider({ ...options, apiKey: key });
+  }
+
+  if (providerName === 'openai') {
+    const key = (options.apiKey ?? process.env.OPENAI_API_KEY ?? '').trim();
+    if (!key) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        'OPENAI_API_KEY is not configured.',
+        'openai',
+      );
+    }
+    return new OpenAIProvider({ ...options, apiKey: key });
+  }
+
+  const key = (options.apiKey ?? process.env.ANTHROPIC_API_KEY ?? '').trim();
+  if (!key) {
+    throw new AiProviderError(
+      'AI_PROVIDER_UNCONFIGURED',
+      503,
+      'ANTHROPIC_API_KEY is not configured.',
+      'anthropic',
+    );
+  }
+  return new AnthropicProvider({ ...options, apiKey: key });
+}

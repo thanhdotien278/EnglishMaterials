@@ -1,0 +1,775 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { POST } from '@/app/api/ai/grade/route';
+import type { SubmissionStatus } from '@/db/schema';
+import { gradeSubmissionWithAi } from '@/lib/ai/grading-service';
+import type { AppSession } from '@/lib/auth';
+import { getCanonicalRubricByCode } from '@/lib/grading/rubrics-catalog';
+
+const pgDialect = new PgDialect();
+
+function compileSql(expr: unknown): { sql: string; params: unknown[] } {
+  return pgDialect.sqlToQuery(expr as SQL);
+}
+
+const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
+const mockGetDb = vi.fn();
+const mockIsStudentEnrolled = vi.fn<
+  (userId: string, classId: string) => Promise<boolean>
+>();
+const mockIsTeacherAssigned = vi.fn<
+  (userId: string, classId: string) => Promise<boolean>
+>();
+const mockRevalidatePath = vi.fn();
+
+vi.mock('@/lib/auth', () => ({
+  getServerSession: () => mockGetServerSession(),
+}));
+
+vi.mock('@/db', () => ({
+  getDb: () => mockGetDb(),
+}));
+
+vi.mock('@/lib/classes/enrollments', () => ({
+  isStudentEnrolledInClassInDb: (userId: string, classId: string) =>
+    mockIsStudentEnrolled(userId, classId),
+}));
+
+vi.mock('@/lib/classes/queries', () => ({
+  isTeacherAssignedToClassInDb: (userId: string, classId: string) =>
+    mockIsTeacherAssigned(userId, classId),
+}));
+
+vi.mock('next/cache', () => ({
+  revalidatePath: (path: string) => mockRevalidatePath(path),
+}));
+
+const PARAGRAPH_RUBRIC = getCanonicalRubricByCode('paragraph')!;
+const ESSAY_TEXT =
+  'Students have many benefit from lifelong learning in modern society.';
+
+function makeSession(
+  role: 'student' | 'teacher' | 'admin',
+  id = `${role}-1`,
+): AppSession {
+  return {
+    user: {
+      id,
+      name: `${role} User`,
+      email: `${role}@example.com`,
+      username: `${role}_user`,
+      displayUsername: `${role}_user`,
+      role,
+      studentCode: role === 'student' ? 'HV01' : null,
+      preferredLang: 'vi',
+      mustChangePassword: false,
+    },
+  };
+}
+
+function makeValidAiResponseJson(): string {
+  const quote = 'have many benefit';
+  const start = ESSAY_TEXT.indexOf(quote);
+  const end = start + quote.length;
+
+  return JSON.stringify({
+    criteria_scores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+      key: c.key,
+      label: c.label,
+      score: 2,
+      max: c.max,
+      comment: 'Well done.',
+    })),
+    inline_annotations: [
+      {
+        id: 'ann-1',
+        start,
+        end,
+        quote,
+        errorCode: 'GR',
+        comment: 'Use plural noun "benefits".',
+        suggestion: 'have many benefits',
+      },
+    ],
+    model_rewrite:
+      'Students gain many benefits from lifelong learning in modern society.',
+    overall_feedback: 'Good structure; watch plural nouns.',
+  });
+}
+
+function makeQueryChain<T>(rows: T[], onWhere?: (expr: unknown) => void) {
+  const chain = {
+    from: () => chain,
+    innerJoin: () => chain,
+    leftJoin: () => chain,
+    where: (expr: unknown) => {
+      onWhere?.(expr);
+      return chain;
+    },
+    orderBy: () => chain,
+    limit: async () => rows,
+    then: (onFulfilled?: (val: T[]) => unknown) =>
+      Promise.resolve(rows).then(onFulfilled),
+  };
+  return chain;
+}
+
+interface MockDbOptions {
+  submissionStatus?: SubmissionStatus;
+  studentId?: string;
+  classId?: string | null;
+  essayText?: string;
+  aiInstantRelease?: boolean;
+  classAiDailyQuota?: number;
+  teacherGrades?: Array<{ id: string; isReleased: boolean }>;
+  preCount?: number;
+  txCount?: number;
+  txRubricId?: string;
+}
+
+function makeMockDb(opts: MockDbOptions = {}) {
+  const submissionStatus = opts.submissionStatus ?? 'submitted';
+  const studentId = opts.studentId ?? 'student-1';
+  const classId = opts.classId === undefined ? 'class-1' : opts.classId;
+  const essayText = opts.essayText ?? ESSAY_TEXT;
+  const aiInstantRelease = opts.aiInstantRelease ?? false;
+  const classAiDailyQuota = opts.classAiDailyQuota ?? 5;
+  const teacherGrades = opts.teacherGrades ?? [];
+  const preCount = opts.preCount ?? 0;
+  const txCount = opts.txCount ?? preCount;
+  const txRubricId = opts.txRubricId ?? PARAGRAPH_RUBRIC.id;
+
+  const insertedLogs: unknown[] = [];
+  const upsertedGrades: unknown[] = [];
+  const updatedSubmissions: unknown[] = [];
+  const executedLocks: unknown[] = [];
+  const outerWheres: unknown[] = [];
+  const txWheres: unknown[] = [];
+
+  const targetRow = {
+    submissionId: 'sub-1',
+    assignmentId: 'assign-1',
+    studentId,
+    submissionClassId: classId,
+    submissionStatus,
+    content: essayText ? { text: essayText } : {},
+    assignmentTitle: 'Academic Paragraph',
+    assignmentClassId: classId,
+    moduleType: 'paragraph',
+    promptConfig: { aiInstantRelease },
+    rubricId: PARAGRAPH_RUBRIC.id,
+    rubricCode: PARAGRAPH_RUBRIC.code,
+    rubricTitle: PARAGRAPH_RUBRIC.title,
+    rubricMaxScore: PARAGRAPH_RUBRIC.maxScore,
+    rubricCriteria: PARAGRAPH_RUBRIC.criteria,
+    rubricErrorCodes: PARAGRAPH_RUBRIC.errorCodes,
+    rubricAiSystemPrompt: PARAGRAPH_RUBRIC.aiSystemPrompt,
+    classAiDailyQuota,
+  };
+
+  let outerSelectIndex = 0;
+  let txSelectIndex = 0;
+
+  const db = {
+    select: vi.fn(() => {
+      outerSelectIndex += 1;
+      const idx = outerSelectIndex;
+      const onWhere = (expr: unknown) => {
+        outerWheres.push({ idx, expr });
+      };
+      if (idx === 1) {
+        return makeQueryChain([targetRow], onWhere);
+      }
+      if (idx === 2) {
+        return makeQueryChain(teacherGrades, onWhere);
+      }
+      return makeQueryChain([{ total: preCount }], onWhere);
+    }),
+    transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
+      txSelectIndex = 0;
+      const tx = {
+        select: vi.fn(() => {
+          txSelectIndex += 1;
+          const idx = txSelectIndex;
+          const onWhere = (expr: unknown) => {
+            txWheres.push({ idx, expr });
+          };
+          if (idx === 1) {
+            return makeQueryChain(
+              [
+                {
+                  submissionId: 'sub-1',
+                  submissionStatus,
+                  submissionClassId: classId,
+                  assignmentClassId: classId,
+                  rubricId: txRubricId,
+                  promptConfig: { aiInstantRelease },
+                  classAiDailyQuota,
+                },
+              ],
+              onWhere,
+            );
+          }
+          if (idx === 2) {
+            return makeQueryChain(teacherGrades, onWhere);
+          }
+          return makeQueryChain([{ total: txCount }], onWhere);
+        }),
+        execute: vi.fn(async (query: unknown) => {
+          executedLocks.push(query);
+          return { rows: [] };
+        }),
+        insert: vi.fn(() => ({
+          values: (val: unknown) => {
+            if (val && typeof val === 'object' && 'provider' in val) {
+              insertedLogs.push(val);
+              return Promise.resolve();
+            }
+            upsertedGrades.push(val);
+            return {
+              onConflictDoUpdate: () => ({
+                returning: async () => [
+                  {
+                    ...(val as Record<string, unknown>),
+                    updatedAt: new Date('2026-12-03T10:00:00.000Z'),
+                  },
+                ],
+              }),
+            };
+          },
+        })),
+        update: vi.fn(() => ({
+          set: (val: unknown) => {
+            updatedSubmissions.push(val);
+            return {
+              where: async () => [],
+            };
+          },
+        })),
+      };
+      return cb(tx);
+    }),
+  };
+
+  return {
+    db,
+    insertedLogs,
+    upsertedGrades,
+    updatedSubmissions,
+    executedLocks,
+    outerWheres,
+    txWheres,
+  };
+}
+
+describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsStudentEnrolled.mockResolvedValue(true);
+    mockIsTeacherAssigned.mockResolvedValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('rejects unauthenticated requests, foreign origins, invalid JSON, and unauthorized actors fail-closed', async () => {
+    const badOriginReq = new Request('http://localhost:3500/api/ai/grade', {
+      method: 'POST',
+      headers: {
+        origin: 'https://evil.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ submissionId: 'sub-1' }),
+    });
+    const badOriginRes = await POST(badOriginReq);
+    expect(badOriginRes.status).toBe(403);
+    expect(badOriginRes.headers.get('cache-control')).toContain('no-store');
+    await expect(badOriginRes.json()).resolves.toMatchObject({
+      error: 'FORBIDDEN_ORIGIN',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    const unauthRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(unauthRes.status).toBe(401);
+    await expect(unauthRes.json()).resolves.toMatchObject({
+      error: 'UNAUTHORIZED',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    const badJsonRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{invalid',
+      }),
+    );
+    expect(badJsonRes.status).toBe(400);
+    await expect(badJsonRes.json()).resolves.toMatchObject({
+      error: 'INVALID_JSON',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    // Foreign student, unenrolled student, unassigned teacher, teacher on classId: null
+    const mockOtherStudent = makeMockDb({ studentId: 'student-2' });
+    mockGetDb.mockReturnValueOnce(mockOtherStudent.db);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'student-1', role: 'student' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 403, code: 'FORBIDDEN' });
+
+    const mockUnenrolledStudent = makeMockDb({ classId: 'class-1' });
+    mockGetDb.mockReturnValueOnce(mockUnenrolledStudent.db);
+    mockIsStudentEnrolled.mockResolvedValueOnce(false);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'student-1', role: 'student' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 403, code: 'FORBIDDEN' });
+
+    const mockUnassignedTeacher = makeMockDb();
+    mockGetDb.mockReturnValueOnce(mockUnassignedTeacher.db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(false);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'teacher-1', role: 'teacher' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 403, code: 'FORBIDDEN' });
+
+    const mockNullClassTeacher = makeMockDb({ classId: null });
+    mockGetDb.mockReturnValueOnce(mockNullClassTeacher.db);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'teacher-1', role: 'teacher' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 403, code: 'FORBIDDEN' });
+  });
+
+  it('blocks draft/empty submissions and student re-grading when teacher grade already exists (409)', async () => {
+    mockGetDb.mockReturnValueOnce(makeMockDb({ submissionStatus: 'draft' }).db);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'student-1', role: 'student' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: 'SUBMISSION_DRAFT' });
+
+    mockGetDb.mockReturnValueOnce(makeMockDb({ essayText: '   ' }).db);
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'student-1', role: 'student' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({ ok: false, status: 400, code: 'SUBMISSION_EMPTY' });
+
+    mockGetDb.mockReturnValueOnce(
+      makeMockDb({
+        submissionStatus: 'teacher_reviewed',
+        teacherGrades: [{ id: 'g-teacher', isReleased: false }],
+      }).db,
+    );
+    expect(
+      await gradeSubmissionWithAi(
+        { id: 'student-1', role: 'student' },
+        { submissionId: 'sub-1' },
+      ),
+    ).toMatchObject({
+      ok: false,
+      status: 409,
+      code: 'ALREADY_GRADED_BY_TEACHER',
+    });
+  });
+
+  it('enforces daily UTC+7 class quota (including 0 and concurrent lock race) with 429 & Retry-After without calling AI', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('AI_PROVIDER', 'gemini');
+    vi.stubEnv('GEMINI_API_KEY', 'secret-key');
+
+    // Pre-check blocks when used == quota
+    mockGetDb.mockReturnValueOnce(
+      makeMockDb({ classAiDailyQuota: 5, preCount: 5 }).db,
+    );
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+
+    const res429 = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res429.status).toBe(429);
+    expect(Number(res429.headers.get('Retry-After'))).toBeGreaterThan(0);
+    const body429 = await res429.json();
+    expect(body429.error).toBe('AI_QUOTA_EXCEEDED');
+    expect(body429.quota).toBe(5);
+    expect(body429.message.vi).toBeTruthy();
+    expect(body429.message.en).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Quota = 0 disables AI for student
+    mockGetDb.mockReturnValueOnce(
+      makeMockDb({ classAiDailyQuota: 0, preCount: 0 }).db,
+    );
+    const disabledRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+    );
+    expect(disabledRes).toMatchObject({
+      ok: false,
+      status: 429,
+      code: 'AI_QUOTA_EXCEEDED',
+      quota: 0,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Concurrent race: preCount=4 (passes before AI call), txCount=5 after pg_advisory_xact_lock
+    const raceMock = makeMockDb({
+      classAiDailyQuota: 5,
+      preCount: 4,
+      txCount: 5,
+    });
+    mockGetDb.mockReturnValueOnce(raceMock.db);
+    const raceRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+      {
+        now: () => new Date('2026-12-03T18:00:00.000Z'), // 2026-12-04T01:00:00+07:00
+        provider: {
+          name: 'gemini',
+          model: 'gemini-2.5-flash',
+          generateGrade: async () => ({
+            provider: 'gemini',
+            model: 'gemini-2.5-flash',
+            rawText: makeValidAiResponseJson(),
+            promptTokens: 50,
+            completionTokens: 20,
+          }),
+        },
+      },
+    );
+    expect(raceRes).toMatchObject({
+      ok: false,
+      status: 429,
+      code: 'AI_QUOTA_EXCEEDED',
+    });
+    expect(raceMock.executedLocks).toHaveLength(2);
+    const forUpdateCompiled = compileSql(raceMock.executedLocks[0]);
+    expect(forUpdateCompiled.sql).toContain('FOR UPDATE');
+    expect(forUpdateCompiled.params).toEqual(['sub-1']);
+
+    const advisoryCompiled = compileSql(raceMock.executedLocks[1]);
+    expect(advisoryCompiled.sql).toContain('pg_advisory_xact_lock');
+    expect(advisoryCompiled.params).toEqual(['ai_quota:student-1', 'class-1']);
+
+    const preQuotaWhere = raceMock.outerWheres.find(
+      (entry) => (entry as { idx: number }).idx === 3,
+    ) as { expr: unknown } | undefined;
+    expect(preQuotaWhere).toBeDefined();
+    const compiledCountWhere = compileSql(preQuotaWhere!.expr);
+    expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."user_id"');
+    expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."class_id"');
+    expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."created_at" >=');
+    expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."created_at" <');
+    expect(compiledCountWhere.params).toEqual([
+      'student-1',
+      'class-1',
+      '2026-12-03T17:00:00.000Z',
+      '2026-12-04T17:00:00.000Z',
+    ]);
+
+    expect(raceMock.insertedLogs).toHaveLength(0);
+    expect(raceMock.upsertedGrades).toHaveLength(0);
+  });
+
+  it('saves unreleased AI grade & sets ai_graded in teacher-review mode, and instant-releases in self-practice mode', async () => {
+    vi.stubEnv('AI_PROVIDER', 'gemini');
+    vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ text: makeValidAiResponseJson() }] } },
+          ],
+          usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 80 },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. Teacher-review mode (aiInstantRelease = false)
+    const teacherModeMock = makeMockDb({
+      submissionStatus: 'submitted',
+      aiInstantRelease: false,
+    });
+    mockGetDb.mockReturnValueOnce(teacherModeMock.db);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+
+    const resTeacher = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(resTeacher.status).toBe(200);
+    const dataTeacher = await resTeacher.json();
+    expect(dataTeacher.submissionStatus).toBe('ai_graded');
+    expect(dataTeacher.grade.isReleased).toBe(false);
+    expect(dataTeacher.grade.releasedAt).toBeNull();
+    expect(dataTeacher.grade.totalScore).toBe(8);
+    expect(dataTeacher.quota.unlimited).toBe(true);
+    expect(teacherModeMock.insertedLogs).toHaveLength(1);
+    expect(teacherModeMock.upsertedGrades[0]).toMatchObject({
+      graderType: 'ai',
+      graderId: null,
+      isReleased: false,
+    });
+    expect(mockRevalidatePath).toHaveBeenCalledWith('/teacher/grading');
+    expect(mockRevalidatePath).toHaveBeenCalledWith('/my-results');
+
+    // 2. Self-practice instant release (aiInstantRelease = true, no teacher grade, student quota & usage log check)
+    const instantMock = makeMockDb({
+      submissionStatus: 'submitted',
+      aiInstantRelease: true,
+      classId: null,
+      preCount: 1,
+      txCount: 1,
+      classAiDailyQuota: 5,
+    });
+    mockGetDb.mockReturnValueOnce(instantMock.db);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+
+    const resInstant = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(resInstant.status).toBe(200);
+    const dataInstant = await resInstant.json();
+    expect(dataInstant.submissionStatus).toBe('released');
+    expect(dataInstant.grade.isReleased).toBe(true);
+    expect(dataInstant.grade.releasedAt).toBeTruthy();
+    expect(dataInstant.quota).toEqual({
+      unlimited: false,
+      used: 2,
+      quota: 5,
+      remaining: 3,
+    });
+    expect(instantMock.insertedLogs[0]).toMatchObject({
+      userId: 'student-1',
+      classId: null,
+      submissionId: 'sub-1',
+      provider: 'gemini',
+      promptTokens: 200,
+      completionTokens: 80,
+    });
+    expect(instantMock.upsertedGrades[0]).toMatchObject({
+      graderType: 'ai',
+      graderId: null,
+      isReleased: true,
+    });
+
+    // Verify class_id IS NULL predicate compiled for classless self-practice
+    const nullClassWhere = instantMock.outerWheres.find(
+      (entry) => (entry as { idx: number }).idx === 3,
+    ) as { expr: unknown } | undefined;
+    expect(compileSql(nullClassWhere!.expr).sql).toContain(
+      '"ai_usage_logs"."class_id" is null',
+    );
+  });
+
+  it('never downgrades teacher_reviewed/released status, supports admin, keeps AI-released invariant, and detects stale rubric', async () => {
+    const reviewedMock = makeMockDb({
+      submissionStatus: 'released',
+      aiInstantRelease: true,
+      teacherGrades: [{ id: 'g-teacher', isReleased: true }],
+    });
+    mockGetDb.mockReturnValueOnce(reviewedMock.db);
+
+    const res = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'openai',
+          model: 'gpt-4o-mini',
+          generateGrade: async () => ({
+            provider: 'openai',
+            model: 'gpt-4o-mini',
+            rawText: makeValidAiResponseJson(),
+            promptTokens: 100,
+            completionTokens: 40,
+          }),
+        },
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.submissionStatus).toBe('released');
+      expect(res.data.grade.isReleased).toBe(false);
+    }
+    expect(reviewedMock.updatedSubmissions[0]).toMatchObject({
+      status: 'released',
+    });
+
+    // teacher_reviewed with aiInstantRelease: true keeps teacher_reviewed and isReleased: false
+    const teacherDraftMock = makeMockDb({
+      submissionStatus: 'teacher_reviewed',
+      aiInstantRelease: true,
+      teacherGrades: [{ id: 'g-teacher', isReleased: false }],
+    });
+    mockGetDb.mockReturnValueOnce(teacherDraftMock.db);
+    const teacherDraftRes = await gradeSubmissionWithAi(
+      { id: 'admin-1', role: 'admin' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'gemini',
+          model: 'gemini-2.5-flash',
+          generateGrade: async () => ({
+            provider: 'gemini',
+            model: 'gemini-2.5-flash',
+            rawText: makeValidAiResponseJson(),
+            promptTokens: 80,
+            completionTokens: 30,
+          }),
+        },
+      },
+    );
+    expect(teacherDraftRes.ok).toBe(true);
+    if (teacherDraftRes.ok) {
+      expect(teacherDraftRes.data.submissionStatus).toBe('teacher_reviewed');
+      expect(teacherDraftRes.data.grade.isReleased).toBe(false);
+      expect(teacherDraftRes.data.quota.unlimited).toBe(true);
+    }
+    expect(teacherDraftMock.insertedLogs).toHaveLength(1);
+
+    // Re-running AI on an AI-released submission (no teacher grade) after aiInstantRelease turns false keeps isReleased: true & releasedAt non-null
+    const aiReleasedRegradeMock = makeMockDb({
+      submissionStatus: 'released',
+      aiInstantRelease: false,
+      teacherGrades: [],
+    });
+    mockGetDb.mockReturnValueOnce(aiReleasedRegradeMock.db);
+    const regradeRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'gemini',
+          model: 'gemini-2.5-flash',
+          generateGrade: async () => ({
+            provider: 'gemini',
+            model: 'gemini-2.5-flash',
+            rawText: makeValidAiResponseJson(),
+            promptTokens: 60,
+            completionTokens: 25,
+          }),
+        },
+      },
+    );
+    expect(regradeRes.ok).toBe(true);
+    if (regradeRes.ok) {
+      expect(regradeRes.data.submissionStatus).toBe('released');
+      expect(regradeRes.data.grade.isReleased).toBe(true);
+      expect(regradeRes.data.grade.releasedAt).toBeTruthy();
+    }
+
+    // Stale rubric changed during AI call returns 409 STALE_SUBMISSION_STATE
+    const staleMock = makeMockDb({ txRubricId: 'rubric-other' });
+    mockGetDb.mockReturnValueOnce(staleMock.db);
+    const staleRes = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'gemini',
+          model: 'gemini-2.5-flash',
+          generateGrade: async () => ({
+            provider: 'gemini',
+            model: 'gemini-2.5-flash',
+            rawText: makeValidAiResponseJson(),
+            promptTokens: 60,
+            completionTokens: 25,
+          }),
+        },
+      },
+    );
+    expect(staleRes).toMatchObject({
+      ok: false,
+      status: 409,
+      code: 'STALE_SUBMISSION_STATE',
+    });
+    expect(staleMock.insertedLogs).toHaveLength(0);
+    expect(staleMock.upsertedGrades).toHaveLength(0);
+  });
+
+  it('preserves submissions and skips ai_usage_logs on AI provider errors or invalid output', async () => {
+    vi.stubEnv('AI_PROVIDER', 'anthropic');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'secret-anthropic');
+
+    // Invalid JSON output from AI
+    const invalidMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(invalidMock.db);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const invalidRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+    );
+    expect(invalidRes).toMatchObject({
+      ok: false,
+      status: 502,
+      code: 'AI_INVALID_OUTPUT',
+    });
+    expect(invalidMock.db.transaction).not.toHaveBeenCalled();
+
+    // Upstream 500 error
+    const errMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(errMock.db);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('upstream failure', { status: 500 })),
+    );
+    const errRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+    );
+    expect(errRes).toMatchObject({
+      ok: false,
+      status: 502,
+      code: 'AI_PROVIDER_ERROR',
+    });
+    expect(errMock.db.transaction).not.toHaveBeenCalled();
+  });
+});

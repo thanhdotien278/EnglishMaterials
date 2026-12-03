@@ -1,0 +1,663 @@
+import { randomUUID } from 'node:crypto';
+import { and, count, eq, gte, isNull, lt, sql } from 'drizzle-orm';
+import { getDb } from '@/db';
+import {
+  aiUsageLogs,
+  assignments,
+  classes,
+  grades,
+  rubrics,
+  submissions,
+  type AiProviderName,
+  type AssignmentPromptConfig,
+  type CriterionScore,
+  type GraderType,
+  type InlineAnnotation,
+  type RubricCriterion,
+  type RubricErrorCode,
+  type SubmissionContent,
+  type SubmissionStatus,
+} from '@/db/schema';
+import {
+  aiGradeRequestSchema,
+  buildAiGradingMessages,
+  DEFAULT_AI_DAILY_QUOTA,
+  evaluateDailyQuota,
+  getAiGradingErrorMessages,
+  getDailyQuotaWindow,
+  parseAiGradeOutput,
+  type BilingualMessage,
+  type DailyQuotaWindow,
+} from '@/lib/ai/grading';
+import {
+  createAiGradingProvider,
+  isAiProviderError,
+  type AiGradingProvider,
+} from '@/lib/ai/provider';
+import { isStudentEnrolledInClassInDb } from '@/lib/classes/enrollments';
+import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
+import {
+  roundScore,
+  type GradingValidationIssue,
+} from '@/lib/grading/rubric';
+import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
+import {
+  extractSubmissionEssayText,
+  type TeacherGradeRecord,
+} from '@/lib/grading/workspace';
+import type { AuthenticatedRole } from '@/lib/rbac-policy';
+
+export interface AiGradeSuccessData {
+  submissionId: string;
+  submissionStatus: SubmissionStatus;
+  grade: TeacherGradeRecord;
+  provider: AiProviderName;
+  model: string;
+  quota: {
+    unlimited: boolean;
+    used: number;
+    quota: number | null;
+    remaining: number | null;
+  };
+}
+
+export type GradeSubmissionWithAiResult =
+  | { ok: true; data: AiGradeSuccessData }
+  | {
+      ok: false;
+      status: 400 | 403 | 404 | 409 | 429 | 502 | 503 | 504;
+      code: string;
+      messages: BilingualMessage;
+      quota?: number | null;
+      used?: number;
+      remaining?: number | null;
+      retryAfterSec?: number;
+      issues?: GradingValidationIssue[];
+    };
+
+export interface GradeSubmissionWithAiDeps {
+  provider?: AiGradingProvider;
+  createProvider?: () => AiGradingProvider;
+  now?: () => Date;
+  isStudentEnrolled?: (userId: string, classId: string) => Promise<boolean>;
+  isTeacherAssigned?: (userId: string, classId: string) => Promise<boolean>;
+}
+
+interface TargetSubmissionRow {
+  submissionId: string;
+  assignmentId: string;
+  studentId: string;
+  submissionClassId: string | null;
+  submissionStatus: SubmissionStatus;
+  content: SubmissionContent | null;
+  assignmentTitle: string;
+  assignmentClassId: string | null;
+  moduleType: string;
+  promptConfig: AssignmentPromptConfig | null;
+  rubricId: string;
+  rubricCode: string;
+  rubricTitle: string;
+  rubricMaxScore: number | string;
+  rubricCriteria: RubricCriterion[] | null;
+  rubricErrorCodes: RubricErrorCode[] | null;
+  rubricAiSystemPrompt: string | null;
+  classAiDailyQuota: number | null;
+}
+
+interface RawGradeRow {
+  id: string;
+  submissionId: string;
+  graderType: GraderType;
+  totalScore: number | string;
+  maxScore: number | string;
+  criteriaScores: CriterionScore[] | null;
+  inlineAnnotations: InlineAnnotation[] | null;
+  modelRewrite: string | null;
+  overallFeedback: string | null;
+  isReleased: boolean;
+  releasedAt: Date | string | null;
+  updatedAt: Date | string;
+}
+
+function sanitizePromptConfig(raw: unknown): AssignmentPromptConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  return raw as AssignmentPromptConfig;
+}
+
+function toNullableIso(value: Date | string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function toRequiredIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function mapGradeRow(
+  row: RawGradeRow,
+  fallbackMaxScore: number,
+): TeacherGradeRecord {
+  const maxRaw = Number(row.maxScore);
+  const totalRaw = Number(row.totalScore);
+  return {
+    id: row.id,
+    graderType: row.graderType,
+    totalScore: roundScore(Number.isFinite(totalRaw) ? totalRaw : 0, 2),
+    maxScore: roundScore(
+      Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : fallbackMaxScore,
+      2,
+    ),
+    criteriaScores: Array.isArray(row.criteriaScores) ? row.criteriaScores : [],
+    inlineAnnotations: Array.isArray(row.inlineAnnotations)
+      ? row.inlineAnnotations
+      : [],
+    modelRewrite: typeof row.modelRewrite === 'string' ? row.modelRewrite : '',
+    overallFeedback:
+      typeof row.overallFeedback === 'string' ? row.overallFeedback : '',
+    isReleased: Boolean(row.isReleased),
+    releasedAt: toNullableIso(row.releasedAt),
+    updatedAt: toRequiredIso(row.updatedAt),
+  };
+}
+
+function fail(
+  status: 400 | 403 | 404 | 409 | 429 | 502 | 503 | 504,
+  code: string,
+  extra: {
+    quota?: number | null;
+    used?: number;
+    remaining?: number | null;
+    retryAfterSec?: number;
+    issues?: GradingValidationIssue[];
+  } = {},
+): GradeSubmissionWithAiResult {
+  return {
+    ok: false,
+    status,
+    code,
+    messages: getAiGradingErrorMessages(
+      code,
+      typeof extra.quota === 'number' ? extra.quota : undefined,
+    ),
+    ...extra,
+  };
+}
+
+type DbExecutor = Pick<
+  NonNullable<ReturnType<typeof getDb>>,
+  'select'
+>;
+
+async function countUsageInWindow(
+  executor: DbExecutor,
+  userId: string,
+  classId: string | null,
+  window: DailyQuotaWindow,
+): Promise<number> {
+  const rows = await executor
+    .select({ total: count() })
+    .from(aiUsageLogs)
+    .where(
+      and(
+        eq(aiUsageLogs.userId, userId),
+        classId
+          ? eq(aiUsageLogs.classId, classId)
+          : isNull(aiUsageLogs.classId),
+        gte(aiUsageLogs.createdAt, window.start),
+        lt(aiUsageLogs.createdAt, window.end),
+      ),
+    );
+  const rawCount = rows[0]?.total ?? 0;
+  return Number(rawCount) || 0;
+}
+
+/**
+ * Runs server-side AI pre-grading or instant-release grading for a submission.
+ * External AI network calls happen outside `db.transaction`, while quota locking,
+ * usage logging, grade upsert, and submission status updates execute atomically.
+ */
+export async function gradeSubmissionWithAi(
+  actor: { id: string; role: AuthenticatedRole },
+  rawInput: unknown,
+  deps: GradeSubmissionWithAiDeps = {},
+): Promise<GradeSubmissionWithAiResult> {
+  if (!actor || typeof actor.id !== 'string' || !actor.id.trim()) {
+    return fail(403, 'FORBIDDEN');
+  }
+
+  const parsedInput = aiGradeRequestSchema.safeParse(rawInput);
+  if (!parsedInput.success) {
+    return fail(400, 'VALIDATION_ERROR', {
+      issues: parsedInput.error.issues.map((issue) => ({
+        code: 'SCHEMA_INVALID',
+        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'input',
+        message: issue.message,
+      })),
+    });
+  }
+
+  const db = getDb();
+  if (!db) {
+    return fail(503, 'DATABASE_UNAVAILABLE');
+  }
+
+  const submissionId = parsedInput.data.submissionId;
+  const getNow = deps.now ?? (() => new Date());
+
+  let target: TargetSubmissionRow | undefined;
+  let effectiveClassId: string | null = null;
+  let dailyQuota = DEFAULT_AI_DAILY_QUOTA;
+
+  try {
+    const rows = (await db
+      .select({
+        submissionId: submissions.id,
+        assignmentId: submissions.assignmentId,
+        studentId: submissions.studentId,
+        submissionClassId: submissions.classId,
+        submissionStatus: submissions.status,
+        content: submissions.content,
+        assignmentTitle: assignments.title,
+        assignmentClassId: assignments.classId,
+        moduleType: assignments.moduleType,
+        promptConfig: assignments.promptConfig,
+        rubricId: rubrics.id,
+        rubricCode: rubrics.code,
+        rubricTitle: rubrics.title,
+        rubricMaxScore: rubrics.maxScore,
+        rubricCriteria: rubrics.criteria,
+        rubricErrorCodes: rubrics.errorCodes,
+        rubricAiSystemPrompt: rubrics.aiSystemPrompt,
+        classAiDailyQuota: classes.aiDailyQuota,
+      })
+      .from(submissions)
+      .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
+      .innerJoin(rubrics, eq(assignments.rubricId, rubrics.id))
+      .leftJoin(
+        classes,
+        sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+      )
+      .where(eq(submissions.id, submissionId))
+      .limit(1)) as TargetSubmissionRow[];
+
+    target = rows[0];
+    if (!target) {
+      return fail(404, 'SUBMISSION_NOT_FOUND');
+    }
+    const expectedRubricId = target.rubricId;
+
+    effectiveClassId =
+      target.submissionClassId ?? target.assignmentClassId ?? null;
+    dailyQuota =
+      typeof target.classAiDailyQuota === 'number'
+        ? target.classAiDailyQuota
+        : DEFAULT_AI_DAILY_QUOTA;
+
+    if (actor.role === 'student') {
+      if (target.studentId !== actor.id) {
+        return fail(403, 'FORBIDDEN');
+      }
+      if (effectiveClassId) {
+        const isEnrolled = await (
+          deps.isStudentEnrolled ?? isStudentEnrolledInClassInDb
+        )(actor.id, effectiveClassId);
+        if (!isEnrolled) {
+          return fail(403, 'FORBIDDEN');
+        }
+      }
+    } else if (actor.role === 'teacher') {
+      if (!effectiveClassId) {
+        return fail(403, 'FORBIDDEN');
+      }
+      const isAssigned = await (
+        deps.isTeacherAssigned ?? isTeacherAssignedToClassInDb
+      )(actor.id, effectiveClassId);
+      if (!isAssigned) {
+        return fail(403, 'FORBIDDEN');
+      }
+    } else if (actor.role !== 'admin') {
+      return fail(403, 'FORBIDDEN');
+    }
+
+    if (target.submissionStatus === 'draft') {
+      return fail(400, 'SUBMISSION_DRAFT');
+    }
+
+    const { essayText, essayTitle } = extractSubmissionEssayText(target.content);
+    if (!essayText.trim()) {
+      return fail(400, 'SUBMISSION_EMPTY');
+    }
+
+    const teacherGradeRows = await db
+      .select({ id: grades.id, isReleased: grades.isReleased })
+      .from(grades)
+      .where(
+        and(
+          eq(grades.submissionId, target.submissionId),
+          eq(grades.graderType, 'teacher'),
+        ),
+      )
+      .limit(1);
+
+    if (
+      actor.role === 'student' &&
+      (teacherGradeRows.length > 0 ||
+        target.submissionStatus === 'teacher_reviewed')
+    ) {
+      return fail(409, 'ALREADY_GRADED_BY_TEACHER');
+    }
+
+    if (actor.role === 'student') {
+      const now = getNow();
+      const window = getDailyQuotaWindow(now);
+      const usedToday = await countUsageInWindow(
+        db,
+        actor.id,
+        effectiveClassId,
+        window,
+      );
+      const preQuota = evaluateDailyQuota({
+        role: actor.role,
+        usedToday,
+        dailyQuota,
+        now,
+      });
+      if (!preQuota.allowed) {
+        return fail(429, 'AI_QUOTA_EXCEEDED', {
+          quota: preQuota.quota,
+          used: preQuota.used,
+          remaining: preQuota.remaining,
+          retryAfterSec: preQuota.retryAfterSec,
+        });
+      }
+    }
+
+    // Resolve AI provider and call external network API strictly outside db.transaction.
+    let provider: AiGradingProvider;
+    try {
+      provider =
+        deps.provider ??
+        (deps.createProvider
+          ? deps.createProvider()
+          : createAiGradingProvider());
+    } catch (error) {
+      if (isAiProviderError(error)) {
+        return fail(error.status, error.code);
+      }
+      return fail(503, 'AI_PROVIDER_UNCONFIGURED');
+    }
+
+    const rubricDef = {
+      title: target.rubricTitle,
+      maxScore: Number(target.rubricMaxScore) || 10,
+      criteria: Array.isArray(target.rubricCriteria)
+        ? target.rubricCriteria
+        : [],
+      errorCodes:
+        Array.isArray(target.rubricErrorCodes) &&
+        target.rubricErrorCodes.length > 0
+          ? target.rubricErrorCodes
+          : [...STANDARD_ERROR_CODES],
+      aiSystemPrompt:
+        typeof target.rubricAiSystemPrompt === 'string'
+          ? target.rubricAiSystemPrompt
+          : '',
+    };
+
+    const messages = buildAiGradingMessages({
+      rubric: rubricDef,
+      assignmentTitle: target.assignmentTitle,
+      moduleType: target.moduleType,
+      promptConfig: sanitizePromptConfig(target.promptConfig),
+      essayText,
+      essayTitle,
+    });
+
+    let aiResponse;
+    try {
+      aiResponse = await provider.generateGrade(messages);
+    } catch (error) {
+      if (isAiProviderError(error)) {
+        return fail(error.status, error.code);
+      }
+      return fail(502, 'AI_PROVIDER_ERROR');
+    }
+
+    const parsedOutput = parseAiGradeOutput(
+      aiResponse.rawText,
+      rubricDef,
+      essayText,
+    );
+    if (!parsedOutput.ok) {
+      return fail(502, 'AI_INVALID_OUTPUT', {
+        issues: parsedOutput.issues,
+      });
+    }
+
+    // Commit quota log, grade upsert, and submission status atomically inside transaction.
+    return await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT 1 FROM submissions WHERE id = ${submissionId} FOR UPDATE`,
+      );
+
+      const txRows = (await tx
+        .select({
+          submissionId: submissions.id,
+          submissionStatus: submissions.status,
+          submissionClassId: submissions.classId,
+          assignmentClassId: assignments.classId,
+          rubricId: assignments.rubricId,
+          promptConfig: assignments.promptConfig,
+          classAiDailyQuota: classes.aiDailyQuota,
+        })
+        .from(submissions)
+        .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
+        .leftJoin(
+          classes,
+          sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+        )
+        .where(eq(submissions.id, submissionId))
+        .limit(1)) as Array<{
+        submissionId: string;
+        submissionStatus: SubmissionStatus;
+        submissionClassId: string | null;
+        assignmentClassId: string | null;
+        rubricId: string;
+        promptConfig: AssignmentPromptConfig | null;
+        classAiDailyQuota: number | null;
+      }>;
+
+      const txTarget = txRows[0];
+      if (!txTarget) {
+        return fail(404, 'SUBMISSION_NOT_FOUND');
+      }
+      if (txTarget.submissionStatus === 'draft') {
+        return fail(400, 'SUBMISSION_DRAFT');
+      }
+      if (txTarget.rubricId && txTarget.rubricId !== expectedRubricId) {
+        return fail(409, 'STALE_SUBMISSION_STATE');
+      }
+
+      const txEffectiveClassId =
+        txTarget.submissionClassId ?? txTarget.assignmentClassId ?? null;
+      const txDailyQuota =
+        typeof txTarget.classAiDailyQuota === 'number'
+          ? txTarget.classAiDailyQuota
+          : DEFAULT_AI_DAILY_QUOTA;
+
+      const txTeacherGrades = await tx
+        .select({ id: grades.id, isReleased: grades.isReleased })
+        .from(grades)
+        .where(
+          and(
+            eq(grades.submissionId, txTarget.submissionId),
+            eq(grades.graderType, 'teacher'),
+          ),
+        );
+
+      if (
+        actor.role === 'student' &&
+        (txTeacherGrades.length > 0 ||
+          txTarget.submissionStatus === 'teacher_reviewed')
+      ) {
+        return fail(409, 'ALREADY_GRADED_BY_TEACHER');
+      }
+
+      const txNow = getNow();
+      const txWindow = getDailyQuotaWindow(txNow);
+      let usedAfterInsert = 0;
+
+      if (actor.role === 'student') {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`ai_quota:${actor.id}`}), hashtext(${txEffectiveClassId ?? '__no_class__'}))`,
+        );
+
+        const txUsedToday = await countUsageInWindow(
+          tx,
+          actor.id,
+          txEffectiveClassId,
+          txWindow,
+        );
+        const txQuota = evaluateDailyQuota({
+          role: actor.role,
+          usedToday: txUsedToday,
+          dailyQuota: txDailyQuota,
+          now: txNow,
+        });
+        if (!txQuota.allowed) {
+          return fail(429, 'AI_QUOTA_EXCEEDED', {
+            quota: txQuota.quota,
+            used: txQuota.used,
+            remaining: txQuota.remaining,
+            retryAfterSec: txQuota.retryAfterSec,
+          });
+        }
+        usedAfterInsert = txUsedToday + 1;
+      }
+
+      await tx.insert(aiUsageLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        classId: txEffectiveClassId,
+        submissionId: txTarget.submissionId,
+        provider: aiResponse.provider,
+        model: aiResponse.model,
+        promptTokens: aiResponse.promptTokens,
+        completionTokens: aiResponse.completionTokens,
+        createdAt: txNow,
+      });
+
+      const promptCfg = sanitizePromptConfig(txTarget.promptConfig);
+      const hasTeacherGrade = txTeacherGrades.length > 0;
+      const hasReleasedTeacherGrade = txTeacherGrades.some((g) => g.isReleased);
+
+      const shouldInstantRelease =
+        promptCfg.aiInstantRelease === true &&
+        !hasTeacherGrade &&
+        !hasReleasedTeacherGrade &&
+        txTarget.submissionStatus !== 'teacher_reviewed';
+
+      const releaseAiGrade =
+        shouldInstantRelease ||
+        (txTarget.submissionStatus === 'released' && !hasTeacherGrade);
+
+      const nextSubmissionStatus: SubmissionStatus =
+        txTarget.submissionStatus === 'teacher_reviewed' ||
+        txTarget.submissionStatus === 'released'
+          ? txTarget.submissionStatus
+          : releaseAiGrade
+            ? 'released'
+            : 'ai_graded';
+
+      const upsertedRows = (await tx
+        .insert(grades)
+        .values({
+          id: randomUUID(),
+          submissionId: txTarget.submissionId,
+          graderType: 'ai',
+          graderId: null,
+          totalScore: parsedOutput.data.totalScore,
+          maxScore: parsedOutput.data.maxScore,
+          criteriaScores: parsedOutput.data.criteriaScores,
+          inlineAnnotations: parsedOutput.data.inlineAnnotations,
+          modelRewrite: parsedOutput.data.modelRewrite,
+          overallFeedback: parsedOutput.data.overallFeedback,
+          isReleased: releaseAiGrade,
+          releasedAt: releaseAiGrade ? txNow : null,
+          updatedAt: txNow,
+        })
+        .onConflictDoUpdate({
+          target: [grades.submissionId, grades.graderType],
+          set: {
+            graderId: null,
+            totalScore: parsedOutput.data.totalScore,
+            maxScore: parsedOutput.data.maxScore,
+            criteriaScores: parsedOutput.data.criteriaScores,
+            inlineAnnotations: parsedOutput.data.inlineAnnotations,
+            modelRewrite: parsedOutput.data.modelRewrite,
+            overallFeedback: parsedOutput.data.overallFeedback,
+            isReleased: releaseAiGrade,
+            releasedAt: releaseAiGrade ? txNow : null,
+            updatedAt: txNow,
+          },
+        })
+        .returning({
+          id: grades.id,
+          submissionId: grades.submissionId,
+          graderType: grades.graderType,
+          totalScore: grades.totalScore,
+          maxScore: grades.maxScore,
+          criteriaScores: grades.criteriaScores,
+          inlineAnnotations: grades.inlineAnnotations,
+          modelRewrite: grades.modelRewrite,
+          overallFeedback: grades.overallFeedback,
+          isReleased: grades.isReleased,
+          releasedAt: grades.releasedAt,
+          updatedAt: grades.updatedAt,
+        })) as RawGradeRow[];
+
+      await tx
+        .update(submissions)
+        .set({
+          status: nextSubmissionStatus,
+          updatedAt: txNow,
+        })
+        .where(eq(submissions.id, txTarget.submissionId));
+
+      const savedRow = upsertedRows[0];
+      const quotaSummary =
+        actor.role === 'student'
+          ? {
+              unlimited: false,
+              used: usedAfterInsert,
+              quota: txDailyQuota,
+              remaining: Math.max(0, txDailyQuota - usedAfterInsert),
+            }
+          : {
+              unlimited: true,
+              used: 0,
+              quota: null,
+              remaining: null,
+            };
+
+      return {
+        ok: true,
+        data: {
+          submissionId: txTarget.submissionId,
+          submissionStatus: nextSubmissionStatus,
+          grade: mapGradeRow(savedRow, parsedOutput.data.maxScore),
+          provider: aiResponse.provider,
+          model: aiResponse.model,
+          quota: quotaSummary,
+        },
+      };
+    });
+  } catch (error) {
+    console.error('[ai-grading] Failed to grade submission with AI:', error);
+    return fail(503, 'DATABASE_UNAVAILABLE');
+  }
+}

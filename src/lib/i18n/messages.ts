@@ -627,6 +627,10 @@ const vi = {
   'grading.workspace.toastReleased': 'Đã công bố điểm tới cổng kết quả của học viên.',
   'grading.workspace.errorNotFound': 'Không tìm thấy bài nộp cần chấm.',
   'grading.workspace.errorValidation': 'Điểm tiêu chí hoặc chú thích lỗi không hợp lệ. Vui lòng kiểm tra lại.',
+  'grading.workspace.aiPregrade': 'Tiền chấm AI',
+  'grading.workspace.aiPregrading': 'Đang tiền chấm AI...',
+  'grading.workspace.toastAiPregraded': 'Đã tiền chấm AI xong — vui lòng rà soát điểm, lỗi inline và nhận xét.',
+  'grading.workspace.aiPregradeError': 'Không thể tiền chấm AI lúc này. Vui lòng kiểm tra cấu hình nhà cung cấp AI hoặc thử lại.',
 
   'reports.badge': 'Báo cáo & Phân tích lớp',
   'reports.subtitle': 'Theo dõi tỷ lệ hoàn thành, phân bố điểm Rubric, xếp hạng lần nộp đầu tiên, các lỗi sai phổ biến của lớp và xuất bảng điểm CSV.',
@@ -1476,6 +1480,10 @@ const en: Record<MessageKey, string> = {
   'grading.workspace.toastReleased': 'Grade released to the student results portal.',
   'grading.workspace.errorNotFound': 'The requested submission could not be found.',
   'grading.workspace.errorValidation': 'Invalid criterion scores or inline annotations. Please check your inputs.',
+  'grading.workspace.aiPregrade': 'AI Pre-grade',
+  'grading.workspace.aiPregrading': 'Running AI pre-grade...',
+  'grading.workspace.toastAiPregraded': 'AI pre-grading completed — review rubric scores, inline annotations, and feedback.',
+  'grading.workspace.aiPregradeError': 'Unable to run AI pre-grading right now. Check AI provider configuration or try again.',
 
   'reports.badge': 'Class Analytics & Reports',
   'reports.subtitle': 'Monitor submission completion rates, rubric score distributions, first-attempt rankings, top recurring mistakes, and export UTF-8 CSV grade sheets.',
