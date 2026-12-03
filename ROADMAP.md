@@ -9,10 +9,10 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 - Personal accounts via Google OAuth, Email + Password, and Username + Password (Better Auth)
 - Server-side RBAC guards (`guest`, `student`, `teacher`, `admin`)
 - Searchable Course Hub (`/courses`) and idempotent PostgreSQL seeding
-- Open starter improvements:
-  - [#2](https://github.com/thanhdotien278/EnglishMaterials/issues/2) — Add demo accounts option to database seed script (`good first issue`)
-  - [#23](https://github.com/thanhdotien278/EnglishMaterials/issues/23) — Add bilingual custom 404 Not Found page (`good first issue`)
-  - [#24](https://github.com/thanhdotien278/EnglishMaterials/issues/24) — Replace `/teacher` placeholder with quick-action overview cards (`good first issue`)
+- Starter improvements (completed):
+  - [x] [#2](https://github.com/thanhdotien278/EnglishMaterials/issues/2) — Opt-in local demo accounts (`--with-demo` / `SEED_DEMO_USERS=true`) in `src/db/seed.ts`
+  - [x] [#23](https://github.com/thanhdotien278/EnglishMaterials/issues/23) — Bilingual custom 404 Not Found page (`src/app/not-found.tsx`)
+  - [x] [#24](https://github.com/thanhdotien278/EnglishMaterials/issues/24) — Teacher Overview quick-action cards at `/teacher`
 
 ### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(In Progress — Stories 2.1 & 2.2 shipped in `v0.2.0`)*
 - [x] Admin/teacher class management (`/teacher/classes`), Join Code rotation, and per-class `class_teachers` assignments
@@ -42,10 +42,10 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 
 ---
 
-## Phase 3+ — Packaging & Extended Learning Modules *(Future)*
+## Phase 3+ — Packaging & Extended Learning Modules *(In Progress)*
 
-- Self-hosted Docker packaging and automated GHCR image publishing ([#1](https://github.com/thanhdotien278/EnglishMaterials/issues/1) — `help wanted`)
-- Interactive lesson modules and 4-skill mock test engine
+- [x] Self-hosted Docker packaging and automated GHCR image publishing ([#1](https://github.com/thanhdotien278/EnglishMaterials/issues/1))
+- [ ] Interactive lesson modules and 4-skill mock test engine
 
 ---
 

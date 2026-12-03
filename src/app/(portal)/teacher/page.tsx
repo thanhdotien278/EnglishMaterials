@@ -1,5 +1,5 @@
 import { ForbiddenView } from '@/components/rbac/forbidden-view';
-import { WorkspacePlaceholder } from '@/components/rbac/workspace-placeholder';
+import { TeacherOverviewClient } from '@/components/teacher/teacher-overview-client';
 import { requirePageAccess } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
@@ -13,10 +13,6 @@ export default async function TeacherOverviewPage() {
     return <ForbiddenView />;
   }
 
-  return (
-    <WorkspacePlaceholder
-      titleKey="nav.group.teacher"
-      descKey="workspace.teacherOverviewDesc"
-    />
-  );
+  const role = access.session.user.role === 'admin' ? 'admin' : 'teacher';
+  return <TeacherOverviewClient role={role} />;
 }

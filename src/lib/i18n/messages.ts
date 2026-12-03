@@ -859,6 +859,14 @@ const vi = {
   'writing.practice.error.unauthorized': 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
   'writing.practice.error.database': 'Không thể lưu dữ liệu do lỗi kết nối cơ sở dữ liệu.',
   'writing.practice.error.generic': 'Đã có lỗi xảy ra khi xử lý bài viết. Vui lòng thử lại.',
+
+  'teacher.overview.openAction': 'Mở khu vực',
+
+  'notFound.code': '404 Not Found',
+  'notFound.title': 'Không tìm thấy trang bạn yêu cầu',
+  'notFound.desc': 'Đường dẫn có thể đã thay đổi, bị gỡ bỏ hoặc không tồn tại trên hệ thống EnglishMaterials.',
+  'notFound.backHome': 'Về trang chủ',
+  'notFound.goCourses': 'Mở Kho khóa học',
 } as const;
 
 export type MessageKey = keyof typeof vi;
@@ -1719,6 +1727,14 @@ const en: Record<MessageKey, string> = {
   'writing.practice.error.unauthorized': 'Your session has expired. Please sign in again.',
   'writing.practice.error.database': 'Database unavailable. Could not save your writing right now.',
   'writing.practice.error.generic': 'Something went wrong while processing your writing. Please try again.',
+
+  'teacher.overview.openAction': 'Open workspace',
+
+  'notFound.code': '404 Not Found',
+  'notFound.title': 'Page not found',
+  'notFound.desc': 'The page you are looking for may have been moved, removed, or does not exist on EnglishMaterials.',
+  'notFound.backHome': 'Back to Home',
+  'notFound.goCourses': 'Open Course Hub',
 };
 
 export const messages: Record<Locale, Record<MessageKey, string>> = {
