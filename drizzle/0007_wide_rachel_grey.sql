@@ -5,10 +5,12 @@ CREATE TABLE "ai_usage_logs" (
 	"submission_id" text,
 	"provider" text NOT NULL,
 	"model" text DEFAULT '' NOT NULL,
+	"tokens_used" integer DEFAULT 0 NOT NULL,
 	"prompt_tokens" integer,
 	"completion_tokens" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "ai_usage_logs_provider_check" CHECK ("ai_usage_logs"."provider" IN ('gemini', 'openai', 'anthropic')),
+	CONSTRAINT "ai_usage_logs_tokens_used_check" CHECK ("ai_usage_logs"."tokens_used" >= 0),
 	CONSTRAINT "ai_usage_logs_prompt_tokens_check" CHECK ("ai_usage_logs"."prompt_tokens" IS NULL OR "ai_usage_logs"."prompt_tokens" >= 0),
 	CONSTRAINT "ai_usage_logs_completion_tokens_check" CHECK ("ai_usage_logs"."completion_tokens" IS NULL OR "ai_usage_logs"."completion_tokens" >= 0)
 );

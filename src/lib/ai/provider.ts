@@ -4,8 +4,30 @@ export const DEFAULT_AI_PROVIDER: AiProviderName = 'gemini';
 export const DEFAULT_AI_TIMEOUT_MS = 30_000;
 export const MAX_AI_TIMEOUT_MS = 2_147_483_647;
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
-export const DEFAULT_ANTHROPIC_MODEL = 'claude-3-5-sonnet-latest';
+export const DEFAULT_OPENAI_MODEL = 'gpt-4o';
+export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6';
+
+export const RECOMMENDED_AI_MODELS: Record<AiProviderName, readonly string[]> = {
+  gemini: [DEFAULT_GEMINI_MODEL, 'gemini-2.5-pro'],
+  openai: [DEFAULT_OPENAI_MODEL, 'gpt-4o-mini'],
+  anthropic: [DEFAULT_ANTHROPIC_MODEL, 'claude-opus-4-6', 'claude-haiku-4-5'],
+} as const;
+
+export const AI_MODEL_NAME_REGEX = /^[a-zA-Z0-9._:/-]{1,100}$/;
+
+/**
+ * Validates AI model identifier against safe character whitelist and path-traversal/SSRF patterns.
+ */
+export function isValidAiModelName(model: string): boolean {
+  const trimmed = model.trim();
+  return (
+    AI_MODEL_NAME_REGEX.test(trimmed) &&
+    !trimmed.includes('..') &&
+    !trimmed.includes('//') &&
+    !trimmed.startsWith('/') &&
+    !trimmed.startsWith(':')
+  );
+}
 
 export type AiProviderErrorCode =
   | 'AI_PROVIDER_UNCONFIGURED'
@@ -47,6 +69,7 @@ export interface AiGenerateGradeOutput {
   rawText: string;
   promptTokens: number | null;
   completionTokens: number | null;
+  tokensUsed: number;
 }
 
 export interface AiGradingProvider {
@@ -71,6 +94,55 @@ function normalizeOptionalNonNegativeInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
     ? Math.trunc(value)
     : null;
+}
+
+function resolveTokensUsed(
+  rawTotalTokens: unknown,
+  promptTokens: number | null,
+  completionTokens: number | null,
+): number {
+  const explicitTotal = normalizeOptionalNonNegativeInt(rawTotalTokens);
+  if (explicitTotal !== null) {
+    return explicitTotal;
+  }
+  return Math.max(0, (promptTokens ?? 0) + (completionTokens ?? 0));
+}
+
+function resolveAiModelName(
+  explicitModel: string | undefined,
+  envModel: string | undefined,
+  defaultModel: string,
+  provider: AiProviderName,
+): string {
+  if (explicitModel !== undefined) {
+    const trimmedExplicit = explicitModel.trim();
+    if (trimmedExplicit.length > 0) {
+      if (!isValidAiModelName(trimmedExplicit)) {
+        throw new AiProviderError(
+          'AI_PROVIDER_UNCONFIGURED',
+          503,
+          `Invalid model configuration for ${provider}.`,
+          provider,
+        );
+      }
+      return trimmedExplicit;
+    }
+  }
+
+  const trimmedEnv = envModel?.trim() ?? '';
+  if (trimmedEnv.length > 0) {
+    if (!isValidAiModelName(trimmedEnv)) {
+      throw new AiProviderError(
+        'AI_PROVIDER_UNCONFIGURED',
+        503,
+        `Invalid model configuration for ${provider}.`,
+        provider,
+      );
+    }
+    return trimmedEnv;
+  }
+
+  return defaultModel;
 }
 
 function clampAiTimeoutMs(value: number): number {
@@ -132,10 +204,11 @@ export function resolveConfiguredAiProviderName(
 }
 
 function isTimeoutFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) {
+  if (typeof error !== 'object' || error === null || !('name' in error)) {
     return false;
   }
-  return error.name === 'TimeoutError' || error.name === 'AbortError';
+  const errorName = (error as { name?: unknown }).name;
+  return errorName === 'TimeoutError' || errorName === 'AbortError';
 }
 
 async function postJsonToProvider(params: {
@@ -176,16 +249,16 @@ async function postJsonToProvider(params: {
     );
   }
 
-  if (response.status === 408 || response.status === 504) {
-    throw new AiProviderError(
-      'AI_PROVIDER_TIMEOUT',
-      504,
-      `${params.provider} upstream timeout (${response.status}).`,
-      params.provider,
-    );
-  }
-
   if (!response.ok) {
+    await Promise.resolve(response.body?.cancel()).catch(() => {});
+    if (response.status === 408 || response.status === 504) {
+      throw new AiProviderError(
+        'AI_PROVIDER_TIMEOUT',
+        504,
+        `${params.provider} upstream timeout (${response.status}).`,
+        params.provider,
+      );
+    }
     throw new AiProviderError(
       'AI_PROVIDER_ERROR',
       502,
@@ -216,9 +289,12 @@ export class GeminiProvider implements AiGradingProvider {
 
   constructor(options: AiProviderOptions = {}) {
     this.apiKey = (options.apiKey ?? process.env.GEMINI_API_KEY ?? '').trim();
-    this.model =
-      (options.model ?? process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL).trim() ||
-      DEFAULT_GEMINI_MODEL;
+    this.model = resolveAiModelName(
+      options.model,
+      process.env.GEMINI_MODEL,
+      DEFAULT_GEMINI_MODEL,
+      this.name,
+    );
     this.baseUrl = (
       options.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta'
     ).replace(/\/+$/, '');
@@ -271,6 +347,7 @@ export class GeminiProvider implements AiGradingProvider {
       usageMetadata?: {
         promptTokenCount?: unknown;
         candidatesTokenCount?: unknown;
+        totalTokenCount?: unknown;
       };
     };
 
@@ -295,15 +372,23 @@ export class GeminiProvider implements AiGradingProvider {
       );
     }
 
+    const promptTokens = normalizeOptionalNonNegativeInt(
+      payload?.usageMetadata?.promptTokenCount,
+    );
+    const completionTokens = normalizeOptionalNonNegativeInt(
+      payload?.usageMetadata?.candidatesTokenCount,
+    );
+
     return {
       provider: this.name,
       model: this.model,
       rawText,
-      promptTokens: normalizeOptionalNonNegativeInt(
-        payload?.usageMetadata?.promptTokenCount,
-      ),
-      completionTokens: normalizeOptionalNonNegativeInt(
-        payload?.usageMetadata?.candidatesTokenCount,
+      promptTokens,
+      completionTokens,
+      tokensUsed: resolveTokensUsed(
+        payload?.usageMetadata?.totalTokenCount,
+        promptTokens,
+        completionTokens,
       ),
     };
   }
@@ -319,9 +404,12 @@ export class OpenAIProvider implements AiGradingProvider {
 
   constructor(options: AiProviderOptions = {}) {
     this.apiKey = (options.apiKey ?? process.env.OPENAI_API_KEY ?? '').trim();
-    this.model =
-      (options.model ?? process.env.OPENAI_MODEL ?? DEFAULT_OPENAI_MODEL).trim() ||
-      DEFAULT_OPENAI_MODEL;
+    this.model = resolveAiModelName(
+      options.model,
+      process.env.OPENAI_MODEL,
+      DEFAULT_OPENAI_MODEL,
+      this.name,
+    );
     this.baseUrl = (options.baseUrl ?? 'https://api.openai.com/v1').replace(
       /\/+$/,
       '',
@@ -369,6 +457,7 @@ export class OpenAIProvider implements AiGradingProvider {
       usage?: {
         prompt_tokens?: unknown;
         completion_tokens?: unknown;
+        total_tokens?: unknown;
       };
     };
 
@@ -384,15 +473,23 @@ export class OpenAIProvider implements AiGradingProvider {
       );
     }
 
+    const promptTokens = normalizeOptionalNonNegativeInt(
+      payload?.usage?.prompt_tokens,
+    );
+    const completionTokens = normalizeOptionalNonNegativeInt(
+      payload?.usage?.completion_tokens,
+    );
+
     return {
       provider: this.name,
       model: this.model,
       rawText,
-      promptTokens: normalizeOptionalNonNegativeInt(
-        payload?.usage?.prompt_tokens,
-      ),
-      completionTokens: normalizeOptionalNonNegativeInt(
-        payload?.usage?.completion_tokens,
+      promptTokens,
+      completionTokens,
+      tokensUsed: resolveTokensUsed(
+        payload?.usage?.total_tokens,
+        promptTokens,
+        completionTokens,
       ),
     };
   }
@@ -412,12 +509,12 @@ export class AnthropicProvider implements AiGradingProvider {
       process.env.ANTHROPIC_API_KEY ??
       ''
     ).trim();
-    this.model =
-      (
-        options.model ??
-        process.env.ANTHROPIC_MODEL ??
-        DEFAULT_ANTHROPIC_MODEL
-      ).trim() || DEFAULT_ANTHROPIC_MODEL;
+    this.model = resolveAiModelName(
+      options.model,
+      process.env.ANTHROPIC_MODEL,
+      DEFAULT_ANTHROPIC_MODEL,
+      this.name,
+    );
     this.baseUrl = (options.baseUrl ?? 'https://api.anthropic.com/v1').replace(
       /\/+$/,
       '',
@@ -487,16 +584,20 @@ export class AnthropicProvider implements AiGradingProvider {
       );
     }
 
+    const promptTokens = normalizeOptionalNonNegativeInt(
+      payload?.usage?.input_tokens,
+    );
+    const completionTokens = normalizeOptionalNonNegativeInt(
+      payload?.usage?.output_tokens,
+    );
+
     return {
       provider: this.name,
       model: this.model,
       rawText,
-      promptTokens: normalizeOptionalNonNegativeInt(
-        payload?.usage?.input_tokens,
-      ),
-      completionTokens: normalizeOptionalNonNegativeInt(
-        payload?.usage?.output_tokens,
-      ),
+      promptTokens,
+      completionTokens,
+      tokensUsed: resolveTokensUsed(undefined, promptTokens, completionTokens),
     };
   }
 }

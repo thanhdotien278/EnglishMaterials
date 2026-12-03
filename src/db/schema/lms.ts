@@ -441,6 +441,7 @@ export const aiUsageLogs = pgTable(
     }),
     provider: text('provider').$type<AiProviderName>().notNull(),
     model: text('model').notNull().default(''),
+    tokensUsed: integer('tokens_used').notNull().default(0),
     promptTokens: integer('prompt_tokens'),
     completionTokens: integer('completion_tokens'),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -459,6 +460,7 @@ export const aiUsageLogs = pgTable(
       'ai_usage_logs_provider_check',
       sql`${table.provider} IN ('gemini', 'openai', 'anthropic')`,
     ),
+    check('ai_usage_logs_tokens_used_check', sql`${table.tokensUsed} >= 0`),
     check(
       'ai_usage_logs_prompt_tokens_check',
       sql`${table.promptTokens} IS NULL OR ${table.promptTokens} >= 0`,

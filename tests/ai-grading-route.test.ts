@@ -460,6 +460,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
             rawText: makeValidAiResponseJson(),
             promptTokens: 50,
             completionTokens: 20,
+            tokensUsed: 70,
           }),
         },
       },
@@ -507,7 +508,11 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
           candidates: [
             { content: { parts: [{ text: makeValidAiResponseJson() }] } },
           ],
-          usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 80 },
+          usageMetadata: {
+            promptTokenCount: 200,
+            candidatesTokenCount: 80,
+            totalTokenCount: 310,
+          },
         }),
         { status: 200 },
       ),
@@ -580,6 +585,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       classId: null,
       submissionId: 'sub-1',
       provider: 'gemini',
+      tokensUsed: 310,
       promptTokens: 200,
       completionTokens: 80,
     });
@@ -619,6 +625,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
             rawText: makeValidAiResponseJson(),
             promptTokens: 100,
             completionTokens: 40,
+            tokensUsed: 140,
           }),
         },
       },
@@ -653,6 +660,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
             rawText: makeValidAiResponseJson(),
             promptTokens: 80,
             completionTokens: 30,
+            tokensUsed: 110,
           }),
         },
       },
@@ -685,6 +693,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
             rawText: makeValidAiResponseJson(),
             promptTokens: 60,
             completionTokens: 25,
+            tokensUsed: 85,
           }),
         },
       },
@@ -712,6 +721,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
             rawText: makeValidAiResponseJson(),
             promptTokens: 60,
             completionTokens: 25,
+            tokensUsed: 85,
           }),
         },
       },
@@ -771,5 +781,199 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       code: 'AI_PROVIDER_ERROR',
     });
     expect(errMock.db.transaction).not.toHaveBeenCalled();
+  });
+
+  it('returns structured HTTP 404, 503, and 504 errors via POST /api/ai/grade', async () => {
+    // 404 SUBMISSION_NOT_FOUND
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce({
+      select: vi.fn(() => makeQueryChain([])),
+    });
+    const res404 = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-missing' }),
+      }),
+    );
+    expect(res404.status).toBe(404);
+    expect(res404.headers.get('cache-control')).toContain('no-store');
+    await expect(res404.json()).resolves.toMatchObject({
+      error: 'SUBMISSION_NOT_FOUND',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    // 503 DATABASE_UNAVAILABLE
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce(null);
+    const res503Db = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res503Db.status).toBe(503);
+    expect(res503Db.headers.get('cache-control')).toContain('no-store');
+    await expect(res503Db.json()).resolves.toMatchObject({
+      error: 'DATABASE_UNAVAILABLE',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    // 503 AI_PROVIDER_UNCONFIGURED
+    vi.stubEnv('AI_PROVIDER', 'gemini');
+    vi.stubEnv('GEMINI_API_KEY', '');
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    const res503Provider = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res503Provider.status).toBe(503);
+    await expect(res503Provider.json()).resolves.toMatchObject({
+      error: 'AI_PROVIDER_UNCONFIGURED',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    // 504 AI_PROVIDER_TIMEOUT
+    vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const err = new Error('Timed out');
+        err.name = 'TimeoutError';
+        throw err;
+      }),
+    );
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    const res504 = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res504.status).toBe(504);
+    expect(res504.headers.get('cache-control')).toContain('no-store');
+    await expect(res504.json()).resolves.toMatchObject({
+      error: 'AI_PROVIDER_TIMEOUT',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+  });
+
+  it('allows admin provider/model override with safe validation while rejecting non-admin overrides', async () => {
+    vi.stubEnv('AI_PROVIDER', 'gemini');
+    vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
+    vi.stubEnv('OPENAI_API_KEY', 'secret-openai');
+
+    const openaiFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: makeValidAiResponseJson() } }],
+          usage: {
+            prompt_tokens: 120,
+            completion_tokens: 60,
+            total_tokens: 180,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal('fetch', openaiFetch);
+
+    // 1. Admin overrides provider & model
+    const adminMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(adminMock.db);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+
+    const adminRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          provider: 'openai',
+          model: 'gpt-4o-mini',
+        }),
+      }),
+    );
+    expect(adminRes.status).toBe(200);
+    const adminBody = await adminRes.json();
+    expect(adminBody.provider).toBe('openai');
+    expect(adminBody.model).toBe('gpt-4o-mini');
+    expect(adminMock.insertedLogs[0]).toMatchObject({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      tokensUsed: 180,
+    });
+    const [reqUrl, reqInit] = openaiFetch.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(reqUrl).toBe('https://api.openai.com/v1/chat/completions');
+    expect(JSON.parse(reqInit.body as string)).toMatchObject({
+      model: 'gpt-4o-mini',
+    });
+
+    // 2. Unsafe model format rejected with 400 VALIDATION_ERROR without calling fetch
+    openaiFetch.mockClear();
+    mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
+    const badModelRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          provider: 'gemini',
+          model: '../secret/model',
+        }),
+      }),
+    );
+    expect(badModelRes.status).toBe(400);
+    await expect(badModelRes.json()).resolves.toMatchObject({
+      error: 'VALIDATION_ERROR',
+    });
+    expect(openaiFetch).not.toHaveBeenCalled();
+
+    // 3. Non-admin (student & teacher) rejected with 403 FORBIDDEN when sending provider/model
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    const studentOverrideRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          provider: 'openai',
+          model: 'gpt-4o',
+        }),
+      }),
+    );
+    expect(studentOverrideRes.status).toBe(403);
+    await expect(studentOverrideRes.json()).resolves.toMatchObject({
+      error: 'FORBIDDEN',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherOverrideRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          model: 'gpt-4o',
+        }),
+      }),
+    );
+    expect(teacherOverrideRes.status).toBe(403);
+    await expect(teacherOverrideRes.json()).resolves.toMatchObject({
+      error: 'FORBIDDEN',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+    expect(openaiFetch).not.toHaveBeenCalled();
   });
 });

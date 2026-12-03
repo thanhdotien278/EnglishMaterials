@@ -1,5 +1,5 @@
 {
-  "id": "3ccbc8c8-320e-4889-8fc7-1932e1566731",
+  "id": "60fbc764-1459-4e1d-9e11-c603bf007cd4",
   "prevId": "8092223c-d393-4fb6-a31c-d06d74ecd78b",
   "version": "7",
   "dialect": "postgresql",
@@ -478,6 +478,13 @@
           "notNull": true,
           "default": "''"
         },
+        "tokens_used": {
+          "name": "tokens_used",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "prompt_tokens": {
           "name": "prompt_tokens",
           "type": "integer",
@@ -605,6 +612,10 @@
         "ai_usage_logs_provider_check": {
           "name": "ai_usage_logs_provider_check",
           "value": "\"ai_usage_logs\".\"provider\" IN ('gemini', 'openai', 'anthropic')"
+        },
+        "ai_usage_logs_tokens_used_check": {
+          "name": "ai_usage_logs_tokens_used_check",
+          "value": "\"ai_usage_logs\".\"tokens_used\" >= 0"
         },
         "ai_usage_logs_prompt_tokens_check": {
           "name": "ai_usage_logs_prompt_tokens_check",
