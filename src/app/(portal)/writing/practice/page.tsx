@@ -1,6 +1,6 @@
+import { ForbiddenView } from '@/components/rbac/forbidden-view';
+import { WritingPracticeErrorFeedback } from '@/components/writing/writing-practice-error-feedback';
 import { WritingPracticeHubClient } from '@/components/writing/writing-practice-hub-client';
-import { StateFeedback } from '@/components/ui/state-feedback';
-import { getMessage } from '@/lib/i18n/messages';
 import { normalizeRole } from '@/lib/navigation';
 import { requirePageAccess } from '@/lib/rbac';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
@@ -12,7 +12,7 @@ export default async function WritingPracticePage() {
   const access = await requirePageAccess({ callbackUrl: '/writing/practice' });
   const role = normalizeRole(access.session.user.role);
   if (role === 'guest') {
-    return null;
+    return <ForbiddenView />;
   }
 
   const result = await listWritingPracticeHubData({
@@ -21,13 +21,7 @@ export default async function WritingPracticePage() {
   });
 
   if (result.status !== 'ok') {
-    return (
-      <StateFeedback
-        kind="error"
-        title={getMessage('vi', 'writing.practice.loadErrorTitle')}
-        description={getMessage('vi', 'writing.practice.loadErrorDesc')}
-      />
-    );
+    return <WritingPracticeErrorFeedback />;
   }
 
   return <WritingPracticeHubClient data={result.data} viewerRole={role} />;

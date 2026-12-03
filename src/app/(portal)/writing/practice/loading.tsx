@@ -8,6 +8,7 @@ export default function WritingPracticeHubLoading() {
       data-testid="writing-practice-hub-loading"
       className="space-y-6"
     >
+      <span className="sr-only">Đang tải dữ liệu... / Loading...</span>
       <section className="rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8">
         <Skeleton className="h-5 w-44 rounded-full" />
         <Skeleton className="mt-3 h-8 w-80 max-w-full" />

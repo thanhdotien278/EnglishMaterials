@@ -86,6 +86,7 @@ export interface PracticeHubAssignmentItem {
   submittedCount: number;
   latestSubmissionId: string | null;
   latestStatus: SubmissionStatus | null;
+  latestIsReleased: boolean;
   latestAttemptNo: number;
   canStartNewAttempt: boolean;
 }
@@ -101,11 +102,13 @@ export interface PracticeHubModeItem {
   stepCount: number;
   recommendedMinWords: number;
   recommendedMaxWords: number;
+  maxAttempts: number;
   draftInProgress: boolean;
   draftUpdatedAt: string | null;
   submittedCount: number;
   latestSubmissionId: string | null;
   latestAttemptNo: number;
+  canStartNewAttempt: boolean;
 }
 
 export interface PracticeHubData {
@@ -168,6 +171,7 @@ export interface PracticeWorkspaceAssignmentInfo {
 export interface PracticeWorkspaceData {
   state: PracticeWorkspaceState;
   viewerId: string;
+  readOnlyPreview?: boolean;
   assignment: PracticeWorkspaceAssignmentInfo;
   modeConfig: WritingPracticeModeConfig;
   effectiveSteps: PracticeStepConfig[];

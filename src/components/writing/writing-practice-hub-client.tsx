@@ -5,6 +5,7 @@ import {
   BookOpen,
   ClipboardList,
   Clock,
+  Eye,
   FileCheck2,
   PenLine,
   ShieldAlert,
@@ -26,8 +27,10 @@ interface WritingPracticeHubClientProps {
 
 export function WritingPracticeHubClient({
   data,
+  viewerRole,
 }: WritingPracticeHubClientProps) {
   const { locale, t } = useLanguage();
+  const isStaffViewer = viewerRole === 'teacher' || viewerRole === 'admin';
 
   return (
     <div className="space-y-8" data-testid="writing-practice-hub">
@@ -86,13 +89,22 @@ export function WritingPracticeHubClient({
           <StateFeedback
             kind="empty"
             title={t('writing.practice.classEmptyTitle')}
-            description={t('writing.practice.classEmptyDesc')}
+            description={
+              isStaffViewer
+                ? t('writing.practice.classEmptyStaffDesc')
+                : t('writing.practice.classEmptyDesc')
+            }
             action={
               <Link
-                href="/profile"
+                href={isStaffViewer ? '/teacher/grading' : '/profile'}
+                data-testid="class-empty-cta"
                 className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span>{t('writing.practice.classEmptyProfileCta')}</span>
+                <span>
+                  {isStaffViewer
+                    ? t('writing.practice.classEmptyStaffCta')
+                    : t('writing.practice.classEmptyProfileCta')}
+                </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
             }
@@ -101,14 +113,21 @@ export function WritingPracticeHubClient({
           <div className="grid gap-4 md:grid-cols-2">
             {data.classAssignments.map((item) => {
               const minutes = Math.max(1, Math.round(item.timeLimitSec / 60));
-              const isReleased = item.latestStatus === 'released';
+              const isReleased =
+                item.latestIsReleased || item.latestStatus === 'released';
               const hasSubmitted = item.submittedCount > 0;
+              const isResultOnlyCta =
+                !isStaffViewer &&
+                !item.canStartNewAttempt &&
+                Boolean(item.latestSubmissionId);
 
               let ctaLabel = t('writing.practice.actionStart');
               let ctaHref = `/writing/practice/${encodeURIComponent(item.assignmentId)}`;
-              if (item.draftInProgress) {
+              if (isStaffViewer) {
+                ctaLabel = t('writing.practice.actionPreview');
+              } else if (item.draftInProgress) {
                 ctaLabel = t('writing.practice.actionResume');
-              } else if (!item.canStartNewAttempt && item.latestSubmissionId) {
+              } else if (isResultOnlyCta && item.latestSubmissionId) {
                 ctaLabel = isReleased
                   ? t('writing.practice.actionViewResult')
                   : t('writing.practice.actionViewSubmission');
@@ -132,7 +151,7 @@ export function WritingPracticeHubClient({
                       <Badge variant="secondary">
                         {getModuleTypeLabel(item.modeId, t)}
                       </Badge>
-                      {item.draftInProgress ? (
+                      {isStaffViewer ? null : item.draftInProgress ? (
                         <Badge variant="gold">
                           {t('writing.practice.statusDraftInProgress')}
                           {item.draftUpdatedAt
@@ -186,13 +205,20 @@ export function WritingPracticeHubClient({
                   </div>
 
                   <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-                    {item.latestSubmissionId ? (
+                    {!isStaffViewer &&
+                    !isResultOnlyCta &&
+                    item.latestSubmissionId ? (
                       <Link
                         href={`/my-results/${encodeURIComponent(item.latestSubmissionId)}`}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary"
+                        data-testid={`view-latest-result-${item.assignmentId}`}
+                        className="inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t('writing.practice.actionViewResult')}</span>
+                        <span>
+                          {isReleased
+                            ? t('writing.practice.actionViewResult')
+                            : t('writing.practice.actionViewSubmission')}
+                        </span>
                       </Link>
                     ) : (
                       <span className="text-xs text-muted-foreground">
@@ -207,7 +233,13 @@ export function WritingPracticeHubClient({
                       data-testid={`start-assignment-${item.assignmentId}`}
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                      {isStaffViewer ? (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : isResultOnlyCta ? (
+                        <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                       <span>{ctaLabel}</span>
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                     </Link>
@@ -241,6 +273,23 @@ export function WritingPracticeHubClient({
             const minutes = Math.max(1, Math.round(mode.timeLimitSec / 60));
             const title = locale === 'en' ? mode.titleEn : mode.titleVi;
             const subtitle = locale === 'en' ? mode.subtitleEn : mode.subtitleVi;
+
+            const isModeLockedWithSubmission =
+              !mode.canStartNewAttempt && Boolean(mode.latestSubmissionId);
+            const modeHref =
+              isModeLockedWithSubmission && mode.latestSubmissionId
+                ? `/my-results/${encodeURIComponent(mode.latestSubmissionId)}`
+                : `/writing/practice/${encodeURIComponent(mode.assignmentId)}`;
+            const modeCtaLabel = mode.draftInProgress
+              ? t('writing.practice.actionResume')
+              : isModeLockedWithSubmission
+                ? t('writing.practice.actionViewSubmission')
+                : mode.submittedCount > 0 && mode.canStartNewAttempt
+                  ? t('writing.practice.actionNewAttempt').replace(
+                      '{attempt}',
+                      String(mode.latestAttemptNo + 1),
+                    )
+                  : t('writing.practice.actionStart');
 
             return (
               <article
@@ -281,15 +330,11 @@ export function WritingPracticeHubClient({
                   </span>
 
                   <Link
-                    href={`/writing/practice/${encodeURIComponent(mode.assignmentId)}`}
+                    href={modeHref}
                     data-testid={`start-mode-${mode.modeId}`}
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-semibold text-primary-foreground shadow-xs transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span>
-                      {mode.draftInProgress
-                        ? t('writing.practice.actionResume')
-                        : t('writing.practice.actionStart')}
-                    </span>
+                    <span>{modeCtaLabel}</span>
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </div>

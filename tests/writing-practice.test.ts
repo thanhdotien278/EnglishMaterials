@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { assignments } from '@/db/schema';
+import {
+  assignments,
+  classEnrollments,
+  classes,
+  classTeachers,
+  courses,
+  grades,
+  rubrics,
+  submissions,
+} from '@/db/schema';
 import type { AppSession } from '@/lib/auth';
+import { NO_STORE_HEADERS } from '@/lib/rbac';
 import {
   buildEffectiveSteps,
   CANONICAL_PRACTICE_ASSIGNMENTS,
@@ -14,6 +24,7 @@ import {
 } from '@/lib/writing/practice-modes';
 import {
   getWritingPracticeWorkspace,
+  listWritingPracticeHubData,
   saveWritingPracticeDraft,
   seedPracticeAssignments,
   submitWritingPractice,
@@ -21,20 +32,18 @@ import {
 import {
   assembleSubmissionText,
   evaluateStrictModeFlag,
+  MAX_PRACTICE_TEXT_LENGTH,
+  MAX_TELEMETRY_PASTE_EVENTS,
+  MAX_TELEMETRY_TAB_SWITCHES,
   mergeStepElapsedMonotonic,
   mergeTelemetryMonotonic,
   practiceDraftPayloadSchema,
   practiceSubmitPayloadSchema,
+  sanitizeTelemetry,
 } from '@/lib/writing/practice-telemetry';
 
 const mockGetDb = vi.fn();
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
-const mockIsStudentEnrolled = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
-const mockIsTeacherAssigned = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
 
 vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
@@ -44,28 +53,19 @@ vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
 }));
 
-vi.mock('@/lib/classes/enrollments', () => ({
-  isStudentEnrolledInClassInDb: (userId: string, classId: string) =>
-    mockIsStudentEnrolled(userId, classId),
-  listEnrollmentsForUser: vi.fn(async () => []),
-}));
-
-vi.mock('@/lib/classes/queries', () => ({
-  isTeacherAssignedToClassInDb: (userId: string, classId: string) =>
-    mockIsTeacherAssigned(userId, classId),
-  listClassesForUser: vi.fn(async () => ({ status: 'ok', classes: [] })),
-}));
-
-function makeStudentSession(id = 'student-1'): AppSession {
+function makeSession(
+  role: 'student' | 'teacher' | 'admin' = 'student',
+  id = `${role}-1`,
+): AppSession {
   return {
     user: {
       id,
       name: 'Nguyễn Minh Anh',
-      email: 'anh@example.com',
+      email: `${id}@example.com`,
       username: 'ck1_51_hv07',
       displayUsername: 'ck1_51_hv07',
-      role: 'student',
-      studentCode: 'HV07',
+      role,
+      studentCode: role === 'student' ? 'HV07' : null,
       preferredLang: 'vi',
       mustChangePassword: false,
     },
@@ -133,7 +133,7 @@ describe('5-mode JSON practice engine configuration & helpers', () => {
   });
 });
 
-describe('strict_mode telemetry validation, merging & flagging', () => {
+describe('strict_mode telemetry validation, clamping, merging & flagging', () => {
   it('flags strict_mode submissions when thresholds or blocked/large pastes occur and never flags non-strict', () => {
     expect(
       evaluateStrictModeFlag(false, {
@@ -210,18 +210,69 @@ describe('strict_mode telemetry validation, merging & flagging', () => {
     ).toEqual({ 'step-1': 120, 'step-2': 85 });
   });
 
-  it('validates draft/submit payloads and assembles fallback text from step sections', () => {
-    const parsedDraft = practiceDraftPayloadSchema.safeParse({
-      text: 'Draft text',
-      sections: { 'step-1': 'Idea A' },
-      activeStepIndex: 2,
-      durationSec: 180,
+  it('clamps >50k chars, >10k tabSwitches, >200 paste events, future timestamps, and preserves violations', () => {
+    const nowBefore = Date.now();
+    const benignFlood = Array.from({ length: 240 }, (_, index) => ({
+      at: '2099-01-01T00:00:00+07:00',
+      chars: (index % 10) + 1,
+      blocked: false,
+    }));
+    const violationEvent = {
+      at: '2026-12-03T01:00:00+07:00',
+      chars: 85_000,
+      blocked: true,
+    };
+
+    const parsed = practiceDraftPayloadSchema.safeParse({
+      text: 'Essay draft',
       telemetry: {
-        tabSwitches: 1,
-        pasteEvents: [{ at: '2026-12-03T08:00:00Z', chars: 25, blocked: false }],
+        tabSwitches: 25_000,
+        pasteEvents: [violationEvent, ...benignFlood],
       },
     });
-    expect(parsedDraft.success).toBe(true);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      const t = parsed.data.telemetry!;
+      expect(t.tabSwitches).toBe(MAX_TELEMETRY_TAB_SWITCHES);
+      expect(t.pasteEvents).toHaveLength(MAX_TELEMETRY_PASTE_EVENTS);
+      const preservedViolation = t.pasteEvents.find((e) => e.blocked);
+      expect(preservedViolation).toBeDefined();
+      expect(preservedViolation?.chars).toBe(MAX_PRACTICE_TEXT_LENGTH);
+      expect(preservedViolation?.at).toBe('2026-12-02T18:00:00.000Z');
+
+      const maxAllowedMs = Date.now() + 65_000;
+      for (const evt of t.pasteEvents) {
+        expect(evt.at.endsWith('Z')).toBe(true);
+        expect(Date.parse(evt.at)).toBeLessThanOrEqual(maxAllowedMs);
+        expect(Date.parse(evt.at)).toBeGreaterThanOrEqual(
+          Date.parse('2026-12-02T18:00:00.000Z'),
+        );
+      }
+      expect(nowBefore).toBeGreaterThan(0);
+    }
+
+    const sanitized = sanitizeTelemetry({
+      tabSwitches: 99_999,
+      pasteEvents: [violationEvent, ...benignFlood],
+    });
+    expect(sanitized.tabSwitches).toBe(MAX_TELEMETRY_TAB_SWITCHES);
+    expect(sanitized.pasteEvents).toHaveLength(MAX_TELEMETRY_PASTE_EVENTS);
+    expect(sanitized.pasteEvents.some((e) => e.blocked)).toBe(true);
+  });
+
+  it('rejects oversized section/step keys and assembles fallback text from step sections', () => {
+    const oversizedKey = 'k'.repeat(101);
+    const invalidSectionKey = practiceDraftPayloadSchema.safeParse({
+      text: 'Draft',
+      sections: { [oversizedKey]: 'notes' },
+    });
+    expect(invalidSectionKey.success).toBe(false);
+
+    const invalidStepKey = practiceDraftPayloadSchema.safeParse({
+      text: 'Draft',
+      stepElapsedSec: { [oversizedKey]: 10 },
+    });
+    expect(invalidStepKey.success).toBe(false);
 
     const parsedSubmit = practiceSubmitPayloadSchema.safeParse({
       text: '',
@@ -229,67 +280,111 @@ describe('strict_mode telemetry validation, merging & flagging', () => {
     });
     expect(parsedSubmit.success).toBe(true);
 
-    expect(assembleSubmissionText('   ', { s1: 'First part', s2: 'Second part' })).toBe(
-      'First part\n\nSecond part',
-    );
+    expect(
+      assembleSubmissionText('   ', { s1: 'First part', s2: 'Second part' }),
+    ).toBe('First part\n\nSecond part');
   });
 });
 
 interface MockServiceDbOptions {
-  assignmentRow: Record<string, unknown> | null;
+  assignmentRow?: Record<string, unknown> | null;
   siblingRows?: Array<Record<string, unknown>>;
   releasedGradeIds?: string[];
+  enrolled?: boolean;
+  teacherAssigned?: boolean;
+  enrollmentError?: Error;
+  insertError?: unknown;
+  hubClassIds?: string[];
+  hubAssignmentRows?: Array<Record<string, unknown>>;
+  hubSubmissionRows?: Array<Record<string, unknown>>;
 }
 
 function createMockServiceDb(options: MockServiceDbOptions) {
   const insertedValues: unknown[] = [];
   const updatedCalls: Array<{ values: unknown }> = [];
-  let txSelectIdx = 0;
+  const executedCalls: unknown[] = [];
+  const selectOrder: unknown[] = [];
 
-  const makeQueryChain = (selectIndex: number) => {
+  const makeQueryChain = (targetTable: unknown) => {
+    selectOrder.push(targetTable);
+
+    const resolveRows = () => {
+      if (targetTable === assignments) {
+        if (options.hubAssignmentRows) {
+          return options.hubAssignmentRows;
+        }
+        return options.assignmentRow ? [options.assignmentRow] : [];
+      }
+      if (targetTable === classEnrollments) {
+        if (options.enrollmentError) {
+          throw options.enrollmentError;
+        }
+        if (options.hubClassIds) {
+          return options.hubClassIds.map((classId) => ({ classId }));
+        }
+        return options.enrolled === false ? [] : [{ id: 'enr-1' }];
+      }
+      if (targetTable === classTeachers) {
+        if (options.hubClassIds) {
+          return options.hubClassIds.map((classId) => ({ classId }));
+        }
+        return options.teacherAssigned === false ? [] : [{ classId: 'class-1' }];
+      }
+      if (targetTable === classes) {
+        return (options.hubClassIds ?? ['class-1']).map((id) => ({ id }));
+      }
+      if (targetTable === submissions) {
+        if (options.hubSubmissionRows) {
+          return options.hubSubmissionRows;
+        }
+        return options.siblingRows ?? [];
+      }
+      if (targetTable === grades) {
+        return (options.releasedGradeIds ?? []).map((id) => ({
+          submissionId: id,
+        }));
+      }
+      return [];
+    };
+
     const chain: Record<string, unknown> = {};
-    chain.from = vi.fn(() => chain);
+    chain.from = vi.fn((table: unknown) => makeQueryChain(table));
     chain.innerJoin = vi.fn(() => chain);
     chain.leftJoin = vi.fn(() => chain);
     chain.where = vi.fn(() => chain);
-    chain.for = vi.fn(() =>
-      Promise.resolve(selectIndex === 1 ? (options.siblingRows ?? []) : []),
-    );
-    chain.orderBy = vi.fn(() => {
-      if (selectIndex === 1) {
-        return chain;
+    chain.for = vi.fn(() => Promise.resolve(resolveRows()));
+    chain.orderBy = vi.fn(() => chain);
+    chain.limit = vi.fn(() => Promise.resolve(resolveRows()));
+    chain.then = (
+      resolve: (val: unknown) => void,
+      reject?: (err: unknown) => void,
+    ) => {
+      try {
+        resolve(resolveRows());
+      } catch (error) {
+        if (reject) {
+          reject(error);
+        } else {
+          throw error;
+        }
       }
-      return Promise.resolve(options.siblingRows ?? []);
-    });
-    chain.limit = vi.fn(() => {
-      if (selectIndex === 0) {
-        return Promise.resolve(
-          options.assignmentRow ? [options.assignmentRow] : [],
-        );
-      }
-      return Promise.resolve([]);
-    });
-    chain.then = (resolve: (val: unknown) => void) => {
-      if (selectIndex === 2) {
-        resolve((options.releasedGradeIds ?? []).map((id) => ({ submissionId: id })));
-        return;
-      }
-      resolve([]);
     };
     return chain;
   };
 
-  let rootSelectIdx = 0;
   const tx = {
-    select: vi.fn(() => {
-      const idx = txSelectIdx;
-      txSelectIdx += 1;
-      return makeQueryChain(idx);
+    execute: vi.fn(async (query: unknown) => {
+      executedCalls.push(query);
+      return undefined;
     }),
+    select: vi.fn(() => makeQueryChain(null)),
     insert: vi.fn(() => ({
-      values: vi.fn((vals: unknown) => {
+      values: vi.fn(async (vals: unknown) => {
+        if (options.insertError) {
+          throw options.insertError;
+        }
         insertedValues.push(vals);
-        return Promise.resolve(undefined);
+        return undefined;
       }),
     })),
     update: vi.fn(() => ({
@@ -305,11 +400,7 @@ function createMockServiceDb(options: MockServiceDbOptions) {
   };
 
   const db = {
-    select: vi.fn(() => {
-      const idx = rootSelectIdx;
-      rootSelectIdx += 1;
-      return makeQueryChain(idx);
-    }),
+    select: vi.fn(() => makeQueryChain(null)),
     insert: vi.fn(() => ({
       values: vi.fn(() => ({
         onConflictDoNothing: vi.fn(async () => undefined),
@@ -320,35 +411,38 @@ function createMockServiceDb(options: MockServiceDbOptions) {
     ),
   };
 
-  return { db, insertedValues, updatedCalls };
+  return { db, tx, insertedValues, updatedCalls, executedCalls, selectOrder };
 }
 
 describe('writing practice service & API route handlers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockIsStudentEnrolled.mockResolvedValue(true);
-    mockIsTeacherAssigned.mockResolvedValue(true);
   });
 
   it('seedPracticeAssignments upserts all 5 canonical self-practice modes idempotently', async () => {
     const insertedTables: unknown[] = [];
     const upsertedIds: string[] = [];
 
+    let selectCount = 0;
     const tx = {
       select: vi.fn(() => ({
         from: vi.fn(async (table: unknown) => {
-          if (String(table).includes('courses') || insertedTables.length === 0) {
+          selectCount += 1;
+          if (table === courses || selectCount === 1) {
             return [
               { id: 'course-writing', slug: 'writing' },
               { id: 'course-life-pre', slug: 'life-pre' },
             ];
           }
-          return [
-            { id: 'rubric-sentence', code: 'sentence' },
-            { id: 'rubric-vstep-task1', code: 'vstep_task1' },
-            { id: 'rubric-paragraph', code: 'paragraph' },
-            { id: 'rubric-essay', code: 'essay' },
-          ];
+          if (table === rubrics || selectCount === 2) {
+            return [
+              { id: 'rubric-sentence', code: 'sentence' },
+              { id: 'rubric-vstep-task1', code: 'vstep_task1' },
+              { id: 'rubric-paragraph', code: 'paragraph' },
+              { id: 'rubric-essay', code: 'essay' },
+            ];
+          }
+          return [];
         }),
       })),
       insert: vi.fn((table: unknown) => {
@@ -363,25 +457,6 @@ describe('writing practice service & API route handlers', () => {
         };
       }),
     };
-
-    let selectCount = 0;
-    tx.select = vi.fn(() => ({
-      from: vi.fn(async () => {
-        selectCount += 1;
-        if (selectCount === 1) {
-          return [
-            { id: 'course-writing', slug: 'writing' },
-            { id: 'course-life-pre', slug: 'life-pre' },
-          ];
-        }
-        return [
-          { id: 'rubric-sentence', code: 'sentence' },
-          { id: 'rubric-vstep-task1', code: 'vstep_task1' },
-          { id: 'rubric-paragraph', code: 'paragraph' },
-          { id: 'rubric-essay', code: 'essay' },
-        ];
-      }),
-    }));
 
     const mockDb = {
       select: vi.fn(),
@@ -404,30 +479,32 @@ describe('writing practice service & API route handlers', () => {
     ]);
   });
 
-  it('enforces class RBAC, draft restoration, monotonic telemetry, and auto-submit promotion', async () => {
-    // 1. Unenrolled student blocked from class assignment workspace
-    mockIsStudentEnrolled.mockResolvedValueOnce(false);
+  it('enforces tx-scoped class RBAC, advisory lock, monotonic telemetry, and auto-submit draft preservation', async () => {
+    const baseAssignment = {
+      id: 'assign-class-1',
+      title: 'Midterm Paragraph',
+      courseId: 'course-writing',
+      courseSlug: 'writing',
+      classId: 'class-1',
+      classCode: 'CK1-51',
+      className: 'CK1 Cohort 51',
+      rubricId: 'rubric-paragraph',
+      rubricCode: 'paragraph',
+      rubricTitle: 'Academic Paragraph Rubric',
+      moduleType: 'paragraph',
+      promptConfig: { prompt: 'Write about teamwork.' },
+      timeLimitSec: 1200,
+      allowRevision: false,
+      maxAttempts: 1,
+      strictMode: true,
+      blockPaste: true,
+      status: 'open',
+    };
+
+    // 1. Unenrolled student blocked from class assignment workspace & mutations
     const forbiddenDb = createMockServiceDb({
-      assignmentRow: {
-        id: 'assign-class-1',
-        title: 'Midterm Paragraph',
-        courseId: 'course-writing',
-        courseSlug: 'writing',
-        classId: 'class-1',
-        classCode: 'CK1-51',
-        className: 'CK1 Cohort 51',
-        rubricId: 'rubric-paragraph',
-        rubricCode: 'paragraph',
-        rubricTitle: 'Academic Paragraph Rubric',
-        moduleType: 'paragraph',
-        promptConfig: { prompt: 'Write about teamwork.' },
-        timeLimitSec: 3300,
-        allowRevision: false,
-        maxAttempts: 1,
-        strictMode: true,
-        blockPaste: true,
-        status: 'open',
-      },
+      assignmentRow: baseAssignment,
+      enrolled: false,
     });
     mockGetDb.mockReturnValueOnce(forbiddenDb.db);
 
@@ -437,25 +514,48 @@ describe('writing practice service & API route handlers', () => {
     );
     expect(workspaceForbidden).toEqual({ status: 'forbidden' });
 
-    // 2. saveWritingPracticeDraft merges monotonic duration + telemetry and flags strict_mode
+    mockGetDb.mockReturnValueOnce(forbiddenDb.db);
+    const draftForbidden = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Trying to write', durationSec: 10 },
+    );
+    expect(draftForbidden).toEqual({ ok: false, status: 403, code: 'FORBIDDEN' });
+
+    // 2. DB error inside tx-scoped enrollment check surfaces as 503 (never swallowed as 403)
+    const dbErrMock = createMockServiceDb({
+      assignmentRow: baseAssignment,
+      enrollmentError: new Error('connection reset'),
+    });
+    mockGetDb.mockReturnValueOnce(dbErrMock.db);
+    const draftDbErr = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Draft text', durationSec: 10 },
+    );
+    expect(draftDbErr).toEqual({
+      ok: false,
+      status: 503,
+      code: 'DATABASE_UNAVAILABLE',
+    });
+
+    mockGetDb.mockReturnValueOnce(dbErrMock.db);
+    const workspaceDbErr = await getWritingPracticeWorkspace(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+    );
+    expect(workspaceDbErr).toEqual({ status: 'db_error' });
+
+    // 3. saveWritingPracticeDraft acquires pg_advisory_xact_lock, merges monotonic duration + telemetry, keeps sticky isFlagged
     const draftDb = createMockServiceDb({
-      assignmentRow: {
-        id: 'assign-class-1',
-        classId: 'class-1',
-        moduleType: 'paragraph',
-        promptConfig: {},
-        timeLimitSec: 1200,
-        allowRevision: false,
-        maxAttempts: 1,
-        strictMode: true,
-        status: 'open',
-      },
+      assignmentRow: baseAssignment,
       siblingRows: [
         {
           id: 'sub-draft-1',
           attemptNo: 1,
           status: 'draft',
           durationSec: 250,
+          isFlagged: true,
           telemetry: {
             tabSwitches: 2,
             pasteEvents: [],
@@ -488,6 +588,7 @@ describe('writing practice service & API route handlers', () => {
       },
     );
 
+    expect(draftDb.executedCalls).toHaveLength(1);
     expect(draftResult.ok).toBe(true);
     if (draftResult.ok) {
       expect(draftResult.data.durationSec).toBe(250);
@@ -496,7 +597,37 @@ describe('writing practice service & API route handlers', () => {
       expect(draftResult.data.wordCount).toBe(5);
     }
 
-    // 3. submitWritingPractice allows empty autoSubmit and rejects empty manual submit
+    // 4. Sticky isFlagged remains true even when subsequent telemetry snapshot appears clean
+    const stickyDb = createMockServiceDb({
+      assignmentRow: baseAssignment,
+      siblingRows: [
+        {
+          id: 'sub-draft-1',
+          attemptNo: 1,
+          status: 'draft',
+          durationSec: 300,
+          isFlagged: true,
+          telemetry: { tabSwitches: 0, pasteEvents: [] },
+          content: { text: 'Old text', practiceState: { activeStepIndex: 0, stepElapsedSec: {} } },
+        },
+      ],
+    });
+    mockGetDb.mockReturnValueOnce(stickyDb.db);
+    const stickyRes = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      {
+        text: 'Clean follow-up edit.',
+        durationSec: 320,
+        telemetry: { tabSwitches: 0, pasteEvents: [] },
+      },
+    );
+    expect(stickyRes.ok).toBe(true);
+    if (stickyRes.ok) {
+      expect(stickyRes.data.isFlagged).toBe(true);
+    }
+
+    // 5. submitWritingPractice rejects empty manual submit and preserves draft content + wordCount on autoSubmit
     const emptyManual = await submitWritingPractice(
       { id: 'student-1', role: 'student' },
       'assign-class-1',
@@ -516,26 +647,19 @@ describe('writing practice service & API route handlers', () => {
     });
 
     const submitDb = createMockServiceDb({
-      assignmentRow: {
-        id: 'assign-class-1',
-        classId: 'class-1',
-        moduleType: 'paragraph',
-        promptConfig: {},
-        timeLimitSec: 1200,
-        allowRevision: false,
-        maxAttempts: 1,
-        strictMode: true,
-        status: 'open',
-      },
+      assignmentRow: baseAssignment,
       siblingRows: [
         {
           id: 'sub-draft-1',
           attemptNo: 1,
           status: 'draft',
           durationSec: 1180,
+          isFlagged: false,
           telemetry: { tabSwitches: 3, pasteEvents: [] },
           content: {
             text: 'Draft before timeout',
+            title: 'Saved Title',
+            sections: { 'paragraph-step-1': 'Outline note' },
             practiceState: { activeStepIndex: 3, stepElapsedSec: {} },
           },
         },
@@ -555,16 +679,410 @@ describe('writing practice service & API route handlers', () => {
         autoSubmit: true,
       },
     );
+    expect(submitDb.executedCalls).toHaveLength(1);
     expect(autoSubmitRes.ok).toBe(true);
     if (autoSubmitRes.ok) {
       expect(autoSubmitRes.data.status).toBe('submitted');
       expect(autoSubmitRes.data.autoSubmitted).toBe(true);
       expect(autoSubmitRes.data.durationSec).toBe(1200);
+      expect(autoSubmitRes.data.wordCount).toBe(3);
       expect(autoSubmitRes.data.isFlagged).toBe(true);
+    }
+    expect(submitDb.updatedCalls).toHaveLength(1);
+    const updatedPayload = submitDb.updatedCalls[0]?.values as {
+      content: { text: string; title?: string; sections?: Record<string, string> };
+      wordCount: number;
+      status: string;
+    };
+    expect(updatedPayload.status).toBe('submitted');
+    expect(updatedPayload.wordCount).toBe(3);
+    expect(updatedPayload.content.text).toBe('Draft before timeout');
+    expect(updatedPayload.content.title).toBe('Saved Title');
+    expect(updatedPayload.content.sections).toEqual({
+      'paragraph-step-1': 'Outline note',
+    });
+  });
+
+  it('prevents premature autoSubmit duration spoofing and empty bypass before timeout', async () => {
+    const classAssignment = {
+      id: 'assign-class-1',
+      classId: 'class-1',
+      moduleType: 'paragraph',
+      promptConfig: {},
+      timeLimitSec: 1200,
+      allowRevision: false,
+      maxAttempts: 1,
+      strictMode: false,
+      status: 'open',
+    };
+
+    // Empty autoSubmit with durationSec=10 (< 1200 - 5) must be rejected
+    const earlyEmptyDb = createMockServiceDb({
+      assignmentRow: classAssignment,
+      siblingRows: [],
+    });
+    mockGetDb.mockReturnValueOnce(earlyEmptyDb.db);
+    const earlyEmptyRes = await submitWritingPractice(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      {
+        text: '',
+        sections: {},
+        durationSec: 10,
+        autoSubmit: true,
+      },
+    );
+    expect(earlyEmptyRes).toEqual({
+      ok: false,
+      status: 400,
+      code: 'PRACTICE_TEXT_REQUIRED',
+    });
+
+    // Non-empty autoSubmit at durationSec=120 must NOT inflate durationSec to 1200
+    const earlyTextDb = createMockServiceDb({
+      assignmentRow: classAssignment,
+      siblingRows: [],
+    });
+    mockGetDb.mockReturnValueOnce(earlyTextDb.db);
+    const earlyTextRes = await submitWritingPractice(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      {
+        text: 'Early manual submission disguised as autoSubmit.',
+        durationSec: 120,
+        autoSubmit: true,
+      },
+    );
+    expect(earlyTextRes.ok).toBe(true);
+    if (earlyTextRes.ok) {
+      expect(earlyTextRes.data.durationSec).toBe(120);
+      expect(earlyTextRes.data.autoSubmitted).toBe(false);
     }
   });
 
-  it('protects PUT /draft and POST /submit routes against unauthenticated and invalid-origin requests', async () => {
+  it('blocks teacher/admin from mutating class assignments while allowing readOnlyPreview and self-practice', async () => {
+    const classAssignment = {
+      id: 'assign-class-1',
+      title: 'Midterm Paragraph',
+      courseId: 'course-writing',
+      courseSlug: 'writing',
+      classId: 'class-1',
+      classCode: 'CK1-51',
+      className: 'CK1 Cohort 51',
+      rubricId: 'rubric-paragraph',
+      rubricCode: 'paragraph',
+      rubricTitle: 'Academic Paragraph Rubric',
+      moduleType: 'paragraph',
+      promptConfig: {},
+      timeLimitSec: 1200,
+      allowRevision: false,
+      maxAttempts: 1,
+      strictMode: false,
+      blockPaste: false,
+      status: 'open',
+    };
+
+    for (const staffRole of ['teacher', 'admin'] as const) {
+      const previewDb = createMockServiceDb({
+        assignmentRow: classAssignment,
+        teacherAssigned: true,
+      });
+      mockGetDb.mockReturnValueOnce(previewDb.db);
+      const previewWorkspace = await getWritingPracticeWorkspace(
+        { id: `${staffRole}-1`, role: staffRole },
+        'assign-class-1',
+      );
+      expect(previewWorkspace.status).toBe('ok');
+      if (previewWorkspace.status === 'ok') {
+        expect(previewWorkspace.workspace.readOnlyPreview).toBe(true);
+        expect(previewWorkspace.workspace.draft).toBeNull();
+        expect(previewWorkspace.workspace.latestSubmitted).toBeNull();
+      }
+
+      mockGetDb.mockReturnValueOnce(previewDb.db);
+      const draftBlocked = await saveWritingPracticeDraft(
+        { id: `${staffRole}-1`, role: staffRole },
+        'assign-class-1',
+        { text: 'Staff test draft', durationSec: 10 },
+      );
+      expect(draftBlocked).toEqual({ ok: false, status: 403, code: 'FORBIDDEN' });
+
+      mockGetDb.mockReturnValueOnce(previewDb.db);
+      const submitBlocked = await submitWritingPractice(
+        { id: `${staffRole}-1`, role: staffRole },
+        'assign-class-1',
+        { text: 'Staff test submission', durationSec: 10 },
+      );
+      expect(submitBlocked).toEqual({
+        ok: false,
+        status: 403,
+        code: 'FORBIDDEN',
+      });
+    }
+
+    // Self-practice (classId = null) remains writable by teacher
+    const selfPracticeDb = createMockServiceDb({
+      assignmentRow: {
+        id: 'practice-essay',
+        classId: null,
+        moduleType: 'essay',
+        promptConfig: {},
+        timeLimitSec: 5100,
+        allowRevision: true,
+        maxAttempts: 10,
+        strictMode: false,
+        status: 'open',
+      },
+      siblingRows: [],
+    });
+    mockGetDb.mockReturnValueOnce(selfPracticeDb.db);
+    const teacherSelfDraft = await saveWritingPracticeDraft(
+      { id: 'teacher-1', role: 'teacher' },
+      'practice-essay',
+      { text: 'Teacher self-practice essay', durationSec: 30 },
+    );
+    expect(teacherSelfDraft.ok).toBe(true);
+  });
+
+  it('computes listWritingPracticeHubData consistently with grades.isReleased and surfaces db_error', async () => {
+    const hubDb = createMockServiceDb({
+      hubClassIds: ['class-1'],
+      hubAssignmentRows: [
+        {
+          id: 'assign-released',
+          classId: 'class-1',
+          classCode: 'CK1-51',
+          className: 'CK1 Cohort 51',
+          courseSlug: 'writing',
+          rubricTitle: 'Paragraph Rubric',
+          moduleType: 'paragraph',
+          title: 'Released Revision Assignment',
+          promptConfig: {},
+          timeLimitSec: 1800,
+          allowRevision: true,
+          maxAttempts: 3,
+          strictMode: false,
+          blockPaste: false,
+        },
+        {
+          id: 'assign-pending',
+          classId: 'class-1',
+          classCode: 'CK1-51',
+          className: 'CK1 Cohort 51',
+          courseSlug: 'writing',
+          rubricTitle: 'Essay Rubric',
+          moduleType: 'essay',
+          title: 'Pending Review Assignment',
+          promptConfig: {},
+          timeLimitSec: 2400,
+          allowRevision: true,
+          maxAttempts: 3,
+          strictMode: false,
+          blockPaste: false,
+        },
+      ],
+      hubSubmissionRows: [
+        {
+          id: 'sub-rel-1',
+          assignmentId: 'assign-released',
+          attemptNo: 1,
+          status: 'teacher_reviewed',
+          updatedAt: '2026-12-03T07:00:00.000Z',
+        },
+        {
+          id: 'sub-pen-1',
+          assignmentId: 'assign-pending',
+          attemptNo: 1,
+          status: 'submitted',
+          updatedAt: '2026-12-03T07:10:00.000Z',
+        },
+      ],
+      releasedGradeIds: ['sub-rel-1'],
+    });
+
+    mockGetDb.mockReturnValueOnce(hubDb.db);
+    const hubRes = await listWritingPracticeHubData({
+      id: 'student-1',
+      role: 'student',
+    });
+    expect(hubRes.status).toBe('ok');
+    if (hubRes.status === 'ok') {
+      const releasedItem = hubRes.data.classAssignments.find(
+        (item) => item.assignmentId === 'assign-released',
+      );
+      const pendingItem = hubRes.data.classAssignments.find(
+        (item) => item.assignmentId === 'assign-pending',
+      );
+      expect(releasedItem?.latestIsReleased).toBe(true);
+      expect(releasedItem?.canStartNewAttempt).toBe(true);
+      expect(pendingItem?.latestIsReleased).toBe(false);
+      expect(pendingItem?.canStartNewAttempt).toBe(false);
+      expect(hubRes.data.selfPracticeModes).toHaveLength(5);
+      expect(hubRes.data.selfPracticeModes[0]?.maxAttempts).toBe(10);
+      expect(hubRes.data.selfPracticeModes[0]?.canStartNewAttempt).toBe(true);
+    }
+
+    const errHubDb = createMockServiceDb({
+      enrollmentError: new Error('pg timeout'),
+    });
+    mockGetDb.mockReturnValueOnce(errHubDb.db);
+    const errRes = await listWritingPracticeHubData({
+      id: 'student-1',
+      role: 'student',
+    });
+    expect(errRes).toEqual({ status: 'db_error' });
+  });
+
+  it('rejects stale drafts when maxAttempts or allowRevision tightens and maps 23505 conflicts', async () => {
+    const staleMaxAssignment = {
+      id: 'assign-class-1',
+      title: 'Tightened Assignment',
+      courseId: 'course-writing',
+      courseSlug: 'writing',
+      classId: 'class-1',
+      classCode: 'CK1-51',
+      className: 'CK1 Cohort 51',
+      rubricId: 'rubric-paragraph',
+      rubricCode: 'paragraph',
+      rubricTitle: 'Paragraph Rubric',
+      moduleType: 'paragraph',
+      promptConfig: {},
+      timeLimitSec: 1200,
+      allowRevision: true,
+      maxAttempts: 1,
+      strictMode: false,
+      blockPaste: false,
+      status: 'open',
+    };
+
+    const staleSiblings = [
+      {
+        id: 'sub-draft-2',
+        attemptNo: 2,
+        status: 'draft',
+        durationSec: 50,
+        isFlagged: false,
+        telemetry: { tabSwitches: 0, pasteEvents: [] },
+        content: { text: 'Stale draft attempt 2', practiceState: { activeStepIndex: 0, stepElapsedSec: {} } },
+      },
+      {
+        id: 'sub-1',
+        attemptNo: 1,
+        status: 'released',
+        wordCount: 100,
+        durationSec: 800,
+        isFlagged: false,
+        telemetry: { tabSwitches: 0, pasteEvents: [] },
+        content: { text: 'Attempt 1' },
+        submittedAt: '2026-12-03T06:00:00.000Z',
+        updatedAt: '2026-12-03T06:00:00.000Z',
+      },
+    ];
+
+    const staleDb = createMockServiceDb({
+      assignmentRow: staleMaxAssignment,
+      siblingRows: staleSiblings,
+      releasedGradeIds: ['sub-1'],
+    });
+    mockGetDb.mockReturnValueOnce(staleDb.db);
+    const workspaceLocked = await getWritingPracticeWorkspace(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+    );
+    expect(workspaceLocked.status).toBe('ok');
+    if (workspaceLocked.status === 'ok') {
+      expect(workspaceLocked.workspace.state).toBe('submitted_locked');
+      expect(workspaceLocked.workspace.draft).toBeNull();
+    }
+
+    mockGetDb.mockReturnValueOnce(staleDb.db);
+    const draftBlocked = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Should fail', durationSec: 60 },
+    );
+    expect(draftBlocked).toEqual({
+      ok: false,
+      status: 403,
+      code: 'MAX_ATTEMPTS_REACHED',
+    });
+
+    // Stale draft when allowRevision is toggled off
+    const noRevDb = createMockServiceDb({
+      assignmentRow: {
+        ...staleMaxAssignment,
+        maxAttempts: 3,
+        allowRevision: false,
+      },
+      siblingRows: staleSiblings,
+      releasedGradeIds: ['sub-1'],
+    });
+    mockGetDb.mockReturnValueOnce(noRevDb.db);
+    const submitNoRev = await submitWritingPractice(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Should fail allowRevision', durationSec: 60 },
+    );
+    expect(submitNoRev).toEqual({
+      ok: false,
+      status: 409,
+      code: 'ALREADY_SUBMITTED',
+    });
+
+    // Stale draft when prior attempt is pending review (no released grade)
+    const pendingRevDb = createMockServiceDb({
+      assignmentRow: {
+        ...staleMaxAssignment,
+        maxAttempts: 3,
+        allowRevision: true,
+      },
+      siblingRows: staleSiblings,
+      releasedGradeIds: [],
+    });
+    mockGetDb.mockReturnValueOnce(pendingRevDb.db);
+    const draftPendingRev = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Should fail pending review', durationSec: 60 },
+    );
+    expect(draftPendingRev).toEqual({
+      ok: false,
+      status: 409,
+      code: 'PENDING_REVISION_EXISTS',
+    });
+
+    // Unique 23505 conflict mapping on draft and submit
+    const conflictDb = createMockServiceDb({
+      assignmentRow: { ...staleMaxAssignment, maxAttempts: 2 },
+      siblingRows: [],
+      insertError: { code: '23505' },
+    });
+    mockGetDb.mockReturnValueOnce(conflictDb.db);
+    const draftConflict = await saveWritingPracticeDraft(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Race draft', durationSec: 10 },
+    );
+    expect(draftConflict).toEqual({
+      ok: false,
+      status: 409,
+      code: 'DRAFT_CONFLICT',
+    });
+
+    mockGetDb.mockReturnValueOnce(conflictDb.db);
+    const submitConflict = await submitWritingPractice(
+      { id: 'student-1', role: 'student' },
+      'assign-class-1',
+      { text: 'Race submit', durationSec: 10 },
+    );
+    expect(submitConflict).toEqual({
+      ok: false,
+      status: 409,
+      code: 'SUBMISSION_CONFLICT',
+    });
+  });
+
+  it('protects PUT /draft and POST /submit routes and returns NO_STORE_HEADERS', async () => {
     const { PUT } = await import(
       '@/app/api/writing/practice/[assignmentId]/draft/route'
     );
@@ -588,6 +1106,9 @@ describe('writing practice service & API route handlers', () => {
       params: Promise.resolve({ assignmentId: 'practice-essay' }),
     });
     expect(originRes.status).toBe(403);
+    expect(originRes.headers.get('Cache-Control')).toBe(
+      NO_STORE_HEADERS['Cache-Control'],
+    );
 
     mockGetServerSession.mockResolvedValueOnce(null);
     const unauthReq = new Request(
@@ -606,8 +1127,11 @@ describe('writing practice service & API route handlers', () => {
       params: Promise.resolve({ assignmentId: 'practice-essay' }),
     });
     expect(unauthRes.status).toBe(401);
+    expect(unauthRes.headers.get('Cache-Control')).toBe(
+      NO_STORE_HEADERS['Cache-Control'],
+    );
 
-    mockGetServerSession.mockResolvedValueOnce(makeStudentSession());
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
     const badJsonReq = new Request(
       'http://localhost:3500/api/writing/practice/practice-essay/draft',
       {
@@ -624,5 +1148,67 @@ describe('writing practice service & API route handlers', () => {
       params: Promise.resolve({ assignmentId: 'practice-essay' }),
     });
     expect(badJsonRes.status).toBe(400);
+    expect(badJsonRes.headers.get('Cache-Control')).toBe(
+      NO_STORE_HEADERS['Cache-Control'],
+    );
+
+    // Valid PUT /draft and POST /submit return NO_STORE_HEADERS on 200 / 201
+    const okDb = createMockServiceDb({
+      assignmentRow: {
+        id: 'practice-essay',
+        classId: null,
+        moduleType: 'essay',
+        promptConfig: {},
+        timeLimitSec: 5100,
+        allowRevision: true,
+        maxAttempts: 10,
+        strictMode: false,
+        status: 'open',
+      },
+      siblingRows: [],
+    });
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce(okDb.db);
+    const okDraftReq = new Request(
+      'http://localhost:3500/api/writing/practice/practice-essay/draft',
+      {
+        method: 'PUT',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text: 'Draft essay words', durationSec: 25 }),
+      },
+    );
+    const okDraftRes = await PUT(okDraftReq, {
+      params: Promise.resolve({ assignmentId: 'practice-essay' }),
+    });
+    expect(okDraftRes.status).toBe(200);
+    expect(okDraftRes.headers.get('Cache-Control')).toBe(
+      NO_STORE_HEADERS['Cache-Control'],
+    );
+
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
+    mockGetDb.mockReturnValueOnce(okDb.db);
+    const okSubmitReq = new Request(
+      'http://localhost:3500/api/writing/practice/practice-essay/submit',
+      {
+        method: 'POST',
+        headers: {
+          origin: 'http://localhost:3500',
+          host: 'localhost:3500',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ text: 'Final essay submission', durationSec: 45 }),
+      },
+    );
+    const okSubmitRes = await POST(okSubmitReq, {
+      params: Promise.resolve({ assignmentId: 'practice-essay' }),
+    });
+    expect(okSubmitRes.status).toBe(201);
+    expect(okSubmitRes.headers.get('Cache-Control')).toBe(
+      NO_STORE_HEADERS['Cache-Control'],
+    );
   });
 });
