@@ -162,6 +162,27 @@ See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import and Ser
 
    Open [http://localhost:3500](http://localhost:3500).
 
+### Production Docker & GHCR
+
+Build locally without build-time secret env vars, or pull the multi-arch GHCR image (`ghcr.io/thanhdotien278/englishmaterials`) with PostgreSQL 16:
+
+```bash
+BETTER_AUTH_SECRET="replace-with-32-char-random-secret" docker compose -f docker-compose.prod.yml up -d
+```
+
+Or build and run the standalone container directly:
+
+```bash
+docker build -t englishmaterials:local .
+docker run -p 3500:3500 \
+  -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5433/english_materials" \
+  -e BETTER_AUTH_SECRET="replace-with-32-char-random-secret" \
+  -e BETTER_AUTH_URL="http://localhost:3500" \
+  englishmaterials:local
+```
+
+Verify container readiness via `GET /api/health` (returns HTTP `200` when PostgreSQL is reachable).
+
 ---
 
 ## Legacy Results Importer
