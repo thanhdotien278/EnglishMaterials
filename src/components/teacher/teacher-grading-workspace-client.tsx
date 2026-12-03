@@ -39,8 +39,10 @@ import {
   mapGradingWorkspaceErrorToMessageKey,
   type SaveTeacherGradeResponseData,
   type TeacherGradeAction,
+  type TeacherGradeRecord,
   type TeacherSubmissionDetail,
 } from '@/lib/grading/workspace';
+import type { AiGradeSuccessData } from '@/lib/ai/grading-service';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { formatScoreDelta } from '@/lib/results/revisions';
 import { cn } from '@/lib/utils';
@@ -79,10 +81,13 @@ export function TeacherGradingWorkspaceClient({
 
   const seedGrade = detail.teacherGrade ?? detail.aiGrade;
 
+  const [aiGrade, setAiGrade] = useState<TeacherGradeRecord | null>(
+    detail.aiGrade,
+  );
   const [hasSavedTeacherGrade, setHasSavedTeacherGrade] = useState<boolean>(
     Boolean(detail.teacherGrade),
   );
-  const usingAiSeed = !hasSavedTeacherGrade && Boolean(detail.aiGrade);
+  const usingAiSeed = !hasSavedTeacherGrade && Boolean(aiGrade);
   const [confirmUnreleaseDraft, setConfirmUnreleaseDraft] = useState(false);
 
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>(
@@ -110,6 +115,7 @@ export function TeacherGradingWorkspaceClient({
   const [savingAction, setSavingAction] = useState<TeacherGradeAction | null>(
     null,
   );
+  const [aiPregrading, setAiPregrading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     variant: 'success' | 'error';
@@ -203,19 +209,94 @@ export function TeacherGradingWorkspaceClient({
   }
 
   function handleResetToAiSeed() {
-    if (!detail.aiGrade) {
+    if (!aiGrade) {
       return;
     }
     setCriteriaScores(
       buildInitialCriteriaScores(
         detail.rubric.criteria,
-        detail.aiGrade.criteriaScores,
+        aiGrade.criteriaScores,
       ),
     );
-    setInlineAnnotations(detail.aiGrade.inlineAnnotations);
-    setModelRewrite(detail.aiGrade.modelRewrite);
-    setOverallFeedback(detail.aiGrade.overallFeedback);
+    setInlineAnnotations(aiGrade.inlineAnnotations);
+    setModelRewrite(aiGrade.modelRewrite);
+    setOverallFeedback(aiGrade.overallFeedback);
     setFormError(null);
+  }
+
+  async function handleAiPregrade() {
+    if (aiPregrading || savingAction !== null || !detail.essayText.trim()) {
+      return;
+    }
+
+    setAiPregrading(true);
+    setFormError(null);
+
+    try {
+      const response = await fetch('/api/ai/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ submissionId: detail.submissionId }),
+      });
+
+      const payload = (await response.json().catch(() => null)) as
+        | AiGradeSuccessData
+        | {
+            error?: string;
+            message?: { vi?: string; en?: string };
+            issues?: Array<{ message?: string }>;
+          }
+        | null;
+
+      if (!response.ok || !payload || !('grade' in payload)) {
+        const localizedMsg =
+          payload && 'message' in payload && payload.message
+            ? locale === 'en'
+              ? payload.message.en
+              : payload.message.vi
+            : undefined;
+        const baseMessage =
+          localizedMsg && localizedMsg.trim().length > 0
+            ? localizedMsg
+            : t('grading.workspace.aiPregradeError');
+        const firstIssue =
+          payload && 'issues' in payload && Array.isArray(payload.issues)
+            ? payload.issues[0]?.message
+            : undefined;
+        const message = firstIssue
+          ? `${baseMessage} (${firstIssue})`
+          : baseMessage;
+        setFormError(message);
+        setToast({ variant: 'error', message });
+        return;
+      }
+
+      setAiGrade(payload.grade);
+      setHasSavedTeacherGrade(false);
+      setConfirmUnreleaseDraft(false);
+      setSubmissionStatus(payload.submissionStatus);
+      setReleasedAt(payload.grade.releasedAt);
+      setCriteriaScores(
+        buildInitialCriteriaScores(
+          detail.rubric.criteria,
+          payload.grade.criteriaScores,
+        ),
+      );
+      setInlineAnnotations(payload.grade.inlineAnnotations);
+      setModelRewrite(payload.grade.modelRewrite);
+      setOverallFeedback(payload.grade.overallFeedback);
+      setToast({
+        variant: 'success',
+        message: t('grading.workspace.toastAiPregraded'),
+      });
+      router.refresh();
+    } catch {
+      const message = t('grading.workspace.aiPregradeError');
+      setFormError(message);
+      setToast({ variant: 'error', message });
+    } finally {
+      setAiPregrading(false);
+    }
   }
 
   async function handleSave(action: TeacherGradeAction) {
@@ -577,17 +658,39 @@ export function TeacherGradingWorkspaceClient({
                   {detail.rubric.title}
                 </p>
               </div>
-              <div className="text-right">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  {t('results.detailTotalScoreLabel')}
-                </p>
-                <p
-                  data-testid="workspace-live-total"
-                  className="text-2xl font-extrabold text-primary"
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    aiPregrading ||
+                    savingAction !== null ||
+                    !detail.essayText.trim()
+                  }
+                  onClick={handleAiPregrade}
+                  data-testid="ai-pregrade-button"
+                  className="gap-1.5"
                 >
-                  {formatScoreValue(liveTotalScore)} /{' '}
-                  {formatScoreValue(detail.rubric.maxScore)}
-                </p>
+                  <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>
+                    {aiPregrading
+                      ? t('grading.workspace.aiPregrading')
+                      : t('grading.workspace.aiPregrade')}
+                  </span>
+                </Button>
+                <div className="text-right">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {t('results.detailTotalScoreLabel')}
+                  </p>
+                  <p
+                    data-testid="workspace-live-total"
+                    className="text-2xl font-extrabold text-primary"
+                  >
+                    {formatScoreValue(liveTotalScore)} /{' '}
+                    {formatScoreValue(detail.rubric.maxScore)}
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -775,7 +878,7 @@ export function TeacherGradingWorkspaceClient({
                     type="button"
                     size="sm"
                     variant="destructive"
-                    disabled={savingAction !== null}
+                    disabled={savingAction !== null || aiPregrading}
                     onClick={() => handleSave('draft')}
                     data-testid="confirm-unrelease-button"
                   >
@@ -785,7 +888,7 @@ export function TeacherGradingWorkspaceClient({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={savingAction !== null}
+                    disabled={savingAction !== null || aiPregrading}
                     onClick={() => setConfirmUnreleaseDraft(false)}
                     data-testid="cancel-unrelease-button"
                   >
@@ -799,7 +902,7 @@ export function TeacherGradingWorkspaceClient({
               <Button
                 type="button"
                 variant="outline"
-                disabled={savingAction !== null}
+                disabled={savingAction !== null || aiPregrading}
                 onClick={() => {
                   if (submissionStatus === 'released' && !confirmUnreleaseDraft) {
                     setConfirmUnreleaseDraft(true);
@@ -820,7 +923,7 @@ export function TeacherGradingWorkspaceClient({
 
               <Button
                 type="button"
-                disabled={savingAction !== null}
+                disabled={savingAction !== null || aiPregrading}
                 onClick={() => handleSave('release')}
                 data-testid="release-grade-button"
                 className="flex-1 gap-1.5"

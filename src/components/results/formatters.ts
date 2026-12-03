@@ -6,6 +6,7 @@ const MODULE_LABEL_KEYS: Record<string, MessageKey> = {
   paragraph: 'results.module.paragraph',
   vstep_task1: 'results.module.vstep_task1',
   essay: 'results.module.essay',
+  life_pre_hp: 'results.module.life_pre_hp',
 };
 
 const DISPLAY_TIME_ZONE = 'Asia/Ho_Chi_Minh';

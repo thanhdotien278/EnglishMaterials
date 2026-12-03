@@ -31,6 +31,7 @@ const CANONICAL_MODULE_ORDER = [
   'paragraph',
   'vstep_task1',
   'essay',
+  'life_pre_hp',
 ] as const;
 
 export type StudentResultStatus = 'pending' | 'released';

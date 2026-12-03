@@ -25,6 +25,10 @@ export type SubmissionStatus =
 
 export type GraderType = 'ai' | 'teacher';
 
+export const AI_PROVIDER_NAMES = ['gemini', 'openai', 'anthropic'] as const;
+
+export type AiProviderName = (typeof AI_PROVIDER_NAMES)[number];
+
 export const RUBRIC_ERROR_COLORS = [
   'red',
   'amber',
@@ -80,13 +84,20 @@ export interface AssignmentPromptConfig {
   prompt?: string;
   minWords?: number;
   maxWords?: number;
+  aiInstantRelease?: boolean;
   metadata?: Record<string, unknown>;
+}
+
+export interface SubmissionPracticeState {
+  activeStepIndex: number;
+  stepElapsedSec: Record<string, number>;
 }
 
 export interface SubmissionContent {
   text?: string;
   title?: string;
   sections?: Record<string, string>;
+  practiceState?: SubmissionPracticeState;
 }
 
 export interface SubmissionPasteEvent {
@@ -411,6 +422,50 @@ export const grades = pgTable(
     check(
       'grades_released_at_check',
       sql`(${table.isReleased} = false AND ${table.releasedAt} IS NULL) OR (${table.isReleased} = true AND ${table.releasedAt} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const aiUsageLogs = pgTable(
+  'ai_usage_logs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    classId: text('class_id').references(() => classes.id, {
+      onDelete: 'set null',
+    }),
+    submissionId: text('submission_id').references(() => submissions.id, {
+      onDelete: 'set null',
+    }),
+    provider: text('provider').$type<AiProviderName>().notNull(),
+    model: text('model').notNull().default(''),
+    promptTokens: integer('prompt_tokens'),
+    completionTokens: integer('completion_tokens'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('ai_usage_logs_user_class_created_idx').on(
+      table.userId,
+      table.classId,
+      table.createdAt,
+    ),
+    index('ai_usage_logs_submission_id_idx').on(table.submissionId),
+    index('ai_usage_logs_created_at_idx').on(table.createdAt),
+    check(
+      'ai_usage_logs_provider_check',
+      sql`${table.provider} IN ('gemini', 'openai', 'anthropic')`,
+    ),
+    check(
+      'ai_usage_logs_prompt_tokens_check',
+      sql`${table.promptTokens} IS NULL OR ${table.promptTokens} >= 0`,
+    ),
+    check(
+      'ai_usage_logs_completion_tokens_check',
+      sql`${table.completionTokens} IS NULL OR ${table.completionTokens} >= 0`,
     ),
   ],
 );

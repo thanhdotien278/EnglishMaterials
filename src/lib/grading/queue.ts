@@ -195,7 +195,17 @@ export interface UpdatePromptConfigInput {
   instructionsVi?: string | null;
   minWords?: number | null;
   maxWords?: number | null;
+  aiInstantRelease?: boolean | null;
 }
+
+const optionalAiInstantReleaseSchema = z
+  .union([z.boolean(), z.null()])
+  .optional()
+  .transform((value) => (typeof value === 'boolean' ? value : undefined));
+
+const patchAiInstantReleaseSchema = z
+  .union([z.boolean(), z.null()])
+  .optional();
 
 export const assignmentPromptConfigSchema = z
   .object({
@@ -210,6 +220,7 @@ export const assignmentPromptConfigSchema = z
     ),
     minWords: optionalMinWordsSchema,
     maxWords: optionalMaxWordsSchema,
+    aiInstantRelease: optionalAiInstantReleaseSchema,
   })
   .superRefine((data, ctx) => {
     if (
@@ -241,6 +252,9 @@ export const assignmentPromptConfigSchema = z
     if (data.maxWords !== undefined) {
       cleaned.maxWords = data.maxWords;
     }
+    if (data.aiInstantRelease !== undefined) {
+      cleaned.aiInstantRelease = data.aiInstantRelease;
+    }
     return cleaned;
   });
 
@@ -257,6 +271,7 @@ export const updatePromptConfigSchema = z
     ),
     minWords: patchMinWordsSchema,
     maxWords: patchMaxWordsSchema,
+    aiInstantRelease: patchAiInstantReleaseSchema,
   })
   .superRefine((data, ctx) => {
     if (
@@ -287,6 +302,9 @@ export const updatePromptConfigSchema = z
     }
     if (data.maxWords !== undefined) {
       patch.maxWords = data.maxWords;
+    }
+    if (data.aiInstantRelease !== undefined) {
+      patch.aiInstantRelease = data.aiInstantRelease;
     }
     return patch;
   });
@@ -330,6 +348,16 @@ export function mergeAssignmentPromptConfig(
       delete next.maxWords;
     } else {
       next.maxWords = patch.maxWords;
+    }
+  }
+  if (Object.hasOwn(patch, 'aiInstantRelease')) {
+    if (
+      patch.aiInstantRelease === null ||
+      patch.aiInstantRelease === undefined
+    ) {
+      delete next.aiInstantRelease;
+    } else {
+      next.aiInstantRelease = patch.aiInstantRelease;
     }
   }
 

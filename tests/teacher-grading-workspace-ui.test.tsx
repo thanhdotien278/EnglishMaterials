@@ -667,4 +667,167 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       expect(screen.getByTestId('stat-released')).toHaveTextContent('1');
     });
   });
+
+  it('TeacherGradingWorkspaceClient runs AI Pre-grade button and populates rubric scores, annotations, rewrite, and feedback', async () => {
+    const detail = makeDetail({
+      aiGrade: null,
+      teacherGrade: null,
+      status: 'submitted',
+    });
+
+    const quote = 'have many benefit';
+    const start = detail.essayText.indexOf(quote);
+    const end = start + quote.length;
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        submissionId: detail.submissionId,
+        submissionStatus: 'ai_graded',
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        quota: { unlimited: true, used: 0, quota: null, remaining: null },
+        grade: {
+          id: 'grade-ai-new',
+          graderType: 'ai',
+          totalScore: 8.5,
+          maxScore: 10,
+          criteriaScores: PARAGRAPH_RUBRIC.criteria.map((c, idx) => ({
+            key: c.key,
+            label: c.label,
+            score: idx === 0 ? 2.5 : 2,
+            max: c.max,
+            comment: `AI comment ${c.key}`,
+          })),
+          inlineAnnotations: [
+            {
+              id: 'ann-1',
+              start,
+              end,
+              quote,
+              errorCode: 'GR',
+              comment: 'Use plural benefits.',
+              suggestion: 'have many benefits',
+            },
+          ],
+          modelRewrite: 'AI model rewrite paragraph.',
+          overallFeedback: 'AI overall feedback summary.',
+          isReleased: false,
+          releasedAt: null,
+          updatedAt: '2026-12-03T10:00:00.000Z',
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient detail={detail} />
+      </AppProviders>,
+    );
+
+    const aiButton = screen.getByTestId('ai-pregrade-button');
+    expect(aiButton).toHaveTextContent('Tiền chấm AI');
+
+    fireEvent.click(aiButton);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/ai/grade',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ submissionId: detail.submissionId }),
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+        '8.5 / 10',
+      );
+    });
+    expect(screen.getByTestId('workspace-model-rewrite')).toHaveValue(
+      'AI model rewrite paragraph.',
+    );
+    expect(screen.getByTestId('workspace-overall-feedback')).toHaveValue(
+      'AI overall feedback summary.',
+    );
+    expect(screen.getByTestId('annotation-list-item-ann-1')).toBeInTheDocument();
+    expect(screen.getByTestId('annotator-highlight-ann-1')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-prefill-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('workspace-status-badge')).toHaveTextContent(
+      'AI đã chấm',
+    );
+    expect(mockRouterRefresh).toHaveBeenCalled();
+
+    // Edit a criterion score, then click "Khôi phục gợi ý AI" to verify reset works even when detail.aiGrade started null
+    const firstScoreInput = screen.getByTestId(
+      `criterion-score-input-${PARAGRAPH_RUBRIC.criteria[0]!.key}`,
+    );
+    fireEvent.change(firstScoreInput, { target: { value: '1' } });
+    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+      '7 / 10',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Khôi phục gợi ý AI' }));
+    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+      '8.5 / 10',
+    );
+
+    // Re-running AI with isReleased: true updates releasedAt label in header
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        submissionId: detail.submissionId,
+        submissionStatus: 'released',
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        quota: { unlimited: true, used: 0, quota: null, remaining: null },
+        grade: {
+          id: 'grade-ai-new',
+          graderType: 'ai',
+          totalScore: 9,
+          maxScore: 10,
+          criteriaScores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+            key: c.key,
+            label: c.label,
+            score: 2.25,
+            max: c.max,
+            comment: 'Updated',
+          })),
+          inlineAnnotations: [],
+          modelRewrite: 'Updated rewrite.',
+          overallFeedback: 'Updated feedback.',
+          isReleased: true,
+          releasedAt: '2026-12-03T11:30:00.000Z',
+          updatedAt: '2026-12-03T11:30:00.000Z',
+        },
+      }),
+    });
+    fireEvent.click(aiButton);
+    await waitFor(() => {
+      expect(screen.getByTestId('workspace-status-badge')).toHaveTextContent(
+        'Đã công bố',
+      );
+    });
+    expect(screen.getByText(/Công bố lúc:/)).toBeInTheDocument();
+
+    // Error state when AI pre-grade returns 502 with issues[0].message
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({
+        error: 'AI_INVALID_OUTPUT',
+        message: {
+          vi: 'Kết quả chấm từ AI không đúng chuẩn Rubric.',
+          en: 'The AI output did not match the Rubric contract.',
+        },
+        issues: [{ message: 'QUOTE_MISMATCH' }],
+      }),
+    });
+    fireEvent.click(aiButton);
+    await waitFor(() => {
+      expect(screen.getByTestId('workspace-form-error')).toHaveTextContent(
+        'Kết quả chấm từ AI không đúng chuẩn Rubric. (QUOTE_MISMATCH)',
+      );
+    });
+  });
 });
