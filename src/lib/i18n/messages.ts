@@ -868,6 +868,12 @@ const vi = {
   'notFound.desc': 'Đường dẫn có thể đã thay đổi, bị gỡ bỏ hoặc không tồn tại trên hệ thống EnglishMaterials.',
   'notFound.backHome': 'Về trang chủ',
   'notFound.goCourses': 'Mở Kho khóa học',
+
+  'errorBoundary.code': 'Lỗi hệ thống',
+  'errorBoundary.title': 'Đã xảy ra sự cố ngoài ý muốn',
+  'errorBoundary.desc': 'Hệ thống gặp lỗi tạm thời khi xử lý trang này. Bạn có thể thử tải lại hoặc quay về trang chủ.',
+  'errorBoundary.retry': 'Thử lại',
+  'errorBoundary.backHome': 'Về trang chủ',
 } as const;
 
 export type MessageKey = keyof typeof vi;
@@ -1737,6 +1743,12 @@ const en: Record<MessageKey, string> = {
   'notFound.desc': 'The page you are looking for may have been moved, removed, or does not exist on EnglishMaterials.',
   'notFound.backHome': 'Back to Home',
   'notFound.goCourses': 'Open Course Hub',
+
+  'errorBoundary.code': 'Runtime Error',
+  'errorBoundary.title': 'Something went wrong',
+  'errorBoundary.desc': 'An unexpected error occurred while loading this page. You can retry or return to the home page.',
+  'errorBoundary.retry': 'Try again',
+  'errorBoundary.backHome': 'Back to Home',
 };
 
 export const messages: Record<Locale, Record<MessageKey, string>> = {
