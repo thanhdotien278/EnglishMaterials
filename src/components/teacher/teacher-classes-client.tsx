@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Edit3,
+  FileSpreadsheet,
   GraduationCap,
   KeyRound,
   Plus,
@@ -17,6 +18,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
+import { ClassRosterImportDialog } from '@/components/teacher/class-roster-import-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -172,6 +174,9 @@ export function TeacherClassesClient({
   );
   const [feedbackSuccessKey, setFeedbackSuccessKey] =
     useState<MessageKey | null>(null);
+  const [importClassTarget, setImportClassTarget] = useState<ClassItem | null>(
+    null,
+  );
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const formPanelRef = useRef<HTMLElement | null>(null);
@@ -1214,37 +1219,65 @@ export function TeacherClassesClient({
                 </div>
 
                 {/* Card footer actions */}
-                {canManage && (
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => openEditForm(item)}
-                      data-testid={`edit-class-${item.id}`}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t('classes.editButton')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={item.isActive ? 'secondary' : 'default'}
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => handleToggleActive(item)}
-                      data-testid={`toggle-active-${item.id}`}
-                    >
-                      {item.isActive
-                        ? t('classes.deactivateButton')
-                        : t('classes.activateButton')}
-                    </Button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => {
+                      resetMessages();
+                      setImportClassTarget(item);
+                    }}
+                    data-testid={`import-roster-open-${item.id}`}
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t('classes.roster.openButton')}
+                  </Button>
+                  {canManage && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => openEditForm(item)}
+                        data-testid={`edit-class-${item.id}`}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t('classes.editButton')}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={item.isActive ? 'secondary' : 'default'}
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => handleToggleActive(item)}
+                        data-testid={`toggle-active-${item.id}`}
+                      >
+                        {item.isActive
+                          ? t('classes.deactivateButton')
+                          : t('classes.activateButton')}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </article>
             );
           })}
         </div>
+      )}
+
+      {importClassTarget && (
+        <ClassRosterImportDialog
+          classItem={importClassTarget}
+          onClose={() => setImportClassTarget(null)}
+          onImported={() => {
+            setFeedbackErrorKey(null);
+            setFeedbackSuccessKey('classes.roster.successToast');
+            router.refresh();
+          }}
+        />
       )}
     </div>
   );

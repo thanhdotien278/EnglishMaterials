@@ -14,10 +14,10 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
   - [x] [#23](https://github.com/thanhdotien278/EnglishMaterials/issues/23) — Bilingual custom 404 Not Found page (`src/app/not-found.tsx`)
   - [x] [#24](https://github.com/thanhdotien278/EnglishMaterials/issues/24) — Teacher Overview quick-action cards at `/teacher`
 
-### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(In Progress — Stories 2.1 & 2.2 shipped in `v0.2.0`)*
+### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(Completed)*
 - [x] Admin/teacher class management (`/teacher/classes`), Join Code rotation, and per-class `class_teachers` assignments
 - [x] Student self-enrollment with Join Code + student code from `/profile`
-- [ ] Bulk CSV student roster import with initial credential sheet export
+- [x] Bulk CSV student roster import with initial credential sheet export
 
 ### Epic 3: Student Results Portal & Revision Loop *(Completed in `v0.2.0`)*
 - [x] Canonical grading schema (`rubrics`, `assignments`, `submissions`, `grades`) and rubric validation
