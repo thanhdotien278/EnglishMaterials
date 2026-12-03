@@ -861,6 +861,7 @@ const vi = {
   'writing.practice.error.generic': 'Đã có lỗi xảy ra khi xử lý bài viết. Vui lòng thử lại.',
 
   'teacher.overview.openAction': 'Mở khu vực',
+  'admin.overview.openAction': 'Mở khu vực',
 
   'notFound.code': '404 Not Found',
   'notFound.title': 'Không tìm thấy trang bạn yêu cầu',
@@ -1729,6 +1730,7 @@ const en: Record<MessageKey, string> = {
   'writing.practice.error.generic': 'Something went wrong while processing your writing. Please try again.',
 
   'teacher.overview.openAction': 'Open workspace',
+  'admin.overview.openAction': 'Open workspace',
 
   'notFound.code': '404 Not Found',
   'notFound.title': 'Page not found',
