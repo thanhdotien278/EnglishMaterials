@@ -1,6 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { hashPassword } from 'better-auth/crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb } from '@/db';
 import * as schema from '@/db/schema';
@@ -19,6 +19,10 @@ const TEMP_PASSWORD_LOWER = 'abcdefghijkmnpqrstuvwxyz';
 const TEMP_PASSWORD_DIGITS = '23456789';
 const TEMP_PASSWORD_ALL = `${TEMP_PASSWORD_UPPER}${TEMP_PASSWORD_LOWER}${TEMP_PASSWORD_DIGITS}`;
 const HASH_BATCH_SIZE = 8;
+const PLACEHOLDER_EMAIL_DOMAINS = [
+  ROSTER_EMAIL_DOMAIN,
+  'legacy.englishmaterials.local',
+] as const;
 
 export interface RosterImportSummary {
   classId: string;
@@ -52,6 +56,13 @@ export type RosterImportDb = Pick<
   'select' | 'transaction'
 >;
 
+interface ExistingUserMatch {
+  id: string;
+  role: string;
+  username: string | null;
+  email: string;
+}
+
 class RosterImportConflictError extends Error {
   readonly code:
     | 'CLASS_NOT_FOUND'
@@ -76,11 +87,20 @@ class RosterImportConflictError extends Error {
   }
 }
 
+function isPlaceholderEmail(email: string): boolean {
+  const lower = email.toLowerCase();
+  return PLACEHOLDER_EMAIL_DOMAINS.some((domain) =>
+    lower.endsWith(`@${domain}`),
+  );
+}
+
 /**
- * Generates an unambiguous alphanumeric temporary password (>= 8 chars) using crypto.randomInt.
+ * Generates an unambiguous alphanumeric temporary password (8–128 chars) using crypto.randomInt.
  */
 export function generateTemporaryPassword(length = 12): string {
-  const safeLength = Math.max(8, Math.floor(length));
+  const safeLength = Number.isFinite(length)
+    ? Math.min(128, Math.max(8, Math.floor(length)))
+    : 12;
   const chars: string[] = [
     TEMP_PASSWORD_UPPER[randomInt(TEMP_PASSWORD_UPPER.length)],
     TEMP_PASSWORD_LOWER[randomInt(TEMP_PASSWORD_LOWER.length)],
@@ -126,13 +146,13 @@ async function prepareCredentialsForNewUsers(
       ? db
           .select({ username: user.username })
           .from(user)
-          .where(inArray(user.username, usernames))
+          .where(inArray(sql`lower(${user.username})`, usernames))
       : Promise.resolve([]),
     emails.length > 0
       ? db
           .select({ email: user.email })
           .from(user)
-          .where(inArray(user.email, emails))
+          .where(inArray(sql`lower(${user.email})`, emails))
       : Promise.resolve([]),
   ]);
 
@@ -241,33 +261,136 @@ export async function importClassRoster(
         throw new RosterImportConflictError('CLASS_NOT_FOUND', 404);
       }
 
+      const usernames = [...new Set(rows.map((row) => row.username))];
+      const candidateEmails = [
+        ...new Set(
+          rows.map(
+            (row) => row.email ?? deriveRosterPlaceholderEmail(row.username),
+          ),
+        ),
+      ];
+
+      const [existingByUsernameList, existingByEmailList] = await Promise.all([
+        usernames.length > 0
+          ? tx
+              .select({
+                id: user.id,
+                role: user.role,
+                username: user.username,
+                email: user.email,
+              })
+              .from(user)
+              .where(inArray(sql`lower(${user.username})`, usernames))
+          : Promise.resolve([]),
+        candidateEmails.length > 0
+          ? tx
+              .select({
+                id: user.id,
+                role: user.role,
+                username: user.username,
+                email: user.email,
+              })
+              .from(user)
+              .where(inArray(sql`lower(${user.email})`, candidateEmails))
+          : Promise.resolve([]),
+      ]);
+
+      const userByLowerUsername = new Map<string, ExistingUserMatch>();
+      for (const u of existingByUsernameList) {
+        if (u.username) {
+          userByLowerUsername.set(u.username.toLowerCase(), u);
+        }
+      }
+
+      const userByLowerEmail = new Map<string, ExistingUserMatch>();
+      const usedEmails = new Set<string>();
+      for (const u of existingByEmailList) {
+        const lowerEmail = u.email.toLowerCase();
+        userByLowerEmail.set(lowerEmail, u);
+        usedEmails.add(lowerEmail);
+      }
+
+      const matchedUserIds = [
+        ...new Set([
+          ...existingByUsernameList.map((u) => u.id),
+          ...existingByEmailList.map((u) => u.id),
+        ]),
+      ];
+
+      const existingEnrollmentsList =
+        matchedUserIds.length > 0
+          ? await tx
+              .select({
+                id: classEnrollments.id,
+                userId: classEnrollments.userId,
+                studentCodeInClass: classEnrollments.studentCodeInClass,
+                status: classEnrollments.status,
+              })
+              .from(classEnrollments)
+              .where(
+                and(
+                  eq(classEnrollments.classId, classRow.id),
+                  inArray(classEnrollments.userId, matchedUserIds),
+                ),
+              )
+          : [];
+
+      const enrollmentByUserId = new Map(
+        existingEnrollmentsList.map((item) => [item.userId, item]),
+      );
+
       let createdCount = 0;
       let linkedCount = 0;
       let alreadyEnrolledCount = 0;
       const credentials: RosterCredentialRow[] = [];
 
-      for (const row of rows) {
-        const existingByUsernameRows = await tx
-          .select({ id: user.id, role: user.role })
-          .from(user)
-          .where(eq(user.username, row.username))
-          .limit(1);
-        const existingByUsername = existingByUsernameRows[0];
+      const newUsersToInsert: Array<typeof user.$inferInsert> = [];
+      const newAccountsToInsert: Array<typeof account.$inferInsert> = [];
+      const newEnrollmentsToInsert: Array<
+        typeof classEnrollments.$inferInsert
+      > = [];
+      const enrollmentsToUpdate: Array<{
+        id: string;
+        set: Partial<typeof classEnrollments.$inferInsert>;
+      }> = [];
 
-        let existingByEmail: { id: string; role: string } | undefined;
-        if (row.email !== null) {
-          const emailRows = await tx
-            .select({ id: user.id, role: user.role })
-            .from(user)
-            .where(eq(user.email, row.email))
-            .limit(1);
-          existingByEmail = emailRows[0];
-        }
+      for (const row of rows) {
+        const existingByUsername = userByLowerUsername.get(row.username);
+        const existingByEmail =
+          row.email !== null ? userByLowerEmail.get(row.email) : undefined;
 
         if (
           existingByUsername &&
           existingByEmail &&
           existingByUsername.id !== existingByEmail.id
+        ) {
+          throw new RosterImportConflictError(
+            'EMAIL_USERNAME_MISMATCH',
+            409,
+            row.rowNumber,
+            row.username,
+          );
+        }
+
+        if (
+          existingByEmail &&
+          !existingByUsername &&
+          existingByEmail.username !== null &&
+          existingByEmail.username.toLowerCase() !== row.username
+        ) {
+          throw new RosterImportConflictError(
+            'EMAIL_USERNAME_MISMATCH',
+            409,
+            row.rowNumber,
+            row.username,
+          );
+        }
+
+        if (
+          existingByUsername &&
+          row.email !== null &&
+          existingByUsername.email.toLowerCase() !== row.email &&
+          !isPlaceholderEmail(existingByUsername.email)
         ) {
           throw new RosterImportConflictError(
             'EMAIL_USERNAME_MISMATCH',
@@ -289,26 +412,11 @@ export async function importClassRoster(
             );
           }
 
-          const existingEnrollmentRows = await tx
-            .select({
-              id: classEnrollments.id,
-              studentCodeInClass: classEnrollments.studentCodeInClass,
-              status: classEnrollments.status,
-            })
-            .from(classEnrollments)
-            .where(
-              and(
-                eq(classEnrollments.classId, classRow.id),
-                eq(classEnrollments.userId, existingUser.id),
-              ),
-            )
-            .limit(1);
-
-          const existingEnrollment = existingEnrollmentRows[0];
+          const existingEnrollment = enrollmentByUserId.get(existingUser.id);
           let outcome: RosterCredentialRow['outcome'];
 
           if (!existingEnrollment) {
-            await tx.insert(classEnrollments).values({
+            newEnrollmentsToInsert.push({
               id: randomUUID(),
               classId: classRow.id,
               userId: existingUser.id,
@@ -319,22 +427,22 @@ export async function importClassRoster(
             linkedCount += 1;
             outcome = 'linked';
           } else if (existingEnrollment.status === 'dropped') {
-            await tx
-              .update(classEnrollments)
-              .set({
+            enrollmentsToUpdate.push({
+              id: existingEnrollment.id,
+              set: {
                 status: 'active',
                 studentCodeInClass: row.studentCode,
                 joinedAt: now,
-              })
-              .where(eq(classEnrollments.id, existingEnrollment.id));
+              },
+            });
             linkedCount += 1;
             outcome = 'linked';
           } else {
             if (existingEnrollment.studentCodeInClass !== row.studentCode) {
-              await tx
-                .update(classEnrollments)
-                .set({ studentCodeInClass: row.studentCode })
-                .where(eq(classEnrollments.id, existingEnrollment.id));
+              enrollmentsToUpdate.push({
+                id: existingEnrollment.id,
+                set: { studentCodeInClass: row.studentCode },
+              });
             }
             alreadyEnrolledCount += 1;
             outcome = 'already_enrolled';
@@ -344,7 +452,7 @@ export async function importClassRoster(
             rowNumber: row.rowNumber,
             fullName: row.fullName,
             studentCode: row.studentCode,
-            username: row.username,
+            username: existingUser.username ?? '',
             email: row.email,
             tempPassword: null,
             outcome,
@@ -356,15 +464,11 @@ export async function importClassRoster(
           row.email ?? deriveRosterPlaceholderEmail(row.username);
 
         if (row.email === null) {
-          const placeholderCollision = await tx
-            .select({ id: user.id })
-            .from(user)
-            .where(eq(user.email, targetEmail))
-            .limit(1);
-          if (placeholderCollision.length > 0) {
+          while (usedEmails.has(targetEmail)) {
             targetEmail = `${row.username}.${randomBytes(3).toString('hex')}@${ROSTER_EMAIL_DOMAIN}`;
           }
         }
+        usedEmails.add(targetEmail.toLowerCase());
 
         let prepared = preparedByUsername.get(row.username);
         if (!prepared) {
@@ -374,7 +478,7 @@ export async function importClassRoster(
         }
 
         const newUserId = randomUUID();
-        await tx.insert(user).values({
+        newUsersToInsert.push({
           id: newUserId,
           name: row.fullName,
           email: targetEmail,
@@ -390,7 +494,7 @@ export async function importClassRoster(
           updatedAt: now,
         });
 
-        await tx.insert(account).values({
+        newAccountsToInsert.push({
           id: randomUUID(),
           accountId: newUserId,
           providerId: 'credential',
@@ -400,7 +504,7 @@ export async function importClassRoster(
           updatedAt: now,
         });
 
-        await tx.insert(classEnrollments).values({
+        newEnrollmentsToInsert.push({
           id: randomUUID(),
           classId: classRow.id,
           userId: newUserId,
@@ -419,6 +523,22 @@ export async function importClassRoster(
           tempPassword: prepared.tempPassword,
           outcome: 'created',
         });
+      }
+
+      if (newUsersToInsert.length > 0) {
+        await tx.insert(user).values(newUsersToInsert);
+      }
+      if (newAccountsToInsert.length > 0) {
+        await tx.insert(account).values(newAccountsToInsert);
+      }
+      if (newEnrollmentsToInsert.length > 0) {
+        await tx.insert(classEnrollments).values(newEnrollmentsToInsert);
+      }
+      for (const updateItem of enrollmentsToUpdate) {
+        await tx
+          .update(classEnrollments)
+          .set(updateItem.set)
+          .where(eq(classEnrollments.id, updateItem.id));
       }
 
       return {
@@ -446,8 +566,15 @@ export async function importClassRoster(
     }
 
     const pgDetails = extractPgError(error);
-    if (pgDetails.code === '23505') {
+    if (
+      pgDetails.code === '23505' ||
+      pgDetails.code === '40P01' ||
+      pgDetails.code === '40001'
+    ) {
       return { ok: false, status: 409, code: 'CONFLICT' };
+    }
+    if (pgDetails.code === '23503') {
+      return { ok: false, status: 404, code: 'CLASS_NOT_FOUND' };
     }
 
     console.error('[roster-import] Failed to import class roster:', error);

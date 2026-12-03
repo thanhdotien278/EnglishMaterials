@@ -42,6 +42,20 @@ export async function POST(
     throw error;
   }
 
+  const contentLengthRaw = request.headers.get('content-length');
+  if (contentLengthRaw !== null) {
+    const contentLength = Number(contentLengthRaw);
+    if (
+      Number.isFinite(contentLength) &&
+      contentLength > MAX_ROSTER_CSV_BYTES * 2
+    ) {
+      return NextResponse.json(
+        { error: 'CSV_TOO_LARGE' },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();

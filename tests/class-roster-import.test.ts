@@ -7,6 +7,7 @@ import {
   user,
 } from '@/db/schema';
 import type { AppSession } from '@/lib/auth';
+import * as classQueries from '@/lib/classes/queries';
 import {
   buildCredentialsCsvFilename,
   buildRosterTemplateCsv,
@@ -20,7 +21,6 @@ import {
   importClassRoster,
   type RosterImportDb,
 } from '@/lib/classes/roster-import';
-import * as classQueries from '@/lib/classes/queries';
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockGetDb = vi.fn();
@@ -107,6 +107,20 @@ function createFakeRosterDb(initial?: {
   };
 
   function flattenQueryChunks(expr: unknown): unknown[] {
+    if (Array.isArray(expr)) {
+      const flattened: unknown[] = [];
+      for (const item of expr) {
+        flattened.push(...flattenQueryChunks(item));
+      }
+      return flattened;
+    }
+    if (
+      typeof expr === 'string' ||
+      typeof expr === 'number' ||
+      typeof expr === 'boolean'
+    ) {
+      return [{ primitiveValue: expr }];
+    }
     if (!expr || typeof expr !== 'object') {
       return [];
     }
@@ -116,12 +130,20 @@ function createFakeRosterDb(initial?: {
     }
     const result: unknown[] = [];
     for (const chunk of chunks) {
-      if (
+      if (Array.isArray(chunk)) {
+        result.push(...flattenQueryChunks(chunk));
+      } else if (
         chunk &&
         typeof chunk === 'object' &&
         Array.isArray((chunk as { queryChunks?: unknown[] }).queryChunks)
       ) {
         result.push(...flattenQueryChunks(chunk));
+      } else if (
+        typeof chunk === 'string' ||
+        typeof chunk === 'number' ||
+        typeof chunk === 'boolean'
+      ) {
+        result.push({ primitiveValue: chunk });
       } else {
         result.push(chunk);
       }
@@ -138,7 +160,14 @@ function createFakeRosterDb(initial?: {
       const chunk = flat[i] as { name?: string };
       if (chunk?.name === targetColName) {
         for (let j = i + 1; j < flat.length; j += 1) {
-          const next = flat[j] as { value?: unknown; encoder?: unknown };
+          const next = flat[j] as {
+            value?: unknown;
+            encoder?: unknown;
+            primitiveValue?: unknown;
+          };
+          if (next && 'primitiveValue' in next) {
+            return next.primitiveValue;
+          }
           if (next && 'value' in next && next.encoder) {
             return next.value;
           }
@@ -166,7 +195,19 @@ function createFakeRosterDb(initial?: {
       if (chunk?.name === targetColName) {
         const collected: unknown[] = [];
         for (let j = i + 1; j < flat.length; j += 1) {
-          const next = flat[j] as { value?: unknown; encoder?: unknown };
+          const next = flat[j] as {
+            name?: string;
+            value?: unknown;
+            encoder?: unknown;
+            primitiveValue?: unknown;
+          };
+          if (next && typeof next.name === 'string') {
+            break;
+          }
+          if (next && 'primitiveValue' in next) {
+            collected.push(next.primitiveValue);
+            continue;
+          }
           if (next && 'value' in next && next.encoder) {
             if (Array.isArray(next.value)) {
               collected.push(...next.value);
@@ -192,34 +233,58 @@ function createFakeRosterDb(initial?: {
                 return txState.classes.filter((item) => item.id === id);
               }
               if (table === user) {
-                const usernameVal = extractConditionValue(whereExpr, 'username');
-                if (typeof usernameVal === 'string') {
-                  return txState.users.filter(
-                    (item) => item.username === usernameVal,
-                  );
-                }
-                const emailVal = extractConditionValue(whereExpr, 'email');
-                if (typeof emailVal === 'string') {
-                  return txState.users.filter((item) => item.email === emailVal);
-                }
-                const usernameList = extractInArrayValues(whereExpr, 'username');
+                const usernameList = extractInArrayValues(
+                  whereExpr,
+                  'username',
+                );
                 if (usernameList) {
+                  const normalized = new Set(
+                    usernameList.map((v) => String(v).toLowerCase()),
+                  );
                   return txState.users.filter(
                     (item) =>
                       item.username !== null &&
-                      usernameList.includes(item.username),
+                      normalized.has(item.username.toLowerCase()),
                   );
                 }
                 const emailList = extractInArrayValues(whereExpr, 'email');
                 if (emailList) {
+                  const normalized = new Set(
+                    emailList.map((v) => String(v).toLowerCase()),
+                  );
                   return txState.users.filter((item) =>
-                    emailList.includes(item.email),
+                    normalized.has(item.email.toLowerCase()),
+                  );
+                }
+                const usernameVal = extractConditionValue(
+                  whereExpr,
+                  'username',
+                );
+                if (typeof usernameVal === 'string') {
+                  return txState.users.filter(
+                    (item) =>
+                      item.username?.toLowerCase() === usernameVal.toLowerCase(),
+                  );
+                }
+                const emailVal = extractConditionValue(whereExpr, 'email');
+                if (typeof emailVal === 'string') {
+                  return txState.users.filter(
+                    (item) =>
+                      item.email.toLowerCase() === emailVal.toLowerCase(),
                   );
                 }
                 return [];
               }
               if (table === classEnrollments) {
                 const classId = extractConditionValue(whereExpr, 'class_id');
+                const userIdList = extractInArrayValues(whereExpr, 'user_id');
+                if (userIdList) {
+                  return txState.enrollments.filter(
+                    (item) =>
+                      item.classId === classId &&
+                      userIdList.includes(item.userId),
+                  );
+                }
                 const userId = extractConditionValue(whereExpr, 'user_id');
                 return txState.enrollments.filter(
                   (item) => item.classId === classId && item.userId === userId,
@@ -240,36 +305,46 @@ function createFakeRosterDb(initial?: {
         }),
       }),
       insert: (table: unknown) => ({
-        values: async (values: Record<string, unknown>) => {
-          if (table === user) {
-            const duplicateUsername = txState.users.some(
-              (item) => item.username && item.username === values.username,
-            );
-            const duplicateEmail = txState.users.some(
-              (item) => item.email === values.email,
-            );
-            if (duplicateUsername || duplicateEmail) {
-              throw { code: '23505', constraint: 'user_unique' };
+        values: async (
+          values: Record<string, unknown> | Array<Record<string, unknown>>,
+        ) => {
+          const rowsToInsert = Array.isArray(values) ? values : [values];
+          for (const row of rowsToInsert) {
+            if (table === user) {
+              const duplicateUsername = txState.users.some(
+                (item) =>
+                  item.username &&
+                  typeof row.username === 'string' &&
+                  item.username.toLowerCase() === row.username.toLowerCase(),
+              );
+              const duplicateEmail = txState.users.some(
+                (item) =>
+                  typeof row.email === 'string' &&
+                  item.email.toLowerCase() === row.email.toLowerCase(),
+              );
+              if (duplicateUsername || duplicateEmail) {
+                throw { code: '23505', constraint: 'user_unique' };
+              }
+              txState.users.push(row as unknown as StoredUser);
+              continue;
             }
-            txState.users.push(values as unknown as StoredUser);
-            return;
-          }
-          if (table === account) {
-            txState.accounts.push(values as unknown as StoredAccount);
-            return;
-          }
-          if (table === classEnrollments) {
-            const dup = txState.enrollments.some(
-              (item) =>
-                item.classId === values.classId && item.userId === values.userId,
-            );
-            if (dup) {
-              throw {
-                code: '23505',
-                constraint: 'class_enrollments_class_user_uidx',
-              };
+            if (table === account) {
+              txState.accounts.push(row as unknown as StoredAccount);
+              continue;
             }
-            txState.enrollments.push(values as unknown as StoredEnrollment);
+            if (table === classEnrollments) {
+              const dup = txState.enrollments.some(
+                (item) =>
+                  item.classId === row.classId && item.userId === row.userId,
+              );
+              if (dup) {
+                throw {
+                  code: '23505',
+                  constraint: 'class_enrollments_class_user_uidx',
+                };
+              }
+              txState.enrollments.push(row as unknown as StoredEnrollment);
+            }
           }
         },
       }),
@@ -346,10 +421,10 @@ describe('Roster CSV parser, validator, and exporter', () => {
     ]);
   });
 
-  it('supports Excel semicolon delimiter and Vietnamese header aliases', () => {
+  it('supports Excel semicolon delimiter with leading blank lines, Vietnamese aliases, and ignores prototype header names', () => {
     const csv =
-      'Họ và tên;Mã HV;Tên đăng nhập;Email\n' +
-      'Phạm Quốc Bảo;hv09;ck1_51_hv09;bao@example.com\n';
+      '\r\n  \r\nHọ và tên;Mã HV;Tên đăng nhập;Email;constructor\n' +
+      'Phạm Quốc Bảo;hv09;ck1_51_hv09;bao@example.com;ignored\n';
 
     const result = parseRosterCsv(csv);
     expect(result.ok).toBe(true);
@@ -362,8 +437,12 @@ describe('Roster CSV parser, validator, and exporter', () => {
     });
   });
 
-  it('rejects empty, malformed, missing-column, duplicate-header, header-only, and oversized CSVs', () => {
+  it('rejects empty, invalid-UTF8 encoding, malformed, missing-column, duplicate-header, header-only, and oversized CSVs', () => {
     expect(parseRosterCsv('   ').headerError).toBe('EMPTY_CSV');
+    expect(
+      parseRosterCsv('full_name,student_code,username\nNguy\uFFFDn An,HV01,u1')
+        .headerError,
+    ).toBe('ENCODING_ERROR');
     expect(
       parseRosterCsv('full_name,student_code,username\n"Unclosed,HV01,u1')
         .headerError,
@@ -393,19 +472,21 @@ describe('Roster CSV parser, validator, and exporter', () => {
     expect(parseRosterCsv(tooManyLines).headerError).toBe('TOO_MANY_ROWS');
   });
 
-  it('flags per-row validation errors including missing fields, invalid formats, and duplicate usernames/emails', () => {
+  it('flags per-row validation errors including missing fields, column shifts, control chars, duplicate student_code/username/email, and reserved email domain', () => {
     const csv = [
       'full_name,student_code,username,email',
       ',HV01,valid_user1,a@example.com',
       'Nguyễn Văn A,,ab,not-an-email',
-      'Trần Thị B,HV02,VALID_USER1,A@EXAMPLE.COM',
-      'Lê Hoàng C,HV 03,valid_user3,c@example.com',
+      'Trần Thị B,hv01,VALID_USER1,A@EXAMPLE.COM',
+      'Lê Hoàng C,HV 03,valid_user3,u3@roster.englishmaterials.local',
+      'Nguyễn,Văn D,HV04,valid_user4,d@example.com',
+      '"Phạm\nThị E",HV05,valid_user5,',
     ].join('\n');
 
     const result = parseRosterCsv(csv);
     expect(result.ok).toBe(false);
     expect(result.validCount).toBe(0);
-    expect(result.invalidCount).toBe(4);
+    expect(result.invalidCount).toBe(6);
     expect(result.rows[0].errors).toEqual(['MISSING_FULL_NAME']);
     expect(result.rows[1].errors).toEqual([
       'MISSING_STUDENT_CODE',
@@ -413,13 +494,19 @@ describe('Roster CSV parser, validator, and exporter', () => {
       'INVALID_EMAIL',
     ]);
     expect(result.rows[2].errors).toEqual([
+      'DUPLICATE_STUDENT_CODE',
       'DUPLICATE_USERNAME',
       'DUPLICATE_EMAIL',
     ]);
-    expect(result.rows[3].errors).toEqual(['INVALID_STUDENT_CODE']);
+    expect(result.rows[3].errors).toEqual([
+      'INVALID_STUDENT_CODE',
+      'INVALID_EMAIL',
+    ]);
+    expect(result.rows[4].errors).toContain('COLUMN_COUNT_MISMATCH');
+    expect(result.rows[5].errors).toEqual(['INVALID_FULL_NAME']);
   });
 
-  it('generates UTF-8 BOM credentials CSV with Vietnamese support, formula neutralization, and template CSV', () => {
+  it('generates UTF-8 BOM credentials CSV with Vietnamese support, whitespace+formula neutralization, and template CSV', () => {
     const csv = generateCredentialsCsv([
       {
         rowNumber: 2,
@@ -432,7 +519,7 @@ describe('Roster CSV parser, validator, and exporter', () => {
       },
       {
         rowNumber: 3,
-        fullName: 'Trần Bình',
+        fullName: ' \t=1+1',
         studentCode: 'HV02',
         username: 'ck1_51_hv02',
         email: 'binh@example.com',
@@ -445,7 +532,7 @@ describe('Roster CSV parser, validator, and exporter', () => {
     const lines = csv.slice(1).split('\r\n');
     expect(lines[0]).toBe('full_name,student_code,username,temp_password');
     expect(lines[1]).toBe('"\'=Nguyễn, ""An""",HV01,ck1_51_hv01,Abc23456XyZ9');
-    expect(lines[2]).toBe('Trần Bình,HV02,ck1_51_hv02,');
+    expect(lines[2]).toBe("'\t=1+1".length > 0 ? "' \t=1+1,HV02,ck1_51_hv02," : '');
 
     const filename = buildCredentialsCsvFilename(
       'CK1-51',
@@ -458,7 +545,10 @@ describe('Roster CSV parser, validator, and exporter', () => {
     expect(parseRosterCsv(template).ok).toBe(true);
   });
 
-  it('generates temporary passwords compatible with Better Auth scrypt hashPassword/verifyPassword', async () => {
+  it('generates temporary passwords safely even on NaN/Infinity lengths and matches Better Auth scrypt verification', async () => {
+    expect(generateTemporaryPassword(Number.NaN)).toHaveLength(12);
+    expect(generateTemporaryPassword(Number.POSITIVE_INFINITY)).toHaveLength(12);
+
     const pw = generateTemporaryPassword(12);
     expect(pw).toHaveLength(12);
     expect(pw).toMatch(/^[A-Za-z0-9]+$/);
@@ -471,15 +561,15 @@ describe('Roster CSV parser, validator, and exporter', () => {
 });
 
 describe('importClassRoster transactional service', () => {
-  it('creates Better Auth users with hashed passwords + mustChangePassword, links existing students, and is idempotent on re-run', async () => {
+  it('creates Better Auth users with hashed passwords, skips hashing for existing users, updates studentCodeInClass, and is idempotent', async () => {
     const existingStudent: StoredUser = {
       id: 'stu-existing',
       name: 'Học viên Cũ',
-      email: 'existing@example.com',
+      email: 'Existing@Example.com',
       emailVerified: true,
       image: null,
-      username: 'existing_stu',
-      displayUsername: 'existing_stu',
+      username: 'Existing_Stu',
+      displayUsername: 'Existing_Stu',
       role: 'student',
       studentCode: 'OLD01',
       preferredLang: 'vi',
@@ -495,10 +585,18 @@ describe('importClassRoster transactional service', () => {
       username: 'dropped_stu',
       displayUsername: 'dropped_stu',
     };
+    const googleOnlyStudent: StoredUser = {
+      ...existingStudent,
+      id: 'stu-google',
+      name: 'Google Student',
+      email: 'google.stu@example.com',
+      username: null,
+      displayUsername: null,
+    };
 
     const { db, state } = createFakeRosterDb({
       classes: [{ id: 'class-1', code: 'CK1-51', name: 'CK1 K51' }],
-      users: [existingStudent, droppedStudent],
+      users: [existingStudent, droppedStudent, googleOnlyStudent],
       accounts: [
         {
           id: 'acc-existing',
@@ -528,15 +626,19 @@ describe('importClassRoster transactional service', () => {
         'Nguyễn Thị Hoa,HV01,CK1_51_Hoa,',
         'Học viên Cũ,HV02,existing_stu,existing@example.com',
         'Học viên Quay lại,HV03,dropped_stu,',
+        'Google Student,HV04,unused_csv_username,google.stu@example.com',
       ].join('\n'),
     );
     expect(parsed.ok).toBe(true);
 
     let seq = 0;
+    const generatePasswordSpy = vi.fn(() => `TempPass${++seq}9`);
+    const hashPasswordSpy = vi.fn(async (pw: string) => `hashed:${pw}`);
+
     const firstRun = await importClassRoster('class-1', parsed.validRows, {
       db,
-      generatePasswordFn: () => `TempPass${++seq}9`,
-      hashPasswordFn: async (pw) => `hashed:${pw}`,
+      generatePasswordFn: generatePasswordSpy,
+      hashPasswordFn: hashPasswordSpy,
       now: new Date('2026-12-03T12:00:00Z'),
     });
 
@@ -545,8 +647,12 @@ describe('importClassRoster transactional service', () => {
       throw new Error('Expected firstRun to succeed');
     }
 
+    // Pre-check skipped existing/dropped/google users -> only 1 password generated & hashed
+    expect(generatePasswordSpy).toHaveBeenCalledTimes(1);
+    expect(hashPasswordSpy).toHaveBeenCalledTimes(1);
+
     expect(firstRun.data.createdCount).toBe(1);
-    expect(firstRun.data.linkedCount).toBe(2);
+    expect(firstRun.data.linkedCount).toBe(3);
     expect(firstRun.data.alreadyEnrolledCount).toBe(0);
     expect(firstRun.data.credentials).toEqual([
       {
@@ -562,7 +668,7 @@ describe('importClassRoster transactional service', () => {
         rowNumber: 3,
         fullName: 'Học viên Cũ',
         studentCode: 'HV02',
-        username: 'existing_stu',
+        username: 'Existing_Stu',
         email: 'existing@example.com',
         tempPassword: null,
         outcome: 'linked',
@@ -576,7 +682,23 @@ describe('importClassRoster transactional service', () => {
         tempPassword: null,
         outcome: 'linked',
       },
+      {
+        rowNumber: 5,
+        fullName: 'Google Student',
+        studentCode: 'HV04',
+        username: '',
+        email: 'google.stu@example.com',
+        tempPassword: null,
+        outcome: 'linked',
+      },
     ]);
+
+    expect(
+      state.enrollments.find((e) => e.id === 'enr-dropped'),
+    ).toMatchObject({
+      status: 'active',
+      studentCodeInClass: 'HV03',
+    });
 
     const createdUser = state.users.find((u) => u.username === 'ck1_51_hoa');
     expect(createdUser).toMatchObject({
@@ -588,42 +710,90 @@ describe('importClassRoster transactional service', () => {
       studentCode: 'HV01',
       mustChangePassword: true,
     });
-    const createdAccount = state.accounts.find(
-      (a) => a.userId === createdUser?.id,
-    );
-    expect(createdAccount).toMatchObject({
-      accountId: createdUser?.id,
-      providerId: 'credential',
-      password: 'hashed:TempPass19',
-    });
-
-    // Existing account password was NOT modified
     expect(
       state.accounts.find((a) => a.userId === 'stu-existing')?.password,
     ).toBe('original-hash-untouched');
 
-    // Re-running with the same CSV is idempotent (0 new users, 0 duplicate enrollments, no temp passwords)
-    const secondRun = await importClassRoster('class-1', parsed.validRows, {
-      db,
-      generatePasswordFn: () => 'ShouldNotBeUsed1',
-      hashPasswordFn: async (pw) => `hashed:${pw}`,
-    });
+    // Re-running with updated studentCode for active enrollment updates studentCodeInClass and hashes 0 passwords
+    generatePasswordSpy.mockClear();
+    hashPasswordSpy.mockClear();
+    const updatedCodeCsv = parseRosterCsv(
+      [
+        'full_name,student_code,username,email',
+        'Nguyễn Thị Hoa,HV01-NEW,CK1_51_Hoa,',
+        'Học viên Cũ,HV02,existing_stu,existing@example.com',
+        'Học viên Quay lại,HV03,dropped_stu,',
+      ].join('\n'),
+    );
+    const secondRun = await importClassRoster(
+      'class-1',
+      updatedCodeCsv.validRows,
+      {
+        db,
+        generatePasswordFn: generatePasswordSpy,
+        hashPasswordFn: hashPasswordSpy,
+      },
+    );
 
     expect(secondRun.ok).toBe(true);
     if (!secondRun.ok) {
       throw new Error('Expected secondRun to succeed');
     }
+    expect(generatePasswordSpy).toHaveBeenCalledTimes(0);
+    expect(hashPasswordSpy).toHaveBeenCalledTimes(0);
     expect(secondRun.data.createdCount).toBe(0);
     expect(secondRun.data.linkedCount).toBe(0);
     expect(secondRun.data.alreadyEnrolledCount).toBe(3);
     expect(
       secondRun.data.credentials.every((entry) => entry.tempPassword === null),
     ).toBe(true);
-    expect(state.users).toHaveLength(3);
-    expect(state.enrollments).toHaveLength(3);
+    expect(
+      state.enrollments.find((e) => e.userId === createdUser?.id)
+        ?.studentCodeInClass,
+    ).toBe('HV01-NEW');
+    expect(state.users).toHaveLength(4);
+    expect(state.enrollments).toHaveLength(4);
   });
 
-  it('rolls back the entire transaction on USER_ROLE_CONFLICT or EMAIL_USERNAME_MISMATCH', async () => {
+  it('handles placeholder email collisions with random hex suffix', async () => {
+    const { db, state } = createFakeRosterDb({
+      classes: [{ id: 'class-1', code: 'CK1-51', name: 'CK1 K51' }],
+      users: [
+        {
+          id: 'stu-collision',
+          name: 'Other User',
+          email: 'ck1_51_hv01@roster.englishmaterials.local',
+          emailVerified: false,
+          image: null,
+          username: 'other_username',
+          displayUsername: 'other_username',
+          role: 'student',
+          studentCode: 'HV99',
+          preferredLang: 'vi',
+          mustChangePassword: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+
+    const parsed = parseRosterCsv(
+      'full_name,student_code,username\nNguyễn An,HV01,ck1_51_hv01',
+    );
+    const result = await importClassRoster('class-1', parsed.validRows, {
+      db,
+      generatePasswordFn: () => 'TempPass1234',
+      hashPasswordFn: async (pw) => `hashed:${pw}`,
+    });
+
+    expect(result.ok).toBe(true);
+    const created = state.users.find((u) => u.username === 'ck1_51_hv01');
+    expect(created?.email).toMatch(
+      /^ck1_51_hv01\.[0-9a-f]{6}@roster\.englishmaterials\.local$/,
+    );
+  });
+
+  it('rolls back on USER_ROLE_CONFLICT and bidirectional EMAIL_USERNAME_MISMATCH', async () => {
     const { db, state } = createFakeRosterDb({
       classes: [{ id: 'class-1', code: 'CK1-51', name: 'CK1 K51' }],
       users: [
@@ -667,39 +837,56 @@ describe('importClassRoster transactional service', () => {
         'Teacher Conflict,HV02,teacher_one,',
       ].join('\n'),
     );
-    const conflictResult = await importClassRoster(
-      'class-1',
-      roleConflictCsv.validRows,
-      {
+    await expect(
+      importClassRoster('class-1', roleConflictCsv.validRows, {
         db,
         hashPasswordFn: async (pw) => `hashed:${pw}`,
-      },
-    );
-
-    expect(conflictResult).toEqual({
+      }),
+    ).resolves.toEqual({
       ok: false,
       status: 409,
       code: 'USER_ROLE_CONFLICT',
       rowNumber: 3,
       username: 'teacher_one',
     });
-    // Rolled back: new_stu_1 must not persist
     expect(state.users).toHaveLength(2);
     expect(state.enrollments).toHaveLength(0);
 
-    const mismatchCsv = parseRosterCsv(
+    // One-way mismatch 1: new username paired with email belonging to stu_two
+    const oneWayEmailMatch = parseRosterCsv(
       'full_name,student_code,username,email\nMismatch,HV03,fresh_user,two@example.com',
     );
-    expect(mismatchCsv.ok).toBe(true);
-    const mismatchCsv2 = parseRosterCsv(
-      [
-        'full_name,student_code,username,email',
-        'Two,HV02,stu_two,different@example.com',
-      ].join('\n'),
-    );
-    expect(mismatchCsv2.ok).toBe(true);
+    await expect(
+      importClassRoster('class-1', oneWayEmailMatch.validRows, {
+        db,
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 409,
+      code: 'EMAIL_USERNAME_MISMATCH',
+      rowNumber: 2,
+      username: 'fresh_user',
+    });
 
-    // Add a second user so username points to stu-2 and email points to stu-3
+    // One-way mismatch 2: existing username stu_two paired with non-placeholder different email
+    const oneWayUsernameMatch = parseRosterCsv(
+      'full_name,student_code,username,email\nTwo,HV02,stu_two,different@example.com',
+    );
+    await expect(
+      importClassRoster('class-1', oneWayUsernameMatch.validRows, {
+        db,
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 409,
+      code: 'EMAIL_USERNAME_MISMATCH',
+      rowNumber: 2,
+      username: 'stu_two',
+    });
+
+    // Two-way mismatch: username points to stu-2 and email points to stu-3
     state.users.push({
       id: 'stu-3',
       name: 'Student Three',
@@ -718,15 +905,12 @@ describe('importClassRoster transactional service', () => {
     const crossCsv = parseRosterCsv(
       'full_name,student_code,username,email\nCross,HV02,stu_two,three@example.com',
     );
-    const mismatchResult = await importClassRoster(
-      'class-1',
-      crossCsv.validRows,
-      {
+    await expect(
+      importClassRoster('class-1', crossCsv.validRows, {
         db,
         hashPasswordFn: async (pw) => `hashed:${pw}`,
-      },
-    );
-    expect(mismatchResult).toEqual({
+      }),
+    ).resolves.toEqual({
       ok: false,
       status: 409,
       code: 'EMAIL_USERNAME_MISMATCH',
@@ -735,11 +919,13 @@ describe('importClassRoster transactional service', () => {
     });
   });
 
-  it('returns 404 for missing class and 503 when database is unavailable', async () => {
+  it('maps Postgres 23505/40P01/23503/unexpected transaction errors and missing class/DB accurately', async () => {
     const parsed = parseRosterCsv(
       'full_name,student_code,username\nAn,HV01,stu_an',
     );
-    const { db } = createFakeRosterDb({ classes: [] });
+    const { db } = createFakeRosterDb({
+      classes: [{ id: 'class-1', code: 'CK1-51', name: 'CK1 K51' }],
+    });
 
     await expect(
       importClassRoster('missing-class', parsed.validRows, { db }),
@@ -756,6 +942,44 @@ describe('importClassRoster transactional service', () => {
       status: 503,
       code: 'DATABASE_UNAVAILABLE',
     });
+
+    const makeThrowingDb = (thrownError: unknown): RosterImportDb =>
+      ({
+        select: db.select,
+        transaction: async () => {
+          throw thrownError;
+        },
+      }) as unknown as RosterImportDb;
+
+    await expect(
+      importClassRoster('class-1', parsed.validRows, {
+        db: makeThrowingDb({ code: '23505', constraint: 'user_unique' }),
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({ ok: false, status: 409, code: 'CONFLICT' });
+
+    await expect(
+      importClassRoster('class-1', parsed.validRows, {
+        db: makeThrowingDb({ code: '40P01' }),
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({ ok: false, status: 409, code: 'CONFLICT' });
+
+    await expect(
+      importClassRoster('class-1', parsed.validRows, {
+        db: makeThrowingDb({ code: '23503' }),
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({ ok: false, status: 404, code: 'CLASS_NOT_FOUND' });
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(
+      importClassRoster('class-1', parsed.validRows, {
+        db: makeThrowingDb(new Error('Connection lost')),
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({ ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' });
+    errorSpy.mockRestore();
   });
 });
 
@@ -766,29 +990,25 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     mockGetDb.mockReset();
   });
 
-  it('enforces origin check, 401 guest, 403 student/unassigned teacher, 400 validation, and 200 for assigned teacher & admin', async () => {
+  it('enforces origin check, 401/403 RBAC, 400 validation & Content-Length limit, 409/503 error mapping, and 200 idempotent success', async () => {
     const { POST } = await import(
       '@/app/api/teacher/classes/[classId]/roster-import/route'
     );
 
-    const badOriginReq = new Request(
-      'http://localhost/api/teacher/classes/class-1/roster-import',
-      {
+    const badOriginRes = await POST(
+      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
         method: 'POST',
         headers: {
           origin: 'https://evil.example',
           'content-type': 'application/json',
         },
         body: JSON.stringify({ csvText: '' }),
-      },
+      }),
+      { params: Promise.resolve({ classId: 'class-1' }) },
     );
-    const badOriginRes = await POST(badOriginReq, {
-      params: Promise.resolve({ classId: 'class-1' }),
-    });
     expect(badOriginRes.status).toBe(403);
     expect(await badOriginRes.json()).toEqual({ error: 'FORBIDDEN_ORIGIN' });
 
-    // Guest -> 401
     mockGetServerSession.mockResolvedValueOnce(null);
     const guestRes = await POST(
       new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
@@ -800,7 +1020,6 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     );
     expect(guestRes.status).toBe(401);
 
-    // Student -> 403
     mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
     const studentRes = await POST(
       new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
@@ -812,7 +1031,6 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     );
     expect(studentRes.status).toBe(403);
 
-    // Unassigned teacher -> 403
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-2'));
     vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
       false,
@@ -827,7 +1045,42 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     );
     expect(unassignedRes.status).toBe(403);
 
-    // Assigned teacher with invalid CSV -> 400
+    // Content-Length pre-check rejects before parsing JSON body
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
+      true,
+    );
+    const contentLengthRes = await POST(
+      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(MAX_ROSTER_CSV_BYTES * 3),
+        },
+        body: 'not-even-read',
+      }),
+      { params: Promise.resolve({ classId: 'class-1' }) },
+    );
+    expect(contentLengthRes.status).toBe(400);
+    expect(await contentLengthRes.json()).toEqual({ error: 'CSV_TOO_LARGE' });
+
+    // Invalid JSON -> 400 INVALID_JSON
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
+      true,
+    );
+    const invalidJsonRes = await POST(
+      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{invalid-json',
+      }),
+      { params: Promise.resolve({ classId: 'class-1' }) },
+    );
+    expect(invalidJsonRes.status).toBe(400);
+    expect(await invalidJsonRes.json()).toEqual({ error: 'INVALID_JSON' });
+
+    // Missing columns -> 400 MISSING_COLUMNS
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
       true,
@@ -846,7 +1099,7 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
       missingColumns: ['student_code', 'username'],
     });
 
-    // Assigned teacher with oversized CSV -> 400 CSV_TOO_LARGE
+    // Oversized CSV string -> 400 CSV_TOO_LARGE
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
       true,
@@ -862,16 +1115,75 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     expect(oversizedRes.status).toBe(400);
     expect(await oversizedRes.json()).toEqual({ error: 'CSV_TOO_LARGE' });
 
-    // Assigned teacher with valid CSV -> 200 + Cache-Control: no-store
+    // Service error (!result.ok): 503 DATABASE_UNAVAILABLE when DB is null
+    mockGetDb.mockReturnValue(null);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
+      true,
+    );
+    const dbDownRes = await POST(
+      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          csvText: 'full_name,student_code,username\nNguyễn An,HV01,ck1_51_hv01',
+        }),
+      }),
+      { params: Promise.resolve({ classId: 'class-1' }) },
+    );
+    expect(dbDownRes.status).toBe(503);
+    expect(dbDownRes.headers.get('cache-control')).toBe('no-store');
+    expect(await dbDownRes.json()).toEqual({ error: 'DATABASE_UNAVAILABLE' });
+
+    // Service error (!result.ok): 409 USER_ROLE_CONFLICT preserves rowNumber & username
     const { db } = createFakeRosterDb({
       classes: [{ id: 'class-1', code: 'CK1-51', name: 'CK1 K51' }],
+      users: [
+        {
+          id: 'teacher-1',
+          name: 'Teacher One',
+          email: 't1@example.com',
+          emailVerified: true,
+          image: null,
+          username: 'teacher_1',
+          displayUsername: 'teacher_1',
+          role: 'teacher',
+          studentCode: null,
+          preferredLang: 'vi',
+          mustChangePassword: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
     });
     mockGetDb.mockReturnValue(db);
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
     vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
       true,
     );
+    const conflictRes = await POST(
+      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          csvText: 'full_name,student_code,username\nTeacher,HV01,teacher_1',
+        }),
+      }),
+      { params: Promise.resolve({ classId: 'class-1' }) },
+    );
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.headers.get('cache-control')).toBe('no-store');
+    expect(await conflictRes.json()).toEqual({
+      error: 'USER_ROLE_CONFLICT',
+      rowNumber: 2,
+      username: 'teacher_1',
+    });
 
+    // Assigned teacher with valid CSV -> 200 + Cache-Control: no-store
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
+      true,
+    );
     const validRes = await POST(
       new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
         method: 'POST',

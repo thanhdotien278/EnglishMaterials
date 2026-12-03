@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -74,6 +75,8 @@ function mapHeaderErrorKey(
   switch (code) {
     case 'EMPTY_CSV':
       return 'classes.roster.headerError.EMPTY_CSV';
+    case 'ENCODING_ERROR':
+      return 'classes.roster.headerError.ENCODING_ERROR';
     case 'MALFORMED_CSV':
       return 'classes.roster.headerError.MALFORMED_CSV';
     case 'MISSING_COLUMNS':
@@ -99,6 +102,8 @@ function mapRowErrorKey(code: RosterRowErrorCode): MessageKey {
       return 'classes.roster.rowError.MISSING_STUDENT_CODE';
     case 'INVALID_STUDENT_CODE':
       return 'classes.roster.rowError.INVALID_STUDENT_CODE';
+    case 'DUPLICATE_STUDENT_CODE':
+      return 'classes.roster.rowError.DUPLICATE_STUDENT_CODE';
     case 'MISSING_USERNAME':
       return 'classes.roster.rowError.MISSING_USERNAME';
     case 'INVALID_USERNAME':
@@ -109,6 +114,8 @@ function mapRowErrorKey(code: RosterRowErrorCode): MessageKey {
       return 'classes.roster.rowError.INVALID_EMAIL';
     case 'DUPLICATE_EMAIL':
       return 'classes.roster.rowError.DUPLICATE_EMAIL';
+    case 'COLUMN_COUNT_MISMATCH':
+      return 'classes.roster.rowError.COLUMN_COUNT_MISMATCH';
   }
 }
 
@@ -116,6 +123,9 @@ function mapApiErrorKey(
   status: number,
   code?: string | null,
 ): MessageKey {
+  if (status === 401 || code === 'UNAUTHORIZED') {
+    return 'classes.roster.apiError.UNAUTHORIZED';
+  }
   if (status === 403 || code === 'FORBIDDEN' || code === 'FORBIDDEN_ORIGIN') {
     return 'classes.roster.apiError.FORBIDDEN';
   }
@@ -144,6 +154,9 @@ export function ClassRosterImportDialog({
 }: ClassRosterImportDialogProps) {
   const { t } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const readSeqRef = useRef(0);
+  const submittingRef = useRef(false);
 
   const [fileName, setFileName] = useState<string | null>(null);
   const [csvText, setCsvText] = useState<string>('');
@@ -157,30 +170,70 @@ export function ClassRosterImportDialog({
   const [apiError, setApiError] = useState<string | null>(null);
   const [importResult, setImportResult] =
     useState<RosterImportSummary | null>(null);
+  const [hasDownloadedCredentials, setHasDownloadedCredentials] =
+    useState(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<
+    'close' | 'reset' | null
+  >(null);
 
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !submitting) {
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [onClose, submitting]);
-
-  function resetSelection() {
+  const resetSelection = useCallback(() => {
+    readSeqRef.current += 1;
     setFileName(null);
     setCsvText('');
     setParseResult(null);
     setClientHeaderError(null);
     setApiError(null);
     setImportResult(null);
+    setHasDownloadedCredentials(false);
+    setPendingDiscardAction(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  }
+  }, []);
+
+  const hasUndownloadedCredentials = Boolean(
+    importResult &&
+      importResult.createdCount > 0 &&
+      !hasDownloadedCredentials,
+  );
+
+  const requestClose = useCallback(() => {
+    if (submittingRef.current || submitting) {
+      return;
+    }
+    if (hasUndownloadedCredentials) {
+      setPendingDiscardAction('close');
+      return;
+    }
+    onClose();
+  }, [hasUndownloadedCredentials, onClose, submitting]);
+
+  const requestReset = useCallback(() => {
+    if (submittingRef.current || submitting) {
+      return;
+    }
+    if (hasUndownloadedCredentials) {
+      setPendingDiscardAction('reset');
+      return;
+    }
+    resetSelection();
+  }, [hasUndownloadedCredentials, resetSelection, submitting]);
+
+  useEffect(() => {
+    headingRef.current?.focus?.();
+  }, []);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !submittingRef.current && !submitting) {
+        requestClose();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [requestClose, submitting]);
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -188,23 +241,32 @@ export function ClassRosterImportDialog({
       return;
     }
 
+    const seq = ++readSeqRef.current;
     setApiError(null);
     setImportResult(null);
+    setHasDownloadedCredentials(false);
+    setPendingDiscardAction(null);
     setFileName(file.name);
+    setCsvText('');
+    setParseResult(null);
 
     if (file.size > MAX_ROSTER_CSV_BYTES) {
       setClientHeaderError('CSV_TOO_LARGE');
-      setCsvText('');
-      setParseResult(null);
       return;
     }
 
     setClientHeaderError(null);
     try {
       const content = await readFileAsUtf8Text(file);
+      if (seq !== readSeqRef.current) {
+        return;
+      }
       setCsvText(content);
       setParseResult(parseRosterCsv(content));
     } catch {
+      if (seq !== readSeqRef.current) {
+        return;
+      }
       setCsvText('');
       setParseResult({
         ok: false,
@@ -219,16 +281,22 @@ export function ClassRosterImportDialog({
   }
 
   async function handleConfirmImport() {
-    if (!parseResult?.ok || parseResult.validRows.length === 0 || submitting) {
+    if (
+      submittingRef.current ||
+      !parseResult?.ok ||
+      parseResult.validRows.length === 0 ||
+      submitting
+    ) {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setApiError(null);
 
     try {
       const response = await fetch(
-        `/api/teacher/classes/${classItem.id}/roster-import`,
+        `/api/teacher/classes/${encodeURIComponent(classItem.id)}/roster-import`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -254,10 +322,13 @@ export function ClassRosterImportDialog({
       }
 
       setImportResult(payload.import);
+      setHasDownloadedCredentials(false);
+      setPendingDiscardAction(null);
       onImported();
     } catch {
       setApiError(t('classes.roster.apiError.generic'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -273,6 +344,8 @@ export function ClassRosterImportDialog({
     const csvContent = generateCredentialsCsv(importResult.credentials);
     const filename = buildCredentialsCsvFilename(importResult.classCode);
     triggerCsvDownload(filename, csvContent);
+    setHasDownloadedCredentials(true);
+    setPendingDiscardAction(null);
   }
 
   const headerErrorMessage = clientHeaderError
@@ -284,6 +357,10 @@ export function ClassRosterImportDialog({
             : ''
         }`
       : null;
+
+  const showResetButton = Boolean(
+    parseResult || clientHeaderError || fileName,
+  );
 
   return (
     <div
@@ -309,8 +386,10 @@ export function ClassRosterImportDialog({
               </span>
             </div>
             <h2
+              ref={headingRef}
+              tabIndex={-1}
               id="roster-import-dialog-title"
-              className="text-lg font-bold text-foreground"
+              className="text-lg font-bold text-foreground focus:outline-none"
             >
               {t('classes.roster.dialogTitle')}
             </h2>
@@ -323,7 +402,7 @@ export function ClassRosterImportDialog({
             variant="ghost"
             size="sm"
             disabled={submitting}
-            onClick={onClose}
+            onClick={requestClose}
             aria-label={t('classes.roster.closeAria')}
             data-testid="roster-import-close"
           >
@@ -354,6 +433,9 @@ export function ClassRosterImportDialog({
                     type="file"
                     accept=".csv,text/csv"
                     disabled={submitting}
+                    onClick={(event) => {
+                      event.currentTarget.value = '';
+                    }}
                     onChange={handleFileChange}
                     data-testid="roster-csv-file-input"
                     className="mt-2 block w-full text-xs text-foreground file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-border file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground hover:file:bg-surface-subtle"
@@ -463,9 +545,7 @@ export function ClassRosterImportDialog({
                           <tr
                             key={`${row.rowNumber}-${row.username || row.studentCode}`}
                             data-testid={`roster-preview-row-${row.rowNumber}`}
-                            className={
-                              row.valid ? '' : 'bg-destructive-bg/40'
-                            }
+                            className={row.valid ? '' : 'bg-destructive-bg/40'}
                           >
                             <td className="px-3 py-2 font-mono text-muted-foreground">
                               {row.rowNumber}
@@ -544,13 +624,63 @@ export function ClassRosterImportDialog({
                 </Button>
               </div>
 
-              <div className="flex items-start gap-2.5 rounded-xl border border-accent-gold/30 bg-accent-gold-bg/40 p-3.5 text-xs text-foreground">
-                <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-accent-gold-text"
-                  aria-hidden="true"
-                />
-                <span>{t('classes.roster.oneTimeWarning')}</span>
-              </div>
+              {importResult.createdCount > 0 && (
+                <div
+                  data-testid="roster-onetime-warning"
+                  className="flex items-start gap-2.5 rounded-xl border border-accent-gold/30 bg-accent-gold-bg/40 p-3.5 text-xs text-foreground"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-accent-gold-text"
+                    aria-hidden="true"
+                  />
+                  <span>{t('classes.roster.oneTimeWarning')}</span>
+                </div>
+              )}
+
+              {pendingDiscardAction && (
+                <div
+                  role="alertdialog"
+                  aria-label={t('classes.roster.closeConfirmWarning')}
+                  data-testid="roster-discard-confirm"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive-border bg-destructive-bg p-3.5 text-xs text-destructive-text"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium">
+                      {t('classes.roster.closeConfirmWarning')}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPendingDiscardAction(null)}
+                      data-testid="roster-discard-stay"
+                    >
+                      {t('classes.roster.closeConfirmStay')}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => {
+                        if (pendingDiscardAction === 'reset') {
+                          resetSelection();
+                        } else {
+                          onClose();
+                        }
+                      }}
+                      data-testid="roster-discard-proceed"
+                    >
+                      {t('classes.roster.closeConfirmProceed')}
+                    </Button>
+                  </div>
+                </div>
+              )}
 
               <div className="overflow-x-auto rounded-xl border border-border">
                 <table
@@ -578,7 +708,7 @@ export function ClassRosterImportDialog({
                   </thead>
                   <tbody className="divide-y divide-border">
                     {importResult.credentials.map((entry) => (
-                      <tr key={`${entry.rowNumber}-${entry.username}`}>
+                      <tr key={`${entry.rowNumber}-${entry.username || entry.studentCode}`}>
                         <td className="px-3 py-2 font-medium text-foreground">
                           {entry.fullName}
                         </td>
@@ -586,7 +716,7 @@ export function ClassRosterImportDialog({
                           {entry.studentCode}
                         </td>
                         <td className="px-3 py-2 font-mono text-foreground">
-                          {entry.username}
+                          {entry.username || '—'}
                         </td>
                         <td className="px-3 py-2">
                           <Badge
@@ -617,13 +747,13 @@ export function ClassRosterImportDialog({
           {!importResult ? (
             <>
               <div>
-                {parseResult && (
+                {showResetButton && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
                     disabled={submitting}
-                    onClick={resetSelection}
+                    onClick={requestReset}
                     data-testid="roster-reset-button"
                   >
                     {t('classes.roster.resetButton')}
@@ -635,7 +765,7 @@ export function ClassRosterImportDialog({
                   type="button"
                   variant="outline"
                   disabled={submitting}
-                  onClick={onClose}
+                  onClick={requestClose}
                 >
                   {t('classes.cancelButton')}
                 </Button>
@@ -660,12 +790,16 @@ export function ClassRosterImportDialog({
               <Button
                 type="button"
                 variant="outline"
-                onClick={resetSelection}
+                onClick={requestReset}
                 data-testid="roster-import-another"
               >
                 {t('classes.roster.resetButton')}
               </Button>
-              <Button type="button" onClick={onClose}>
+              <Button
+                type="button"
+                onClick={requestClose}
+                data-testid="roster-import-done"
+              >
                 {t('classes.roster.closeButton')}
               </Button>
             </div>

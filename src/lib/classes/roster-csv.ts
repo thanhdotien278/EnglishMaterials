@@ -14,6 +14,7 @@ export type RosterColumn = RequiredRosterColumn | 'email';
 
 export type RosterHeaderErrorCode =
   | 'EMPTY_CSV'
+  | 'ENCODING_ERROR'
   | 'MALFORMED_CSV'
   | 'MISSING_COLUMNS'
   | 'DUPLICATE_HEADER'
@@ -25,11 +26,13 @@ export type RosterRowErrorCode =
   | 'INVALID_FULL_NAME'
   | 'MISSING_STUDENT_CODE'
   | 'INVALID_STUDENT_CODE'
+  | 'DUPLICATE_STUDENT_CODE'
   | 'MISSING_USERNAME'
   | 'INVALID_USERNAME'
   | 'DUPLICATE_USERNAME'
   | 'INVALID_EMAIL'
-  | 'DUPLICATE_EMAIL';
+  | 'DUPLICATE_EMAIL'
+  | 'COLUMN_COUNT_MISMATCH';
 
 export interface ParsedRosterRow {
   rowNumber: number;
@@ -118,10 +121,12 @@ function detectDelimiter(text: string): ',' | ';' {
   let commaCount = 0;
   let semicolonCount = 0;
   let inQuotes = false;
+  let hasNonWhitespaceOnLine = false;
 
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (ch === '"') {
+      hasNonWhitespaceOnLine = true;
       if (inQuotes && text[i + 1] === '"') {
         i += 1;
         continue;
@@ -130,9 +135,15 @@ function detectDelimiter(text: string): ',' | ';' {
       continue;
     }
     if (!inQuotes && (ch === '\n' || ch === '\r')) {
-      break;
+      if (hasNonWhitespaceOnLine) {
+        break;
+      }
+      continue;
     }
     if (!inQuotes) {
+      if (ch !== ' ' && ch !== '\t') {
+        hasNonWhitespaceOnLine = true;
+      }
       if (ch === ',') {
         commaCount += 1;
       } else if (ch === ';') {
@@ -293,6 +304,9 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
   if (typeof rawText !== 'string' || !rawText.replace(/^\uFEFF/, '').trim()) {
     return makeHeaderError('EMPTY_CSV');
   }
+  if (rawText.includes('\uFFFD')) {
+    return makeHeaderError('ENCODING_ERROR');
+  }
 
   const parsedRecords = parseCsvRecords(rawText);
   if (!parsedRecords.ok) {
@@ -307,7 +321,9 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
 
   for (let idx = 0; idx < headerRecord.fields.length; idx += 1) {
     const token = normalizeHeaderToken(headerRecord.fields[idx]);
-    const mapped = HEADER_ALIASES[token];
+    const mapped = Object.hasOwn(HEADER_ALIASES, token)
+      ? HEADER_ALIASES[token]
+      : undefined;
     if (!mapped) {
       continue;
     }
@@ -337,6 +353,7 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
   const usernameIdx = columnIndexByName.get('username')!;
   const emailIdx = columnIndexByName.get('email');
 
+  const seenStudentCodes = new Set<string>();
   const seenUsernames = new Set<string>();
   const seenEmails = new Set<string>();
   const rows: ParsedRosterRow[] = [];
@@ -344,6 +361,10 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
 
   for (const record of dataRecords) {
     const errors: RosterRowErrorCode[] = [];
+
+    if (record.fields.length > headerRecord.fields.length) {
+      errors.push('COLUMN_COUNT_MISMATCH');
+    }
 
     const fullName = (record.fields[fullNameIdx] ?? '').trim();
     const rawStudentCode = (record.fields[studentCodeIdx] ?? '').trim();
@@ -358,7 +379,11 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
 
     if (!fullName) {
       errors.push('MISSING_FULL_NAME');
-    } else if (fullName.length < 2 || fullName.length > 100) {
+    } else if (
+      fullName.length < 2 ||
+      fullName.length > 100 ||
+      /[\x00-\x1f\x7f]/.test(fullName)
+    ) {
       errors.push('INVALID_FULL_NAME');
     }
 
@@ -366,6 +391,10 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
       errors.push('MISSING_STUDENT_CODE');
     } else if (!STUDENT_CODE_IN_CLASS_REGEX.test(studentCode)) {
       errors.push('INVALID_STUDENT_CODE');
+    } else if (seenStudentCodes.has(studentCode)) {
+      errors.push('DUPLICATE_STUDENT_CODE');
+    } else {
+      seenStudentCodes.add(studentCode);
     }
 
     if (!displayUsername) {
@@ -379,7 +408,10 @@ export function parseRosterCsv(rawText: string): RosterCsvParseResult {
     }
 
     if (email !== null) {
-      if (!emailSchema.safeParse(email).success) {
+      if (
+        !emailSchema.safeParse(email).success ||
+        email.endsWith(`@${ROSTER_EMAIL_DOMAIN}`)
+      ) {
         errors.push('INVALID_EMAIL');
       } else if (seenEmails.has(email)) {
         errors.push('DUPLICATE_EMAIL');
@@ -444,7 +476,7 @@ export function escapeRosterCsvCell(
   const raw = String(value);
   const neutralizeFormula = options.neutralizeFormula ?? true;
   const safeValue =
-    neutralizeFormula && /^(?:[=+\-@\t\r\n]| +[=+\-@])/.test(raw)
+    neutralizeFormula && /^(?:[=+\-@\t\r\n]|\s+[=+\-@])/.test(raw)
       ? `'${raw}`
       : raw;
 

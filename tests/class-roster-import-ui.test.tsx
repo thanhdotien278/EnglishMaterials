@@ -5,6 +5,7 @@ import { AppProviders } from '@/components/providers/app-providers';
 import { LanguageToggle } from '@/components/shell/language-toggle';
 import { TeacherClassesClient } from '@/components/teacher/teacher-classes-client';
 import type { ClassItem } from '@/lib/classes/queries';
+import { MAX_ROSTER_CSV_BYTES } from '@/lib/classes/roster-csv';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 
 const mockRefresh = vi.fn();
@@ -49,12 +50,22 @@ function makeClass(overrides: Partial<ClassItem> = {}): ClassItem {
   };
 }
 
-function makeCsvFile(name: string, content: string): File {
+function makeCsvFile(
+  name: string,
+  content: string,
+  sizeOverride?: number,
+): File {
   const file = new File([content], name, { type: 'text/csv;charset=utf-8' });
   Object.defineProperty(file, 'text', {
     value: async () => content,
     configurable: true,
   });
+  if (sizeOverride !== undefined) {
+    Object.defineProperty(file, 'size', {
+      value: sizeOverride,
+      configurable: true,
+    });
+  }
   return file;
 }
 
@@ -74,12 +85,138 @@ describe('ClassRosterImportDialog and TeacherClassesClient CSV import workflow',
     URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
-  it('shows Import CSV for assigned teachers, previews valid and invalid rows, imports valid CSV, and exports UTF-8 BOM credentials sheet', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
+  it('shows Import CSV for assigned teachers, previews errors, prevents double-submit & undownloaded close, and exports UTF-8 BOM bytes', async () => {
+    let resolveFetch!: (value: Response) => void;
+    const fetchMock = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const capturedBlobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:mock-url';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    render(
+      <AppProviders>
+        <LanguageToggle />
+        <TeacherClassesClient
+          initialClasses={[makeClass({ id: 'class/1?x=1' })]}
+          courses={[...CANONICAL_COURSES]}
+          availableTeachers={[]}
+          canManage={false}
+        />
+      </AppProviders>,
+    );
+
+    const openBtn = screen.getByTestId('import-roster-open-class/1?x=1');
+    expect(openBtn).toBeInTheDocument();
+    fireEvent.click(openBtn);
+
+    expect(screen.getByTestId('roster-import-dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
+
+    // 1. Upload CSV with missing required columns -> renders roster-header-error listing missing columns
+    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
+      target: {
+        files: [makeCsvFile('missing.csv', 'full_name,email\nAn,a@example.com')],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-header-error')).toHaveTextContent(
+        'student_code, username',
+      );
+    });
+    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
+
+    // 2. Upload CSV with duplicate student_code & invalid email -> preview displays row errors
+    const invalidCsv = [
+      'full_name,student_code,username,email',
+      'Nguyễn Thị Lan,HV01,ck1_51_hv01,',
+      'Lỗi Trùng,HV01,ck1_51_hv02,invalid-email',
+    ].join('\n');
+    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
+      target: { files: [makeCsvFile('invalid.csv', invalidCsv)] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-preview-table')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('roster-preview-valid')).toHaveTextContent('1');
+    expect(screen.getByTestId('roster-preview-invalid')).toHaveTextContent(
+      '1',
+    );
+    expect(screen.getByTestId('roster-preview-row-3')).toHaveTextContent(
+      'Trùng mã HV trong file',
+    );
+    expect(screen.getByTestId('roster-preview-row-3')).toHaveTextContent(
+      'Email không đúng định dạng',
+    );
+    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
+
+    // 3. Upload valid CSV -> then upload oversized CSV (>1MB) -> clears valid state and shows Reset button
+    const validCsv = [
+      'full_name,student_code,username,email',
+      'Nguyễn Thị Lan,HV01,ck1_51_hv01,',
+      'Trần Văn Nam,HV02,ck1_51_hv02,nam@example.com',
+    ].join('\n');
+    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
+      target: { files: [makeCsvFile('valid.csv', validCsv)] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-import-confirm')).toBeEnabled();
+    });
+
+    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
+      target: {
+        files: [
+          makeCsvFile('huge.csv', 'too-big', MAX_ROSTER_CSV_BYTES + 1024),
+        ],
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-header-error')).toHaveTextContent(
+        '1 MB',
+      );
+    });
+    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
+    expect(screen.getByTestId('roster-reset-button')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('roster-reset-button'));
+    expect(screen.queryByTestId('roster-header-error')).not.toBeInTheDocument();
+
+    // 4. Re-upload valid CSV and double-click Confirm quickly -> only 1 fetch sent with encoded classId
+    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
+      target: { files: [makeCsvFile('valid.csv', validCsv)] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-import-confirm')).toBeEnabled();
+    });
+
+    const confirmBtn = screen.getByTestId('roster-import-confirm');
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/teacher/classes/class%2F1%3Fx%3D1/roster-import',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csvText: validCsv }),
+      },
+    );
+
+    resolveFetch(
       new Response(
         JSON.stringify({
           import: {
-            classId: 'class-1',
+            classId: 'class/1?x=1',
             classCode: 'CK1-51',
             className: 'Tiếng Anh Cơ bản 1 - K51',
             totalRows: 2,
@@ -111,104 +248,32 @@ describe('ClassRosterImportDialog and TeacherClassesClient CSV import workflow',
         { status: 200 },
       ),
     );
-    globalThis.fetch = fetchMock as typeof fetch;
-
-    const capturedBlobs: Blob[] = [];
-    URL.createObjectURL = vi.fn((blob: Blob) => {
-      capturedBlobs.push(blob);
-      return 'blob:mock-url';
-    });
-    URL.revokeObjectURL = vi.fn();
-    const anchorClickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => {});
-
-    render(
-      <AppProviders>
-        <LanguageToggle />
-        <TeacherClassesClient
-          initialClasses={[makeClass()]}
-          courses={[...CANONICAL_COURSES]}
-          availableTeachers={[]}
-          canManage={false}
-        />
-      </AppProviders>,
-    );
-
-    const openBtn = screen.getByTestId('import-roster-open-class-1');
-    expect(openBtn).toBeInTheDocument();
-    fireEvent.click(openBtn);
-
-    expect(screen.getByTestId('roster-import-dialog')).toBeInTheDocument();
-    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
-
-    // 1. Upload CSV containing an invalid row -> preview displays error and keeps Confirm disabled
-    const invalidCsv = [
-      'full_name,student_code,username,email',
-      'Nguyễn Thị Lan,HV01,ck1_51_hv01,',
-      'Lỗi Email,HV02,ck1_51_hv02,invalid-email',
-    ].join('\n');
-
-    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
-      target: { files: [makeCsvFile('invalid.csv', invalidCsv)] },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('roster-preview-table')).toBeInTheDocument();
-    });
-    expect(screen.getByTestId('roster-preview-valid')).toHaveTextContent('1');
-    expect(screen.getByTestId('roster-preview-invalid')).toHaveTextContent(
-      '1',
-    );
-    expect(screen.getByTestId('roster-preview-row-3')).toHaveTextContent(
-      'Email không đúng định dạng',
-    );
-    expect(screen.getByTestId('roster-import-confirm')).toBeDisabled();
-
-    // 2. Upload valid CSV -> Confirm enables and posts to roster-import endpoint
-    const validCsv = [
-      'full_name,student_code,username,email',
-      'Nguyễn Thị Lan,HV01,ck1_51_hv01,',
-      'Trần Văn Nam,HV02,ck1_51_hv02,nam@example.com',
-    ].join('\n');
-
-    fireEvent.change(screen.getByTestId('roster-csv-file-input'), {
-      target: { files: [makeCsvFile('valid.csv', validCsv)] },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('roster-import-confirm')).toBeEnabled();
-    });
-
-    fireEvent.click(screen.getByTestId('roster-import-confirm'));
 
     await waitFor(() => {
       expect(screen.getByTestId('roster-import-result')).toBeInTheDocument();
     });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/teacher/classes/class-1/roster-import',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csvText: validCsv }),
-      },
-    );
     expect(mockRefresh).toHaveBeenCalled();
-    expect(screen.getByTestId('roster-created-count')).toHaveTextContent('1');
-    expect(screen.getByTestId('roster-linked-count')).toHaveTextContent('1');
-    expect(screen.getByTestId('roster-result-table')).toHaveTextContent(
-      'TempPass99Xy',
-    );
+    expect(screen.getByTestId('roster-onetime-warning')).toBeInTheDocument();
 
-    // 3. Download initial credentials sheet -> UTF-8 BOM CSV with 4 expected columns
+    // 5. Pressing Escape or Close before downloading credentials shows discard confirmation
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('roster-discard-confirm')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('roster-discard-stay'));
+    expect(
+      screen.queryByTestId('roster-discard-confirm'),
+    ).not.toBeInTheDocument();
+
+    // 6. Download credentials -> raw UTF-8 BOM bytes [0xEF, 0xBB, 0xBF] verified, then dialog closes cleanly
     fireEvent.click(screen.getByTestId('roster-download-credentials'));
     expect(capturedBlobs).toHaveLength(1);
-    const exportedText = await new Promise<string>((resolve) => {
+    const rawBuffer = await new Promise<ArrayBuffer>((resolve) => {
       const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result ?? ''));
-      reader.readAsText(capturedBlobs[0], 'utf-8');
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(capturedBlobs[0]);
     });
+    const bytes = new Uint8Array(rawBuffer);
+    expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const exportedText = new TextDecoder('utf-8').decode(bytes.slice(3));
     expect(exportedText).toContain(
       'full_name,student_code,username,temp_password',
     );
@@ -218,20 +283,32 @@ describe('ClassRosterImportDialog and TeacherClassesClient CSV import workflow',
     expect(exportedText).toContain('Trần Văn Nam,HV02,ck1_51_hv02,');
     expect(anchorClickSpy).toHaveBeenCalled();
 
+    fireEvent.click(screen.getByTestId('roster-import-done'));
+    expect(
+      screen.queryByTestId('roster-import-dialog'),
+    ).not.toBeInTheDocument();
+
     anchorClickSpy.mockRestore();
   });
 
-  it('displays bilingual EN labels and surfaces API conflict errors cleanly', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          error: 'USER_ROLE_CONFLICT',
-          rowNumber: 2,
-          username: 'teacher_lan',
+  it('displays bilingual EN labels and surfaces 401 UNAUTHORIZED and 409 USER_ROLE_CONFLICT errors cleanly', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'UNAUTHORIZED' }), {
+          status: 401,
         }),
-        { status: 409 },
-      ),
-    );
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: 'USER_ROLE_CONFLICT',
+            rowNumber: 2,
+            username: 'teacher_lan',
+          }),
+          { status: 409 },
+        ),
+      );
     globalThis.fetch = fetchMock as typeof fetch;
 
     render(
@@ -263,7 +340,13 @@ describe('ClassRosterImportDialog and TeacherClassesClient CSV import workflow',
     });
 
     fireEvent.click(screen.getByTestId('roster-import-confirm'));
+    await waitFor(() => {
+      expect(screen.getByTestId('roster-api-error')).toHaveTextContent(
+        'Your session has expired',
+      );
+    });
 
+    fireEvent.click(screen.getByTestId('roster-import-confirm'));
     await waitFor(() => {
       expect(screen.getByTestId('roster-api-error')).toHaveTextContent(
         'conflicts with an existing teacher or admin account',
