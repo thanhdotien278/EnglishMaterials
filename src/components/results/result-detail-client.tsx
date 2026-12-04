@@ -17,11 +17,11 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { AnnotatedEssayViewer } from '@/components/grading/annotated-essay-viewer';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Toast } from '@/components/ui/toast';
 import type { RubricCriterion } from '@/lib/grading/rubric';
 import type { StudentSubmissionDetail } from '@/lib/results/queries';
 import type { DeltaDirection } from '@/lib/results/revisions';
@@ -61,12 +61,29 @@ export function ResultDetailClient({
 }: ResultDetailClientProps) {
   const { locale, t } = useLanguage();
   const [isRevisionOpen, setIsRevisionOpen] = useState(false);
-  const [toast, setToast] = useState<RevisionToastNotification | null>(null);
-  const dismissToast = useCallback(() => setToast(null), []);
+
+  const handleNotify = useCallback(
+    (notification: RevisionToastNotification) => {
+      if (notification.variant === 'error') {
+        toast.error(notification.message, {
+          id: 'revision-toast',
+          testId: 'revision-toast',
+          duration: Infinity,
+        });
+      } else {
+        toast.success(notification.message, {
+          id: 'revision-toast',
+          testId: 'revision-toast',
+          duration: 5000,
+        });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     setIsRevisionOpen(false);
-    setToast(null);
+    toast.dismiss('revision-toast');
   }, [detail.submissionId]);
 
   const isReleased = detail.resultStatus === 'released' && detail.grade !== null;
@@ -160,7 +177,7 @@ export function ResultDetailClient({
           overallFeedback={detail.grade.overallFeedback}
           promptConfig={detail.promptConfig}
           onClose={() => setIsRevisionOpen(false)}
-          onNotify={setToast}
+          onNotify={handleNotify}
         />
       )}
 
@@ -568,16 +585,6 @@ export function ResultDetailClient({
             </section>
           </div>
         </div>
-      )}
-
-      {toast && (
-        <Toast
-          variant={toast.variant}
-          message={toast.message}
-          onDismiss={dismissToast}
-          dismissLabel={t('results.revisionDismissToast')}
-          testId="revision-toast"
-        />
       )}
     </div>
   );

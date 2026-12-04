@@ -560,9 +560,11 @@ describe('TeacherClassesClient interactions', () => {
       target: { value: '   ' },
     });
     fireEvent.click(screen.getByTestId('class-form-submit'));
-    expect(screen.getByTestId('classes-feedback-error')).toHaveTextContent(
-      'Hạn mức AI / ngày phải là số nguyên từ 0 đến 100.',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('classes-feedback-error')).toHaveTextContent(
+        'Hạn mức AI / ngày phải là số nguyên từ 0 đến 100.',
+      );
+    });
     expect(screen.getByLabelText('Hạn mức AI / ngày')).toHaveAttribute(
       'aria-invalid',
       'true',
@@ -577,9 +579,11 @@ describe('TeacherClassesClient interactions', () => {
       target: { value: '----' },
     });
     fireEvent.click(screen.getByTestId('class-form-submit'));
-    expect(screen.getByTestId('classes-feedback-error')).toHaveTextContent(
-      'Join Code phải dài 4–24 ký tự (A–Z, 0–9, -), bắt đầu và kết thúc bằng chữ hoặc số.',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('classes-feedback-error')).toHaveTextContent(
+        'Join Code phải dài 4–24 ký tự (A–Z, 0–9, -), bắt đầu và kết thúc bằng chữ hoặc số.',
+      );
+    });
     expect(screen.getByLabelText('Join Code (tùy chọn)')).toHaveAttribute(
       'aria-invalid',
       'true',
@@ -606,9 +610,11 @@ describe('TeacherClassesClient interactions', () => {
       );
     });
     fireEvent.click(screen.getByRole('button', { name: 'Đóng thông báo' }));
-    expect(
-      screen.queryByTestId('classes-feedback-error'),
-    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId('classes-feedback-error'),
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('copies Join Code when clipboard is available and reports error instead of false success when unavailable', async () => {

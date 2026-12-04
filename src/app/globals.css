@@ -3,11 +3,21 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  --radius: 0.625rem;
   --background: #FAF9FC;
   --surface: #FFFFFF;
   --surface-subtle: #F3EFFA;
+  --card: #FFFFFF;
+  --card-foreground: #1E1633;
+  --popover: #FFFFFF;
+  --popover-foreground: #1E1633;
   --foreground: #1E1633;
+  --secondary: #F3EFFA;
+  --secondary-foreground: #1E1633;
+  --muted: #F3EFFA;
   --muted-foreground: #52466E;
+  --accent: #F3EFFA;
+  --accent-foreground: #1E1633;
   --primary: #5B21B6;
   --primary-hover: #4C1D95;
   --primary-foreground: #FFFFFF;
@@ -16,6 +26,7 @@
   --accent-gold-bg: #FEF3C7;
   --accent-gold-text: #92400E;
   --border: #E4DDF0;
+  --input: #E4DDF0;
   --ring: #5B21B6;
   --destructive: #B91C1C;
   --destructive-foreground: #FFFFFF;
@@ -29,8 +40,17 @@
   --background: #120D1D;
   --surface: #1C152B;
   --surface-subtle: #261D3A;
+  --card: #1C152B;
+  --card-foreground: #F5F3FF;
+  --popover: #1C152B;
+  --popover-foreground: #F5F3FF;
   --foreground: #F5F3FF;
+  --secondary: #261D3A;
+  --secondary-foreground: #F5F3FF;
+  --muted: #261D3A;
   --muted-foreground: #C4B5FD;
+  --accent: #261D3A;
+  --accent-foreground: #F5F3FF;
   --primary: #A78BFA;
   --primary-hover: #C4B5FD;
   --primary-foreground: #120D1D;
@@ -39,6 +59,7 @@
   --accent-gold-bg: #451A03;
   --accent-gold-text: #FDE68A;
   --border: #35294D;
+  --input: #35294D;
   --ring: #A78BFA;
   --destructive: #F87171;
   --destructive-foreground: #120D1D;
@@ -52,8 +73,17 @@
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-subtle: var(--surface-subtle);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-foreground: var(--foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
@@ -62,6 +92,7 @@
   --color-accent-gold-bg: var(--accent-gold-bg);
   --color-accent-gold-text: var(--accent-gold-text);
   --color-border: var(--border);
+  --color-input: var(--input);
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -69,6 +100,10 @@
   --color-destructive-text: var(--destructive-text);
   --color-success-bg: var(--success-bg);
   --color-success-text: var(--success-text);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
 html,

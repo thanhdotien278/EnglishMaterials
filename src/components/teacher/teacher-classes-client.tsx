@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import { ClassRosterImportDialog } from '@/components/teacher/class-roster-import-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -24,7 +25,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { StateFeedback } from '@/components/ui/state-feedback';
-import { Toast } from '@/components/ui/toast';
 import type { ClassItem, TeacherOption } from '@/lib/classes/queries';
 import {
   createClassSchema,
@@ -169,11 +169,6 @@ export function TeacherClassesClient({
     Record<string, string>
   >({});
 
-  const [feedbackErrorKey, setFeedbackErrorKey] = useState<MessageKey | null>(
-    null,
-  );
-  const [feedbackSuccessKey, setFeedbackSuccessKey] =
-    useState<MessageKey | null>(null);
   const [importClassTarget, setImportClassTarget] = useState<ClassItem | null>(
     null,
   );
@@ -253,9 +248,24 @@ export function TeacherClassesClient({
     courseFilter !== 'all' ||
     statusFilter !== 'all';
 
+  function notifyError(key: MessageKey) {
+    toast.error(t(key), {
+      id: 'classes-feedback',
+      testId: 'classes-feedback-error',
+      duration: Infinity,
+    });
+  }
+
+  function notifySuccess(key: MessageKey) {
+    toast.success(t(key), {
+      id: 'classes-feedback',
+      testId: 'classes-feedback-success',
+      duration: 5000,
+    });
+  }
+
   function resetMessages() {
-    setFeedbackErrorKey(null);
-    setFeedbackSuccessKey(null);
+    toast.dismiss('classes-feedback');
     setInvalidField(null);
   }
 
@@ -323,7 +333,7 @@ export function TeacherClassesClient({
     const parsedQuota = Number(trimmedQuota);
     if (!trimmedQuota || !Number.isFinite(parsedQuota)) {
       setInvalidField('aiDailyQuota');
-      setFeedbackErrorKey('classes.error.invalidQuota');
+      notifyError('classes.error.invalidQuota');
       return;
     }
 
@@ -342,7 +352,7 @@ export function TeacherClassesClient({
       if (!parsed.success) {
         const mapped = mapValidationIssue(parsed.error.issues[0]);
         setInvalidField(mapped.field);
-        setFeedbackErrorKey(mapped.messageKey);
+        notifyError(mapped.messageKey);
         return;
       }
 
@@ -355,12 +365,12 @@ export function TeacherClassesClient({
         });
 
         if (!result.ok) {
-          setFeedbackErrorKey(result.errorKey);
+          notifyError(result.errorKey);
           return;
         }
 
         setClassList((prev) => upsertClass(prev, result.classItem));
-        setFeedbackSuccessKey('classes.successCreated');
+        notifySuccess('classes.successCreated');
         setFormMode('closed');
         setEditingClassId(null);
         setInvalidField(null);
@@ -393,7 +403,7 @@ export function TeacherClassesClient({
       if (!parsed.success) {
         const mapped = mapValidationIssue(parsed.error.issues[0]);
         setInvalidField(mapped.field);
-        setFeedbackErrorKey(mapped.messageKey);
+        notifyError(mapped.messageKey);
         return;
       }
 
@@ -409,12 +419,12 @@ export function TeacherClassesClient({
         );
 
         if (!result.ok) {
-          setFeedbackErrorKey(result.errorKey);
+          notifyError(result.errorKey);
           return;
         }
 
         setClassList((prev) => upsertClass(prev, result.classItem));
-        setFeedbackSuccessKey('classes.successUpdated');
+        notifySuccess('classes.successUpdated');
         setFormMode('closed');
         setEditingClassId(null);
         setInvalidField(null);
@@ -441,13 +451,13 @@ export function TeacherClassesClient({
     try {
       const result = await requestClassMutation(url, init);
       if (!result.ok) {
-        setFeedbackErrorKey(result.errorKey);
+        notifyError(result.errorKey);
         return;
       }
 
       setClassList((prev) => upsertClass(prev, result.classItem));
       onSuccess?.(result.classItem);
-      setFeedbackSuccessKey(successKey);
+      notifySuccess(successKey);
       router.refresh();
     } finally {
       setBusyActionByClass((prev) => {
@@ -529,13 +539,12 @@ export function TeacherClassesClient({
 
   async function handleCopyJoinCode(item: ClassItem) {
     if (!navigator.clipboard?.writeText) {
-      setFeedbackSuccessKey(null);
-      setFeedbackErrorKey('classes.error.copyFailed');
+      notifyError('classes.error.copyFailed');
       return;
     }
     try {
       await navigator.clipboard.writeText(item.joinCode);
-      setFeedbackErrorKey(null);
+      toast.dismiss('classes-feedback');
       setCopiedClassId(item.id);
       if (copyTimerRef.current) {
         clearTimeout(copyTimerRef.current);
@@ -545,8 +554,7 @@ export function TeacherClassesClient({
         copyTimerRef.current = null;
       }, 2000);
     } catch {
-      setFeedbackSuccessKey(null);
-      setFeedbackErrorKey('classes.error.copyFailed');
+      notifyError('classes.error.copyFailed');
     }
   }
 
@@ -555,17 +563,6 @@ export function TeacherClassesClient({
     setCourseFilter('all');
     setStatusFilter('all');
   }
-
-  const toastVariant = feedbackErrorKey
-    ? 'error'
-    : feedbackSuccessKey
-      ? 'success'
-      : null;
-  const toastMessage = feedbackErrorKey
-    ? t(feedbackErrorKey)
-    : feedbackSuccessKey
-      ? t(feedbackSuccessKey)
-      : null;
 
   return (
     <div className="space-y-6">
@@ -638,26 +635,6 @@ export function TeacherClassesClient({
           />
           <p>{t('classes.teacherScopeNotice')}</p>
         </div>
-      )}
-
-      {toastVariant && toastMessage && (
-        <Toast
-          variant={toastVariant}
-          message={toastMessage}
-          dismissLabel={t('classes.dismissFeedbackAria')}
-          testId={
-            toastVariant === 'error'
-              ? 'classes-feedback-error'
-              : 'classes-feedback-success'
-          }
-          onDismiss={() => {
-            if (toastVariant === 'error') {
-              setFeedbackErrorKey(null);
-            } else {
-              setFeedbackSuccessKey(null);
-            }
-          }}
-        />
       )}
 
       {/* Admin create/edit form */}
@@ -1273,8 +1250,7 @@ export function TeacherClassesClient({
           classItem={importClassTarget}
           onClose={() => setImportClassTarget(null)}
           onImported={() => {
-            setFeedbackErrorKey(null);
-            setFeedbackSuccessKey('classes.roster.successToast');
+            notifySuccess('classes.roster.successToast');
             router.refresh();
           }}
         />

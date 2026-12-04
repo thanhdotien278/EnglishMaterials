@@ -22,13 +22,13 @@ import {
   useState,
   type ClipboardEvent,
 } from 'react';
+import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import { getModuleTypeLabel } from '@/components/results/formatters';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Toast } from '@/components/ui/toast';
 import type { SubmissionTelemetry } from '@/db/schema';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { countWords } from '@/lib/results/revisions';
@@ -295,10 +295,6 @@ export function WritingPracticeWorkspaceClient({
   const [errorMessageKey, setErrorMessageKey] = useState<MessageKey | null>(
     null,
   );
-  const [toast, setToast] = useState<{
-    variant: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
   // Refs hold the freshest mutable state for timers, unload, and async save/submit calls.
   const latestPayloadRef = useRef({
@@ -806,9 +802,10 @@ export function WritingPracticeWorkspaceClient({
 
       if (blocked) {
         event.preventDefault();
-        setToast({
-          variant: 'error',
-          message: t('writing.practice.pasteBlockedNotice'),
+        toast.error(t('writing.practice.pasteBlockedNotice'), {
+          id: 'practice-toast',
+          testId: 'practice-toast',
+          duration: Infinity,
         });
       }
 
@@ -1537,16 +1534,6 @@ export function WritingPracticeWorkspaceClient({
           </div>
         </section>
       </div>
-
-      {toast ? (
-        <Toast
-          variant={toast.variant}
-          message={toast.message}
-          onDismiss={() => setToast(null)}
-          dismissLabel={t('grading.dismissToast')}
-          testId="practice-toast"
-        />
-      ) : null}
     </div>
   );
 }

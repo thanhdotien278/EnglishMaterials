@@ -427,7 +427,9 @@ describe('Revision Loop & Score Progression UI', () => {
       </AppProviders>,
     );
     expect(screen.queryByTestId('revision-workspace')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('revision-toast')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByTestId('revision-toast')).not.toBeInTheDocument();
+    });
 
     fetchSpy.mockRestore();
   });

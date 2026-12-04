@@ -22,6 +22,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import {
   formatResultDate,
@@ -33,7 +34,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { StateFeedback } from '@/components/ui/state-feedback';
-import { Toast } from '@/components/ui/toast';
 import type { AssignmentStatus } from '@/db/schema';
 import type { ClassItem } from '@/lib/classes/queries';
 import {
@@ -266,10 +266,6 @@ export function TeacherGradingClient({
   >(null);
   const [confirmBatchRelease, setConfirmBatchRelease] = useState(false);
   const [isBatchReleasing, setIsBatchReleasing] = useState(false);
-  const [toast, setToast] = useState<{
-    variant: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
   const visibleAssignments = useMemo(() => {
     if (classFilter === 'all') {
@@ -504,7 +500,11 @@ export function TeacherGradingClient({
 
       setAssignmentsList((prev) => upsertAssignment(prev, response.assignment));
       closeFormDialog();
-      setToast({ variant: 'success', message: t('grading.toastCreated') });
+      toast.success(t('grading.toastCreated'), {
+        id: 'grading-toast',
+        testId: 'grading-toast',
+        duration: 5000,
+      });
       return;
     }
 
@@ -546,7 +546,11 @@ export function TeacherGradingClient({
 
       setAssignmentsList((prev) => upsertAssignment(prev, response.assignment));
       closeFormDialog();
-      setToast({ variant: 'success', message: t('grading.toastUpdated') });
+      toast.success(t('grading.toastUpdated'), {
+        id: 'grading-toast',
+        testId: 'grading-toast',
+        duration: 5000,
+      });
     }
   }
 
@@ -566,18 +570,25 @@ export function TeacherGradingClient({
     setTogglingAssignmentId(null);
 
     if (!response.ok) {
-      setToast({ variant: 'error', message: t(response.errorKey) });
+      toast.error(t(response.errorKey), {
+        id: 'grading-toast',
+        testId: 'grading-toast',
+        duration: Infinity,
+      });
       return;
     }
 
     setAssignmentsList((prev) => upsertAssignment(prev, response.assignment));
-    setToast({
-      variant: 'success',
-      message:
-        nextStatus === 'open'
-          ? t('grading.toastOpened')
-          : t('grading.toastClosed'),
-    });
+    toast.success(
+      nextStatus === 'open'
+        ? t('grading.toastOpened')
+        : t('grading.toastClosed'),
+      {
+        id: 'grading-toast',
+        testId: 'grading-toast',
+        duration: 5000,
+      },
+    );
   }
 
   async function handleBatchRelease() {
@@ -604,9 +615,10 @@ export function TeacherGradingClient({
       if (!response.ok || !payload || !('releasedSubmissionIds' in payload)) {
         const errorCode =
           payload && 'error' in payload ? payload.error : undefined;
-        setToast({
-          variant: 'error',
-          message: t(mapGradingWorkspaceErrorToMessageKey(errorCode)),
+        toast.error(t(mapGradingWorkspaceErrorToMessageKey(errorCode)), {
+          id: 'grading-toast',
+          testId: 'grading-toast',
+          duration: Infinity,
         });
         return;
       }
@@ -625,23 +637,31 @@ export function TeacherGradingClient({
       }
 
       setConfirmBatchRelease(false);
-      setToast({
-        variant: payload.releasedCount > 0 ? 'success' : 'error',
-        message:
-          payload.releasedCount > 0
-            ? t('grading.batchReleaseSuccess').replace(
-                '{count}',
-                String(payload.releasedCount),
-              )
-            : t('grading.batchReleaseEmpty'),
-      });
       if (payload.releasedCount > 0) {
+        toast.success(
+          t('grading.batchReleaseSuccess').replace(
+            '{count}',
+            String(payload.releasedCount),
+          ),
+          {
+            id: 'grading-toast',
+            testId: 'grading-toast',
+            duration: 5000,
+          },
+        );
         router.refresh();
+      } else {
+        toast.error(t('grading.batchReleaseEmpty'), {
+          id: 'grading-toast',
+          testId: 'grading-toast',
+          duration: Infinity,
+        });
       }
     } catch {
-      setToast({
-        variant: 'error',
-        message: t('grading.error.generic'),
+      toast.error(t('grading.error.generic'), {
+        id: 'grading-toast',
+        testId: 'grading-toast',
+        duration: Infinity,
       });
     } finally {
       setIsBatchReleasing(false);
@@ -1651,16 +1671,6 @@ export function TeacherGradingClient({
             </form>
           </div>
         </div>
-      ) : null}
-
-      {toast ? (
-        <Toast
-          variant={toast.variant}
-          message={toast.message}
-          onDismiss={() => setToast(null)}
-          dismissLabel={t('grading.dismissToast')}
-          testId="grading-toast"
-        />
       ) : null}
     </div>
   );
