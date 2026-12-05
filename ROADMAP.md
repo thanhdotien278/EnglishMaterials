@@ -14,7 +14,7 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
   - [x] [#23](https://github.com/thanhdotien278/EnglishMaterials/issues/23) — Bilingual custom 404 Not Found page (`src/app/not-found.tsx`)
   - [x] [#24](https://github.com/thanhdotien278/EnglishMaterials/issues/24) — Teacher Overview quick-action cards at `/teacher`
 
-### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(Completed)*
+### Epic 2: Class Management, Multi-Teacher Assignments & Roster Enrollment *(Completed in `v0.4.0`)*
 - [x] Admin/teacher class management (`/teacher/classes`), Join Code rotation, and per-class `class_teachers` assignments
 - [x] Student self-enrollment with Join Code + student code from `/profile`
 - [x] Bulk CSV student roster import with initial credential sheet export
@@ -33,7 +33,7 @@ This roadmap outlines the 3–6 month development plan for **EnglishMaterials**,
 
 ---
 
-## Phase 2 — Writing Studio & Server-Side AI Pre-Grading *(Completed on `main` — Pending Next Release)*
+## Phase 2 — Writing Studio & Server-Side AI Pre-Grading *(Completed in `v0.4.0`)*
 
 ### Epic 5: Unified Writing Guides, Timed Practice & Pluggable AI Grading
 - [x] Interactive writing guides (`/writing/guides`) with toggleable clause color-coding

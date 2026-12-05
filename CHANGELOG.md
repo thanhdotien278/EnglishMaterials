@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+- **Unified Writing Guides Center (`/writing/guides`) & `ClauseHighlighter` (Story 5.1):** Added structured step-by-step academic and VSTEP writing guides with toggleable clause/functional color-coding and class-scoped access controls (`#26`).
+- **5-Mode Timed Writing Practice Studio (`/writing/practice`) (Story 5.2):** Added a JSON-driven timed writing engine across 5 practice modes with persistent draft autosave, timeout auto-submit, and configurable `strict_mode` integrity telemetry (`#27`).
+- **Server-Side Multi-Provider AI Pre-Grading (`/api/ai/grade`) (Story 5.3):** Added pluggable server-side AI grading adapter supporting Gemini, OpenAI, and Anthropic with structured rubric scoring, inline error annotations, and per-class daily student quotas (`#27`).
+- **Bulk CSV Student Roster Import (Story 2.3):** Added transactional CSV roster import in `/teacher/classes` with preview validation, automatic temporary credential generation, and UTF-8 BOM CSV export.
+- **Self-Hosted Docker Packaging & GHCR Publishing:** Added multi-stage `Dockerfile`, `docker-compose.prod.yml`, and `.github/workflows/docker-publish.yml` (`#29`).
+- **Admin/Teacher Overviews, Error Handling & UI Modernization:** Added opt-in idempotent demo user seeding (`--with-demo` / `SEED_DEMO_USERS=true`), `/teacher` and `/admin` bilingual overview cards, custom bilingual 404 page, runtime error boundary, route loading skeletons, WebGL `FluidOrb` component, and `shadcn/ui` + `Sonner` toast migration (`#29`, `#30`, `#31`, `#32`, `#34`).
+
+### Changed
+- **Class-Scoped Course Hub & Single Active Class per Course:** Scoped private `/courses` and `/` resources to each viewer's enrolled or assigned classes (automatically unlocking shared cross-course Speaking and Writing practice resources) and enforced a maximum of 1 active class enrollment per course per student across self-enrollment and CSV roster import.
+- **Course Card Badges & CTAs:** Updated course cards on `/courses` and `/` to display `Class Material` for unlocked courses and `Class Required` linking to `/profile#join-class` (or `/teacher/classes`) for locked courses when signed in.
+
+### Fixed
+- Resolved code review findings across Stories 5.1–5.3 (`#28`) and Story 2.3 with expanded regression test coverage.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
