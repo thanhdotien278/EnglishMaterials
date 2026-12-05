@@ -56,6 +56,7 @@ type StoredClass = {
   id: string;
   code: string;
   name: string;
+  courseId?: string;
 };
 
 type StoredUser = {
@@ -229,6 +230,12 @@ function createFakeRosterDb(initial?: {
           where: (whereExpr: unknown) => {
             const runFilter = () => {
               if (table === classes) {
+                const courseId = extractConditionValue(whereExpr, 'course_id');
+                if (typeof courseId === 'string') {
+                  return txState.classes.filter(
+                    (item) => item.courseId === courseId,
+                  );
+                }
                 const id = extractConditionValue(whereExpr, 'id');
                 return txState.classes.filter((item) => item.id === id);
               }
@@ -276,18 +283,22 @@ function createFakeRosterDb(initial?: {
                 return [];
               }
               if (table === classEnrollments) {
+                const classIdList = extractInArrayValues(whereExpr, 'class_id');
                 const classId = extractConditionValue(whereExpr, 'class_id');
+                const matchesClass = (item: StoredEnrollment) =>
+                  classIdList
+                    ? classIdList.includes(item.classId)
+                    : item.classId === classId;
                 const userIdList = extractInArrayValues(whereExpr, 'user_id');
                 if (userIdList) {
                   return txState.enrollments.filter(
                     (item) =>
-                      item.classId === classId &&
-                      userIdList.includes(item.userId),
+                      matchesClass(item) && userIdList.includes(item.userId),
                   );
                 }
                 const userId = extractConditionValue(whereExpr, 'user_id');
                 return txState.enrollments.filter(
-                  (item) => item.classId === classId && item.userId === userId,
+                  (item) => matchesClass(item) && item.userId === userId,
                 );
               }
               return [];
@@ -851,6 +862,89 @@ describe('importClassRoster transactional service', () => {
     });
     expect(state.users).toHaveLength(2);
     expect(state.enrollments).toHaveLength(0);
+
+    // Same-course active enrollment conflict -> 409 COURSE_ENROLLMENT_CONFLICT + rollback,
+    // while enrolling the same student into a different course succeeds
+    const { db: multiClassDb, state: multiClassState } = createFakeRosterDb({
+      classes: [
+        {
+          id: 'class-ck1-1',
+          code: 'CK1-0001',
+          name: 'CK1 - 0001',
+          courseId: 'course-ck1',
+        },
+        {
+          id: 'class-ck1-2',
+          code: 'CK1-0002',
+          name: 'CK1 - 0002',
+          courseId: 'course-ck1',
+        },
+        {
+          id: 'class-ch-1',
+          code: 'CH-0001',
+          name: 'CH - 0001',
+          courseId: 'course-ch',
+        },
+      ],
+      users: [
+        {
+          id: 'stu-ck1',
+          name: 'Student CK1',
+          email: 'ck1@example.com',
+          emailVerified: true,
+          image: null,
+          username: 'stu_ck1',
+          displayUsername: 'stu_ck1',
+          role: 'student',
+          studentCode: 'HV01',
+          preferredLang: 'vi',
+          mustChangePassword: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      enrollments: [
+        {
+          id: 'enr-ck1-1',
+          classId: 'class-ck1-1',
+          userId: 'stu-ck1',
+          studentCodeInClass: 'HV01',
+          status: 'active',
+          joinedAt: new Date(),
+        },
+      ],
+    });
+
+    const sameCourseConflictCsv = parseRosterCsv(
+      'full_name,student_code,username,email\nStudent CK1,HV01,stu_ck1,ck1@example.com',
+    );
+    await expect(
+      importClassRoster('class-ck1-2', sameCourseConflictCsv.validRows, {
+        db: multiClassDb,
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 409,
+      code: 'COURSE_ENROLLMENT_CONFLICT',
+      rowNumber: 2,
+      username: 'stu_ck1',
+    });
+    expect(multiClassState.enrollments).toHaveLength(1);
+
+    await expect(
+      importClassRoster('class-ch-1', sameCourseConflictCsv.validRows, {
+        db: multiClassDb,
+        hashPasswordFn: async (pw) => `hashed:${pw}`,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      data: {
+        classId: 'class-ch-1',
+        linkedCount: 1,
+      },
+    });
+    expect(multiClassState.enrollments).toHaveLength(2);
 
     // One-way mismatch 1: new username paired with email belonging to stu_two
     const oneWayEmailMatch = parseRosterCsv(

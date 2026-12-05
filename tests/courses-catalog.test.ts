@@ -71,6 +71,71 @@ describe('Course catalog and idempotent seed', () => {
     );
   });
 
+  it('scopes private resources to enrolled courses plus shared related resources while keeping admin unrestricted', () => {
+    const ck1StudentView = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'student',
+      accessibleCourseSlugs: ['ck1'],
+    });
+
+    // CK1 class material and shared related resources (SDH speaking bank & VSTEP writing practice) unlock
+    expect(ck1StudentView.find((r) => r.id === 'ck1-u1-lesson')).toMatchObject({
+      locked: false,
+      lockReason: null,
+      externalUrl: `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
+    });
+    expect(
+      ck1StudentView.find((r) => r.id === 'speaking-sdh-bank'),
+    ).toMatchObject({
+      locked: false,
+      lockReason: null,
+      externalUrl: `${LEGACY_BASE_URL}/SDH-speaking-practice-bank/`,
+    });
+    expect(
+      ck1StudentView.find((r) => r.id === 'writing-practice-vstep-t1'),
+    ).toMatchObject({
+      locked: false,
+      lockReason: null,
+      externalUrl: `${LEGACY_BASE_URL}/vstep-writing-task1-practice/`,
+    });
+
+    // Unrelated courses & Life Pre-Int shared modules stay locked with class_required
+    for (const lockedId of [
+      'ch-u1-lesson',
+      'life-u1ab-lesson',
+      'ielts-keynote-u1',
+      'speaking-life-oral',
+      'writing-practice-life-dh',
+    ]) {
+      expect(ck1StudentView.find((r) => r.id === lockedId)).toMatchObject({
+        locked: true,
+        lockReason: 'class_required',
+        externalUrl: null,
+      });
+    }
+
+    // Unenrolled student sees only public resources unlocked
+    const unenrolledView = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'student',
+      accessibleCourseSlugs: [],
+    });
+    expect(unenrolledView.find((r) => r.id === 'ck1-handbook')?.locked).toBe(
+      false,
+    );
+    expect(unenrolledView.find((r) => r.id === 'ck1-u1-lesson')).toMatchObject({
+      locked: true,
+      lockReason: 'class_required',
+      externalUrl: null,
+    });
+
+    // Admin unlocks all 37 resources
+    const adminView = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'admin',
+    });
+    expect(adminView.every((r) => !r.locked && r.externalUrl !== null)).toBe(
+      true,
+    );
+  });
+
   it('filters resources by courseSlug, type, publicOnly, level, course title, and multi-token queries', () => {
     const allForAuth = projectResourcesForViewer(LEGACY_RESOURCES, true);
 

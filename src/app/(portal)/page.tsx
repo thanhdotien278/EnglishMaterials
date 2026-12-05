@@ -1,12 +1,16 @@
 import { HomeClient } from '@/components/home/home-client';
 import { getServerSession } from '@/lib/auth';
 import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
+import { listClassesForUser } from '@/lib/classes/queries';
 import type { CourseHubResource } from '@/lib/courses/catalog';
 import {
+  getUnlockedCourseSlugs,
   LEGACY_RESOURCES,
   projectResourcesForViewer,
+  type CourseHubViewerScope,
 } from '@/lib/courses/legacy-resources';
 import { getCourses } from '@/lib/courses/queries';
+import { normalizeRole } from '@/lib/navigation';
 
 function pickFeaturedPublicResources(
   publicResources: readonly CourseHubResource[],
@@ -48,7 +52,39 @@ export default async function PortalHomePage() {
   const enrolledClasses = session
     ? await listEnrollmentsForUser(session.user.id)
     : [];
-  const resources = projectResourcesForViewer(LEGACY_RESOURCES, Boolean(session));
+
+  let viewerScope: CourseHubViewerScope = { role: 'guest' };
+  if (session) {
+    const role = normalizeRole(session.user.role);
+    if (role === 'admin') {
+      viewerScope = { role: 'admin' };
+    } else if (role === 'teacher') {
+      const teacherClasses = await listClassesForUser({
+        id: session.user.id,
+        role: 'teacher',
+      });
+      viewerScope = {
+        role: 'teacher',
+        accessibleCourseSlugs:
+          teacherClasses.status === 'ok'
+            ? teacherClasses.classes.map((item) => item.courseSlug)
+            : [],
+      };
+    } else if (role === 'student') {
+      viewerScope = {
+        role: 'student',
+        accessibleCourseSlugs: enrolledClasses
+          .filter((item) => item.status === 'active')
+          .map((item) => item.courseSlug),
+      };
+    }
+  }
+
+  const resources = projectResourcesForViewer(LEGACY_RESOURCES, viewerScope);
+  const unlockedCourseSlugs = getUnlockedCourseSlugs(
+    resources,
+    viewerScope.role,
+  );
 
   const publicResources = resources.filter((item) => item.isPublic);
   const featuredPublicResources = pickFeaturedPublicResources(publicResources, 6);
@@ -69,6 +105,7 @@ export default async function PortalHomePage() {
       courses={courses}
       featuredPublicResources={featuredPublicResources}
       enrolledClasses={enrolledClasses}
+      unlockedCourseSlugs={unlockedCourseSlugs}
       stats={{
         totalCourses: courses.length,
         publicResourcesCount: publicResources.length,

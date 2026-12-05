@@ -87,7 +87,10 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
   });
 
   it('renders student dashboard shortcuts, stats strip, authenticated subtitle, and mustChangePassword reminder', () => {
-    const authResources = projectResourcesForViewer(LEGACY_RESOURCES, true);
+    const authResources = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'student',
+      accessibleCourseSlugs: ['ck1'],
+    });
 
     render(
       <AppProviders>
@@ -101,6 +104,23 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
           }}
           courses={COURSES}
           featuredPublicResources={authResources.filter((r) => r.isPublic).slice(0, 6)}
+          enrolledClasses={[
+            {
+              id: 'enr-1',
+              classId: 'class-ck1-51',
+              classCode: 'CK1-51',
+              className: 'CK1 - K51',
+              term: 'HK1',
+              classIsActive: true,
+              courseId: 'course-ck1',
+              courseSlug: 'ck1',
+              courseTitleVi: 'CK1 · Tiếng Anh B1 (Sau đại học)',
+              courseTitleEn: 'CK1 · English B1 (Postgraduate)',
+              studentCodeInClass: 'HV07',
+              status: 'active',
+              joinedAt: '2026-11-30T08:00:00.000Z',
+            },
+          ]}
           stats={{
             totalCourses: COURSES.length,
             publicResourcesCount: authResources.filter((r) => r.isPublic).length,
@@ -133,6 +153,21 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(
       screen.queryByTestId('quick-action-teacher-grading'),
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-course-ck1')).toHaveTextContent(
+      'Học liệu lớp',
+    );
+    expect(screen.getByTestId('home-course-ck1')).not.toHaveTextContent(
+      'Yêu cầu đăng nhập',
+    );
+    expect(screen.getByTestId('home-course-ch')).toHaveTextContent(
+      'Cần tham gia lớp',
+    );
+    expect(
+      screen.getByTestId('home-course-ch').querySelector('a'),
+    ).toHaveAttribute('href', '/profile#join-class');
+    expect(screen.getByTestId('home-course-ielts')).toHaveTextContent(
+      'Mở công khai',
+    );
   });
 
   it('renders teacher and admin role-specific dashboard shortcuts including /teacher', () => {
@@ -316,19 +351,65 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     ).not.toBeInTheDocument();
     unmount();
 
-    // Authenticated view unlocks class-gated resources in new tab and shows Class Material badge
-    const authResources = projectResourcesForViewer(LEGACY_RESOURCES, true);
+    // Authenticated CK1 student view unlocks CK1 + shared resources and marks unenrolled courses Class Required
+    const authResources = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'student',
+      accessibleCourseSlugs: ['ck1'],
+    });
     render(
       <AppProviders>
         <CourseHubClient
           courses={COURSES}
           resources={authResources}
           isAuthenticated={true}
+          viewerRole="student"
         />
       </AppProviders>,
     );
 
     expect(screen.queryByTestId('courses-guest-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('course-card-ck1')).toHaveTextContent(
+      'Học liệu lớp',
+    );
+    expect(screen.getByTestId('course-card-ck1')).not.toHaveTextContent(
+      'Yêu cầu đăng nhập',
+    );
+    expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
+      '11 tài nguyên',
+    );
+    expect(screen.getByTestId('course-card-ch')).toHaveTextContent(
+      'Cần tham gia lớp',
+    );
+    expect(screen.getByTestId('course-count-ch')).toHaveTextContent(
+      '1 mở / 7 tài nguyên',
+    );
+    expect(screen.getByTestId('course-join-ch')).toHaveAttribute(
+      'href',
+      '/profile#join-class',
+    );
+    expect(screen.getByTestId('course-card-life-pre')).toHaveTextContent(
+      'Cần tham gia lớp',
+    );
+    expect(screen.getByTestId('course-count-life-pre')).toHaveTextContent(
+      '0 mở / 5 tài nguyên',
+    );
+    expect(screen.getByTestId('course-card-speaking')).toHaveTextContent(
+      'Học liệu lớp',
+    );
+    expect(screen.getByTestId('course-count-speaking')).toHaveTextContent(
+      '1 mở / 2 tài nguyên',
+    );
+    expect(screen.getByTestId('resource-join-speaking-life-oral')).toHaveAttribute(
+      'href',
+      '/profile#join-class',
+    );
+    expect(screen.getByTestId('resource-card-ch-u1-lesson')).toHaveTextContent(
+      'Cần tham gia lớp',
+    );
+    expect(screen.getByTestId('resource-join-ch-u1-lesson')).toHaveAttribute(
+      'href',
+      '/profile#join-class',
+    );
     const classCard = screen.getByTestId('resource-card-ck1-u1-lesson');
     expect(classCard).toHaveTextContent('Học liệu lớp');
     expect(classCard).not.toHaveTextContent('Yêu cầu đăng nhập');

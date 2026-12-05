@@ -24,7 +24,9 @@ import {
   type CourseSlug,
   type ResourceType,
 } from '@/lib/courses/catalog';
+import { getUnlockedCourseSlugs } from '@/lib/courses/legacy-resources';
 import type { MessageKey } from '@/lib/i18n/messages';
+import { normalizeRole, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 
 const FOCUS_RING_CLASS =
@@ -45,6 +47,7 @@ interface CourseHubClientProps {
   courses: CourseRecord[];
   resources: CourseHubResource[];
   isAuthenticated: boolean;
+  viewerRole?: UserRole;
   initialCourse?: CourseSlug | 'all';
   initialQuery?: string;
   initialType?: ResourceType | 'all';
@@ -54,11 +57,15 @@ export function CourseHubClient({
   courses,
   resources,
   isAuthenticated,
+  viewerRole,
   initialCourse = 'all',
   initialQuery = '',
   initialType = 'all',
 }: CourseHubClientProps) {
   const { locale, t } = useLanguage();
+  const effectiveRole: UserRole = normalizeRole(
+    viewerRole ?? (isAuthenticated ? 'student' : 'guest'),
+  );
   const [selectedCourse, setSelectedCourse] = useState<CourseSlug | 'all'>(
     initialCourse,
   );
@@ -67,6 +74,11 @@ export function CourseHubClient({
   );
   const [query, setQuery] = useState(initialQuery);
   const [publicOnly, setPublicOnly] = useState(false);
+
+  const unlockedCourseSet = useMemo(
+    () => new Set(getUnlockedCourseSlugs(resources, effectiveRole)),
+    [resources, effectiveRole],
+  );
 
   useEffect(() => {
     setSelectedCourse(initialCourse);
@@ -90,7 +102,7 @@ export function CourseHubClient({
       const prev = counts.get(item.courseSlug) ?? { total: 0, open: 0 };
       counts.set(item.courseSlug, {
         total: prev.total + 1,
-        open: prev.open + (item.isPublic ? 1 : 0),
+        open: prev.open + (item.locked ? 0 : 1),
       });
     }
     return counts;
@@ -247,62 +259,114 @@ export function CourseHubClient({
                 ? COURSE_DESCRIPTIONS[course.slug].en
                 : COURSE_DESCRIPTIONS[course.slug].vi;
             const stat = courseStats.get(course.slug) ?? { total: 0, open: 0 };
+            const isCourseClassLocked =
+              !course.isPublic &&
+              isAuthenticated &&
+              !unlockedCourseSet.has(course.slug);
 
             return (
-              <button
+              <div
                 key={course.id}
-                type="button"
-                onClick={() =>
-                  setSelectedCourse((prev) =>
-                    prev === course.slug ? 'all' : course.slug,
-                  )
-                }
-                aria-pressed={isSelected}
-                data-testid={`course-card-${course.slug}`}
                 className={cn(
-                  'flex flex-col justify-between rounded-xl border p-4 text-left transition-colors cursor-pointer',
-                  FOCUS_RING_CLASS,
+                  'flex flex-col justify-between rounded-xl border transition-colors',
                   isSelected
                     ? 'border-primary bg-surface-subtle ring-2 ring-ring/30'
                     : 'border-border bg-surface hover:border-primary/40',
                 )}
               >
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge variant="secondary">{course.level}</Badge>
-                    <Badge variant={course.isPublic ? 'success' : 'gold'}>
-                      {course.isPublic ? (
-                        <>
-                          <Globe className="h-3 w-3" aria-hidden="true" />
-                          {t('courses.badgePublic')}
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="h-3 w-3" aria-hidden="true" />
-                          {t('courses.badgeLoginRequired')}
-                        </>
-                      )}
-                    </Badge>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedCourse((prev) =>
+                      prev === course.slug ? 'all' : course.slug,
+                    )
+                  }
+                  aria-pressed={isSelected}
+                  data-testid={`course-card-${course.slug}`}
+                  className={cn(
+                    'flex flex-1 flex-col justify-between rounded-xl p-4 text-left cursor-pointer',
+                    FOCUS_RING_CLASS,
+                  )}
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="secondary">{course.level}</Badge>
+                      <Badge
+                        variant={
+                          course.isPublic
+                            ? 'success'
+                            : !isAuthenticated || isCourseClassLocked
+                              ? 'gold'
+                              : 'secondary'
+                        }
+                      >
+                        {course.isPublic ? (
+                          <>
+                            <Globe className="h-3 w-3" aria-hidden="true" />
+                            {t('courses.badgePublic')}
+                          </>
+                        ) : !isAuthenticated ? (
+                          <>
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            {t('courses.badgeLoginRequired')}
+                          </>
+                        ) : isCourseClassLocked ? (
+                          <>
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            {t('courses.badgeClassRequired')}
+                          </>
+                        ) : (
+                          <>
+                            <BookOpen className="h-3 w-3" aria-hidden="true" />
+                            {t('courses.badgeClassAccess')}
+                          </>
+                        )}
+                      </Badge>
+                    </div>
+                    <h3 className="text-sm font-bold text-foreground">{title}</h3>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {desc}
+                    </p>
                   </div>
-                  <h3 className="text-sm font-bold text-foreground">{title}</h3>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {desc}
-                  </p>
-                </div>
 
-                <div className="mt-3 flex items-center justify-between border-t border-border/70 pt-2.5 text-xs font-medium text-muted-foreground">
-                  <span
-                    data-testid={`course-count-${course.slug}`}
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    {publicOnly
-                      ? `${stat.total} ${t('courses.resourceCountLabel')}`
-                      : `${stat.open} ${t('courses.openCountShort')} / ${stat.total} ${t('courses.resourceCountLabel')}`}
-                  </span>
-                  <span className="text-primary">{course.slug.toUpperCase()}</span>
-                </div>
-              </button>
+                  <div className="mt-3 flex w-full items-center justify-between border-t border-border/70 pt-2.5 text-xs font-medium text-muted-foreground">
+                    <span
+                      data-testid={`course-count-${course.slug}`}
+                      className="inline-flex items-center gap-1.5"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      {publicOnly || stat.open === stat.total
+                        ? `${stat.total} ${t('courses.resourceCountLabel')}`
+                        : `${stat.open} ${t('courses.openCountShort')} / ${stat.total} ${t('courses.resourceCountLabel')}`}
+                    </span>
+                    <span className="text-primary">{course.slug.toUpperCase()}</span>
+                  </div>
+                </button>
+
+                {isCourseClassLocked && (
+                  <div className="border-t border-border/70 px-4 py-2.5">
+                    <Link
+                      href={
+                        effectiveRole === 'teacher'
+                          ? '/teacher/classes'
+                          : '/profile#join-class'
+                      }
+                      data-testid={`course-join-${course.slug}`}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-accent-gold-text hover:underline',
+                        FOCUS_RING_CLASS,
+                      )}
+                    >
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>
+                        {effectiveRole === 'teacher'
+                          ? t('courses.teacherClassRequiredCta')
+                          : t('courses.joinClassToUnlock')}
+                      </span>
+                    </Link>
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>
@@ -435,6 +499,12 @@ export function CourseHubClient({
                           <Globe className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgePublic')}
                         </Badge>
+                      ) : resource.locked &&
+                        resource.lockReason === 'class_required' ? (
+                        <Badge variant="gold">
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassRequired')}
+                        </Badge>
                       ) : resource.locked ? (
                         <Badge variant="gold">
                           <Lock className="h-3 w-3" aria-hidden="true" />
@@ -484,6 +554,31 @@ export function CourseHubClient({
                         <span>{t('courses.openNewTab')}</span>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       </a>
+                    ) : resource.lockReason === 'class_required' &&
+                      effectiveRole === 'teacher' ? (
+                      <Link
+                        href="/teacher/classes"
+                        data-testid={`resource-teacher-classes-${resource.id}`}
+                        className={cn(
+                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent-gold/30 bg-accent-gold-bg px-3 text-xs font-semibold text-accent-gold-text transition-opacity hover:opacity-90',
+                          FOCUS_RING_CLASS,
+                        )}
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('courses.teacherClassRequiredCta')}</span>
+                      </Link>
+                    ) : resource.lockReason === 'class_required' ? (
+                      <Link
+                        href="/profile#join-class"
+                        data-testid={`resource-join-${resource.id}`}
+                        className={cn(
+                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-accent-gold/30 bg-accent-gold-bg px-3 text-xs font-semibold text-accent-gold-text transition-opacity hover:opacity-90',
+                          FOCUS_RING_CLASS,
+                        )}
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{t('courses.joinClassToUnlock')}</span>
+                      </Link>
                     ) : (
                       <Link
                         href={loginHref}

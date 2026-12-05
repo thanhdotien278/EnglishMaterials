@@ -39,13 +39,14 @@ export default async function CoursesPage({
   const initialCourse = isValidCourseSlug(rawCourse) ? rawCourse : 'all';
   const initialType = isValidResourceType(rawType) ? rawType : 'all';
 
-  const { courses, resources } = await getCourseHubData(Boolean(session));
+  const { courses, resources, viewerRole } = await getCourseHubData(session);
 
   return (
     <CourseHubClient
       courses={courses}
       resources={resources}
       isAuthenticated={Boolean(session)}
+      viewerRole={viewerRole}
       initialCourse={initialCourse}
       initialQuery={rawQuery}
       initialType={initialType}

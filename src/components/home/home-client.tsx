@@ -18,7 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
-import type { ComponentType } from 'react';
+import { useMemo, type ComponentType } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import type { ShellUser } from '@/components/shell/app-topbar';
 import { Badge } from '@/components/ui/badge';
@@ -27,7 +27,13 @@ import {
   COURSE_DESCRIPTIONS,
   type CourseHubResource,
   type CourseRecord,
+  type CourseSlug,
 } from '@/lib/courses/catalog';
+import {
+  getUnlockedCourseSlugs,
+  LEGACY_RESOURCES,
+  projectResourcesForViewer,
+} from '@/lib/courses/legacy-resources';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
@@ -220,6 +226,7 @@ interface HomeClientProps {
   courses: CourseRecord[];
   featuredPublicResources: CourseHubResource[];
   enrolledClasses?: StudentEnrollmentItem[];
+  unlockedCourseSlugs?: CourseSlug[];
   stats: HomeStats;
 }
 
@@ -228,12 +235,34 @@ export function HomeClient({
   courses,
   featuredPublicResources,
   enrolledClasses = [],
+  unlockedCourseSlugs,
   stats,
 }: HomeClientProps) {
   const { locale, t } = useLanguage();
 
   const authenticatedRole: Exclude<UserRole, 'guest'> | null =
     user && user.role !== 'guest' ? user.role : null;
+
+  const unlockedCourseSet = useMemo(() => {
+    if (unlockedCourseSlugs) {
+      return new Set<CourseSlug>(unlockedCourseSlugs);
+    }
+    if (!authenticatedRole) {
+      return new Set<CourseSlug>();
+    }
+    if (authenticatedRole === 'admin') {
+      return new Set<CourseSlug>(courses.map((course) => course.slug));
+    }
+    const scopedResources = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: authenticatedRole,
+      accessibleCourseSlugs: enrolledClasses
+        .filter((item) => item.status === 'active')
+        .map((item) => item.courseSlug),
+    });
+    return new Set<CourseSlug>(
+      getUnlockedCourseSlugs(scopedResources, authenticatedRole),
+    );
+  }, [unlockedCourseSlugs, authenticatedRole, courses, enrolledClasses]);
 
   return (
     <div className="space-y-8">
@@ -545,6 +574,10 @@ export function HomeClient({
               locale === 'en'
                 ? COURSE_DESCRIPTIONS[course.slug].en
                 : COURSE_DESCRIPTIONS[course.slug].vi;
+            const isCourseClassLocked =
+              !course.isPublic &&
+              Boolean(authenticatedRole) &&
+              !unlockedCourseSet.has(course.slug);
 
             return (
               <article
@@ -557,16 +590,34 @@ export function HomeClient({
                     <Badge variant="secondary">
                       {t('home.programLevelLabel')}: {course.level}
                     </Badge>
-                    <Badge variant={course.isPublic ? 'success' : 'gold'}>
+                    <Badge
+                      variant={
+                        course.isPublic
+                          ? 'success'
+                          : !authenticatedRole || isCourseClassLocked
+                            ? 'gold'
+                            : 'secondary'
+                      }
+                    >
                       {course.isPublic ? (
                         <>
                           <Globe className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgePublic')}
                         </>
-                      ) : (
+                      ) : !authenticatedRole ? (
                         <>
                           <Lock className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgeLoginRequired')}
+                        </>
+                      ) : isCourseClassLocked ? (
+                        <>
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassRequired')}
+                        </>
+                      ) : (
+                        <>
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassAccess')}
                         </>
                       )}
                     </Badge>
@@ -580,17 +631,38 @@ export function HomeClient({
                 </div>
 
                 <div className="mt-4 border-t border-border pt-3">
-                  <Link
-                    href={`/courses?course=${course.slug}`}
-                    aria-label={`${title} — ${t('home.programViewResources')}`}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
-                      FOCUS_RING_CLASS,
-                    )}
-                  >
-                    <span>{t('home.programViewResources')}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
+                  {isCourseClassLocked ? (
+                    <Link
+                      href={
+                        authenticatedRole === 'teacher'
+                          ? '/teacher/classes'
+                          : '/profile#join-class'
+                      }
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-accent-gold-text hover:underline',
+                        FOCUS_RING_CLASS,
+                      )}
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {authenticatedRole === 'teacher'
+                          ? t('courses.teacherClassRequiredCta')
+                          : t('courses.joinClassToUnlock')}
+                      </span>
+                    </Link>
+                  ) : (
+                    <Link
+                      href={`/courses?course=${course.slug}`}
+                      aria-label={`${title} — ${t('home.programViewResources')}`}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
+                        FOCUS_RING_CLASS,
+                      )}
+                    >
+                      <span>{t('home.programViewResources')}</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  )}
                 </div>
               </article>
             );

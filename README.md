@@ -68,17 +68,18 @@ Many academic English programs rely on disconnected static pages, shared class p
 
 ---
 
-## What's in `v0.3.0`
+## What's in `v0.4.0`
 
 ### Epic 1 — App Shell, Auth, RBAC & Course Hub
 - **Unified Role-Aware App Shell** — Collapsible desktop sidebar, mobile drawer, sticky topbar, instant `VI / EN` switcher, and persistent `Light / Dark` themes.
 - **Personal Authentication & Profile** — Email + Password, Username + Password, and optional Google OAuth powered by Better Auth, plus `/profile` management and forced password rotation (`must_change_password`).
 - **Server-Side RBAC & Route Guards** — Protected layouts and API routes with origin validation and `Cache-Control: no-store` on private responses.
-- **Course Hub (`/courses`) & Idempotent Seed** — Searchable, filterable catalog across 6 canonical programmes (`ck1`, `ch`, `life-pre`, `ielts`, `writing`, `speaking`), gating private links from unauthenticated guests.
+- **Course Hub (`/courses`) & Idempotent Seed** — Searchable, filterable catalog across 6 canonical programmes (`ck1`, `ch`, `life-pre`, `ielts`, `writing`, `speaking`), gating private resources by enrolled/assigned class scope while unlocking shared cross-course resources.
 
-### Epic 2 — Class Management & Student Self-Enrollment
+### Epic 2 — Class Management & Student Enrollment
 - **Classes & Multi-Teacher Assignments (`/teacher/classes`)** — Create and manage classes per course, configure per-class AI daily quotas, rotate Join Codes, and assign multiple teachers with strict RBAC scoping.
-- **Student Self-Enrollment (`/profile`)** — Students join active classes using a Join Code and student code (`class_enrollments`).
+- **Student Self-Enrollment (`/profile`)** — Students join active classes using a Join Code and student code (`class_enrollments`), enforcing at most 1 active class per course per student.
+- **Bulk CSV Student Roster Import** — Transactional CSV roster upload with preview validation, idempotent account linking/creation, and downloadable UTF-8 BOM initial credentials sheet.
 
 ### Epic 3 — Grading Data Layer, Student Results Portal & Revision Loop
 - **Canonical Grading Schema & Rubrics** — PostgreSQL tables for `rubrics`, `assignments`, `submissions`, and `grades` with 4 seeded canonical rubrics (`sentence`, `paragraph`, `vstep_task1`, `essay`) and strict Zod payload validation.
@@ -91,7 +92,12 @@ Many academic English programs rely on disconnected static pages, shared class p
 - **Split-View Grading Workspace (`/teacher/grading/[submissionId]`)** — Two-column workspace pairing the interactive **`InlineAnnotator`** (text-selection highlight spans with error codes, comments, and suggested fixes) with criterion-level rubric scoring, AI-grade seed fallback, draft save (`teacher_reviewed`), single release (`released`), next-ungraded navigation, and batch release (`/api/teacher/grading/batch-release`).
 - **Class Analytics & Reports (`/teacher/reports`)** — Assignment-scoped score distribution, criterion averages, completion rates, first-attempt (`Attempt 1`) leaderboard, common inline mistake breakdown, and UTF-8 BOM CSV export (`/api/teacher/reports?format=csv`).
 
-See [ROADMAP.md](ROADMAP.md) for upcoming phases (Bulk CSV Roster Import and Server-Side AI Writing Assessment).
+### Epic 5 — Unified Writing Studio & Server-Side AI Pre-Grading
+- **Writing Guides Center (`/writing/guides`)** — Step-by-step academic and VSTEP writing guides featuring toggleable `ClauseHighlighter` color-coding and class-scoped access.
+- **5-Mode Timed Writing Practice (`/writing/practice`)** — Unified JSON-driven timed writing workspace with persistent draft autosave, timeout auto-submit, and configurable `strict_mode` integrity telemetry.
+- **Server-Side AI Pre-Grading (`/api/ai/grade`)** — Provider-agnostic AI adapter (`Gemini`, `OpenAI`, `Anthropic`) producing structured rubric scores and inline annotations with per-class daily student quotas.
+
+See [ROADMAP.md](ROADMAP.md) for Phase 3+ plans (Interactive Lesson Modules and 4-Skill Mock Test Engine).
 
 ---
 
