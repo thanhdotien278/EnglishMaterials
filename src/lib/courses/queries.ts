@@ -1,6 +1,10 @@
 import { asc } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { courses } from '@/db/schema';
+import type { AppSession } from '@/lib/auth';
+import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
+import { listClassesForUser } from '@/lib/classes/queries';
+import { normalizeRole, type UserRole } from '@/lib/navigation';
 import {
   CANONICAL_COURSES,
   isValidCourseSlug,
@@ -8,7 +12,11 @@ import {
   type CourseRecord,
   type CourseSlug,
 } from './catalog';
-import { LEGACY_RESOURCES, projectResourcesForViewer } from './legacy-resources';
+import {
+  LEGACY_RESOURCES,
+  projectResourcesForViewer,
+  type CourseHubViewerScope,
+} from './legacy-resources';
 
 function mergeWithCanonicalCourses(rows: CourseRecord[]): CourseRecord[] {
   const bySlug = new Map<CourseSlug, CourseRecord>();
@@ -73,16 +81,70 @@ export async function getCourses(): Promise<CourseRecord[]> {
 export interface CourseHubData {
   courses: CourseRecord[];
   resources: CourseHubResource[];
+  viewerRole: UserRole;
+}
+
+/**
+ * Resolves the server-side course scope for the current session without trusting client inputs.
+ */
+export async function getCourseHubViewerScope(
+  session: AppSession | null,
+): Promise<CourseHubViewerScope> {
+  if (!session) {
+    return { role: 'guest' };
+  }
+
+  const role = normalizeRole(session.user.role);
+  if (role === 'guest') {
+    return { role: 'guest' };
+  }
+  if (role === 'admin') {
+    return { role: 'admin' };
+  }
+
+  if (role === 'teacher') {
+    const result = await listClassesForUser({
+      id: session.user.id,
+      role: 'teacher',
+    });
+    return {
+      role: 'teacher',
+      accessibleCourseSlugs:
+        result.status === 'ok'
+          ? result.classes.map((item) => item.courseSlug)
+          : [],
+    };
+  }
+
+  const enrollments = await listEnrollmentsForUser(session.user.id);
+  const active = enrollments.filter((item) => item.status === 'active');
+
+  return {
+    role: 'student',
+    accessibleCourseSlugs: active.map((item) => item.courseSlug),
+  };
 }
 
 export async function getCourseHubData(
-  isAuthenticated: boolean,
+  viewer: boolean | AppSession | null | CourseHubViewerScope,
 ): Promise<CourseHubData> {
+  let scope: CourseHubViewerScope;
+  if (typeof viewer === 'boolean') {
+    scope = { role: viewer ? 'admin' : 'guest' };
+  } else if (viewer === null) {
+    scope = { role: 'guest' };
+  } else if ('user' in viewer) {
+    scope = await getCourseHubViewerScope(viewer);
+  } else {
+    scope = viewer;
+  }
+
   const courseList = await getCourses();
-  const resources = projectResourcesForViewer(LEGACY_RESOURCES, isAuthenticated);
+  const resources = projectResourcesForViewer(LEGACY_RESOURCES, scope);
 
   return {
     courses: courseList,
     resources,
+    viewerRole: normalizeRole(scope.role),
   };
 }

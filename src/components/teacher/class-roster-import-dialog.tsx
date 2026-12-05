@@ -134,6 +134,8 @@ function mapApiErrorKey(
       return 'classes.roster.apiError.USER_ROLE_CONFLICT';
     case 'EMAIL_USERNAME_MISMATCH':
       return 'classes.roster.apiError.EMAIL_USERNAME_MISMATCH';
+    case 'COURSE_ENROLLMENT_CONFLICT':
+      return 'classes.roster.apiError.COURSE_ENROLLMENT_CONFLICT';
     case 'CSV_TOO_LARGE':
       return 'classes.roster.apiError.CSV_TOO_LARGE';
     case 'CLASS_NOT_FOUND':

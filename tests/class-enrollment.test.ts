@@ -121,6 +121,9 @@ describe('Join class validation and error mapping', () => {
     expect(mapJoinApiErrorToMessageKey('ALREADY_ENROLLED')).toBe(
       'profile.joinError.alreadyEnrolled',
     );
+    expect(mapJoinApiErrorToMessageKey('ALREADY_ENROLLED_IN_COURSE')).toBe(
+      'profile.joinError.alreadyEnrolledInCourse',
+    );
     expect(mapJoinApiErrorToMessageKey('INVALID_JOIN_CODE')).toBe(
       'profile.joinError.invalidJoinCode',
     );
@@ -225,9 +228,26 @@ describe('joinClassByJoinCode DB logic', () => {
       code: 'ALREADY_ENROLLED',
     });
 
-    // 4. Unique constraint race condition (23505) -> 409 ALREADY_ENROLLED
+    // 4. Already actively enrolled in another class of the same course -> 409 ALREADY_ENROLLED_IN_COURSE
     mockSelectLimit
       .mockResolvedValueOnce([{ ...sampleClassRow, isActive: true }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'enr-other-ck1-class' }]);
+    await expect(
+      enrollmentQueries.joinClassByJoinCode('stu-1', {
+        joinCode: 'ABCD-2345',
+        studentCodeInClass: 'HV07',
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 409,
+      code: 'ALREADY_ENROLLED_IN_COURSE',
+    });
+
+    // 5. Unique constraint race condition (23505) -> 409 ALREADY_ENROLLED
+    mockSelectLimit
+      .mockResolvedValueOnce([{ ...sampleClassRow, isActive: true }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
     mockInsertValues.mockRejectedValueOnce({
       cause: { code: '23505', constraint: 'class_enrollments_class_user_uidx' },
@@ -243,9 +263,10 @@ describe('joinClassByJoinCode DB logic', () => {
       code: 'ALREADY_ENROLLED',
     });
 
-    // 5. Success -> returns StudentEnrollmentItem without joinCode
+    // 6. Success -> returns StudentEnrollmentItem without joinCode
     mockSelectLimit
       .mockResolvedValueOnce([{ ...sampleClassRow, isActive: true }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
     mockInsertValues.mockResolvedValueOnce(undefined);
     const success = await enrollmentQueries.joinClassByJoinCode('stu-1', {

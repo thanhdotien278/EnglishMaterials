@@ -45,6 +45,7 @@ export type RosterImportResult =
         | 'CLASS_NOT_FOUND'
         | 'USER_ROLE_CONFLICT'
         | 'EMAIL_USERNAME_MISMATCH'
+        | 'COURSE_ENROLLMENT_CONFLICT'
         | 'CONFLICT'
         | 'DATABASE_UNAVAILABLE';
       rowNumber?: number;
@@ -67,13 +68,18 @@ class RosterImportConflictError extends Error {
   readonly code:
     | 'CLASS_NOT_FOUND'
     | 'USER_ROLE_CONFLICT'
-    | 'EMAIL_USERNAME_MISMATCH';
+    | 'EMAIL_USERNAME_MISMATCH'
+    | 'COURSE_ENROLLMENT_CONFLICT';
   readonly status: 404 | 409;
   readonly rowNumber?: number;
   readonly username?: string;
 
   constructor(
-    code: 'CLASS_NOT_FOUND' | 'USER_ROLE_CONFLICT' | 'EMAIL_USERNAME_MISMATCH',
+    code:
+      | 'CLASS_NOT_FOUND'
+      | 'USER_ROLE_CONFLICT'
+      | 'EMAIL_USERNAME_MISMATCH'
+      | 'COURSE_ENROLLMENT_CONFLICT',
     status: 404 | 409,
     rowNumber?: number,
     username?: string,
@@ -251,7 +257,12 @@ export async function importClassRoster(
 
     const summary = await db.transaction(async (tx) => {
       const classRows = await tx
-        .select({ id: classes.id, code: classes.code, name: classes.name })
+        .select({
+          id: classes.id,
+          code: classes.code,
+          name: classes.name,
+          courseId: classes.courseId,
+        })
         .from(classes)
         .where(eq(classes.id, trimmedClassId))
         .limit(1);
@@ -317,11 +328,24 @@ export async function importClassRoster(
         ]),
       ];
 
+      const sameCourseClasses =
+        matchedUserIds.length > 0 && classRow.courseId
+          ? await tx
+              .select({ id: classes.id })
+              .from(classes)
+              .where(eq(classes.courseId, classRow.courseId))
+          : [{ id: classRow.id }];
+
+      const sameCourseClassIds = [
+        ...new Set([classRow.id, ...sameCourseClasses.map((item) => item.id)]),
+      ];
+
       const existingEnrollmentsList =
         matchedUserIds.length > 0
           ? await tx
               .select({
                 id: classEnrollments.id,
+                classId: classEnrollments.classId,
                 userId: classEnrollments.userId,
                 studentCodeInClass: classEnrollments.studentCodeInClass,
                 status: classEnrollments.status,
@@ -329,14 +353,26 @@ export async function importClassRoster(
               .from(classEnrollments)
               .where(
                 and(
-                  eq(classEnrollments.classId, classRow.id),
+                  inArray(classEnrollments.classId, sameCourseClassIds),
                   inArray(classEnrollments.userId, matchedUserIds),
                 ),
               )
           : [];
 
       const enrollmentByUserId = new Map(
-        existingEnrollmentsList.map((item) => [item.userId, item]),
+        existingEnrollmentsList
+          .filter((item) => item.classId === classRow.id || !item.classId)
+          .map((item) => [item.userId, item]),
+      );
+      const activeOtherClassUserIds = new Set(
+        existingEnrollmentsList
+          .filter(
+            (item) =>
+              Boolean(item.classId) &&
+              item.classId !== classRow.id &&
+              item.status === 'active',
+          )
+          .map((item) => item.userId),
       );
 
       let createdCount = 0;
@@ -413,6 +449,18 @@ export async function importClassRoster(
           }
 
           const existingEnrollment = enrollmentByUserId.get(existingUser.id);
+          if (
+            activeOtherClassUserIds.has(existingUser.id) &&
+            (!existingEnrollment || existingEnrollment.status === 'dropped')
+          ) {
+            throw new RosterImportConflictError(
+              'COURSE_ENROLLMENT_CONFLICT',
+              409,
+              row.rowNumber,
+              row.username,
+            );
+          }
+
           let outcome: RosterCredentialRow['outcome'];
 
           if (!existingEnrollment) {

@@ -29,6 +29,7 @@ export type JoinClassResult =
         | 'JOIN_CODE_NOT_FOUND'
         | 'CLASS_INACTIVE'
         | 'ALREADY_ENROLLED'
+        | 'ALREADY_ENROLLED_IN_COURSE'
         | 'DATABASE_UNAVAILABLE';
     };
 
@@ -192,6 +193,23 @@ export async function joinClassByJoinCode(
 
     if (existingEnrollment.length > 0) {
       return { ok: false, status: 409, code: 'ALREADY_ENROLLED' };
+    }
+
+    const activeInSameCourse = await db
+      .select({ id: classEnrollments.id })
+      .from(classEnrollments)
+      .innerJoin(classes, eq(classEnrollments.classId, classes.id))
+      .where(
+        and(
+          eq(classEnrollments.userId, userId),
+          eq(classEnrollments.status, 'active'),
+          eq(classes.courseId, targetClass.courseId),
+        ),
+      )
+      .limit(1);
+
+    if (activeInSameCourse.length > 0) {
+      return { ok: false, status: 409, code: 'ALREADY_ENROLLED_IN_COURSE' };
     }
 
     const enrollmentId = randomUUID();

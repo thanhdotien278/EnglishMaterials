@@ -254,6 +254,8 @@ export function mapJoinApiErrorToMessageKey(
       return 'profile.joinError.classInactive';
     case 'ALREADY_ENROLLED':
       return 'profile.joinError.alreadyEnrolled';
+    case 'ALREADY_ENROLLED_IN_COURSE':
+      return 'profile.joinError.alreadyEnrolledInCourse';
     case 'VALIDATION_ERROR':
       return 'profile.joinError.validation';
     default:

@@ -26,6 +26,8 @@ export interface CourseRecord {
   sortOrder: number;
 }
 
+export type CourseResourceLockReason = 'unauthenticated' | 'class_required';
+
 export interface CourseHubResource {
   id: string;
   courseSlug: CourseSlug;
@@ -35,6 +37,7 @@ export interface CourseHubResource {
   unit: string | null;
   isPublic: boolean;
   locked: boolean;
+  lockReason?: CourseResourceLockReason | null;
   externalUrl: string | null;
 }
 

@@ -1,5 +1,7 @@
+import { normalizeRole, type UserRole } from '@/lib/navigation';
 import type {
   CourseHubResource,
+  CourseResourceLockReason,
   CourseSlug,
   ResourceType,
 } from './catalog';
@@ -13,6 +15,7 @@ export interface CourseResourceDefinition {
   description: string;
   unit?: string;
   isPublic: boolean;
+  allowedCourseSlugs?: readonly CourseSlug[];
 }
 
 export const LEGACY_BASE_URL = (
@@ -361,7 +364,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     isPublic: false,
   },
 
-  // Writing Studio timed practice portals (class-gated)
+  // Writing Studio timed practice portals (class-gated, shared across related courses)
   {
     id: 'writing-practice-vstep-t1',
     courseSlug: 'writing',
@@ -372,6 +375,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       '7-step timed letter/email practice with automated pre-check and teacher review queue.',
     unit: 'Timed Practice',
     isPublic: false,
+    allowedCourseSlugs: ['writing', 'ck1', 'ch'],
   },
   {
     id: 'writing-practice-sentence',
@@ -383,6 +387,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       'Guided 4-stage sentence expansion focusing on academic subordination and precision.',
     unit: 'Timed Practice',
     isPublic: false,
+    allowedCourseSlugs: ['writing', 'ck1', 'ch', 'life-pre', 'ielts'],
   },
   {
     id: 'writing-practice-paragraph',
@@ -394,6 +399,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       '55-minute structured paragraph workshop with rubric scoring and rewrite feedback.',
     unit: 'Timed Practice',
     isPublic: false,
+    allowedCourseSlugs: ['writing', 'ck1', 'ch', 'life-pre', 'ielts'],
   },
   {
     id: 'writing-practice-essay',
@@ -405,6 +411,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       '85-minute full academic essay workflow covering planning, drafting, and revision.',
     unit: 'Timed Practice',
     isPublic: false,
+    allowedCourseSlugs: ['writing', 'ck1', 'ch', 'ielts'],
   },
   {
     id: 'writing-practice-life-dh',
@@ -416,9 +423,10 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       'Life Pre-Intermediate HP1–HP4 paragraph writing practice linked to oral exam prompts.',
     unit: 'Timed Practice',
     isPublic: false,
+    allowedCourseSlugs: ['writing', 'life-pre'],
   },
 
-  // Speaking Bank (class-gated)
+  // Speaking Bank (class-gated, shared across related courses)
   {
     id: 'speaking-sdh-bank',
     courseSlug: 'speaking',
@@ -429,6 +437,7 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       'Postgraduate VSTEP Speaking question bank with cue cards, sample frames, and follow-ups.',
     unit: 'Postgraduate (CK1 / CH)',
     isPublic: false,
+    allowedCourseSlugs: ['speaking', 'ck1', 'ch'],
   },
   {
     id: 'speaking-life-oral',
@@ -440,23 +449,68 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
       'Complete oral examination cards and scoring prompts across all four undergraduate terms.',
     unit: 'Life Pre-Int (HP1–HP4)',
     isPublic: false,
+    allowedCourseSlugs: ['speaking', 'life-pre'],
   },
 ];
+
+export interface CourseHubViewerScope {
+  role: UserRole;
+  accessibleCourseSlugs?: Iterable<string>;
+}
 
 export function buildLegacyResourceUrl(legacySlug: string): string {
   const clean = legacySlug.trim().replace(/^\/+|\/+$/g, '');
   return `${LEGACY_BASE_URL}/${clean}/`;
 }
 
+function toNormalizedCourseSet(
+  values: Iterable<string> | undefined,
+): Set<string> {
+  const set = new Set<string>();
+  if (!values) {
+    return set;
+  }
+  for (const value of values) {
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized) {
+        set.add(normalized);
+      }
+    }
+  }
+  return set;
+}
+
 /**
- * Strips private external URLs when viewer is unauthenticated so guests cannot read class-gated links.
+ * Strips private external URLs when viewer lacks authentication or enrolled/assigned class access.
+ * Shared cross-course resources (`allowedCourseSlugs`) unlock when any matching course is accessible.
  */
 export function projectResourcesForViewer(
   resources: readonly CourseResourceDefinition[],
-  isAuthenticated: boolean,
+  viewer: boolean | CourseHubViewerScope,
 ): CourseHubResource[] {
+  const scope: CourseHubViewerScope =
+    typeof viewer === 'boolean'
+      ? { role: viewer ? 'admin' : 'guest' }
+      : viewer;
+  const role = normalizeRole(scope.role);
+  const accessible = toNormalizedCourseSet(scope.accessibleCourseSlugs);
+
   return resources.map((resource) => {
-    const canOpen = resource.isPublic || isAuthenticated;
+    let canOpen = false;
+    let lockReason: CourseResourceLockReason | null = null;
+
+    if (resource.isPublic || role === 'admin') {
+      canOpen = true;
+    } else if (role === 'guest') {
+      canOpen = false;
+      lockReason = 'unauthenticated';
+    } else {
+      const targets = resource.allowedCourseSlugs ?? [resource.courseSlug];
+      canOpen = targets.some((slug) => accessible.has(slug.toLowerCase()));
+      lockReason = canOpen ? null : 'class_required';
+    }
+
     return {
       id: resource.id,
       courseSlug: resource.courseSlug,
@@ -466,7 +520,28 @@ export function projectResourcesForViewer(
       unit: resource.unit ?? null,
       isPublic: resource.isPublic,
       locked: !canOpen,
+      lockReason,
       externalUrl: canOpen ? buildLegacyResourceUrl(resource.legacySlug) : null,
     };
   });
+}
+
+/**
+ * Returns the distinct course slugs whose private resources are unlocked for the viewer.
+ */
+export function getUnlockedCourseSlugs(
+  resources: readonly CourseHubResource[],
+  viewerRole: UserRole,
+): CourseSlug[] {
+  if (normalizeRole(viewerRole) === 'admin') {
+    return [...new Set(resources.map((item) => item.courseSlug))];
+  }
+
+  return [
+    ...new Set(
+      resources
+        .filter((item) => !item.isPublic && !item.locked)
+        .map((item) => item.courseSlug),
+    ),
+  ];
 }
