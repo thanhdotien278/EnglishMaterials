@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import {
   formatScoreValue,
@@ -24,7 +25,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { StateFeedback } from '@/components/ui/state-feedback';
-import { Toast } from '@/components/ui/toast';
 import {
   buildReportCsvFilename,
   type ClientTeacherReportsPayload,
@@ -131,10 +131,6 @@ export function TeacherReportsClient({
   const [data, setData] = useState<ClientTeacherReportsPayload>(initialData);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [toast, setToast] = useState<{
-    kind: 'success' | 'error';
-    message: string;
-  } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
 
@@ -159,7 +155,7 @@ export function TeacherReportsClient({
     abortControllerRef.current = controller;
 
     setIsLoading(true);
-    setToast(null);
+    toast.dismiss('teacher-reports-toast');
 
     try {
       const search = new URLSearchParams();
@@ -197,7 +193,11 @@ export function TeacherReportsClient({
         return;
       }
       if (mountedRef.current && abortControllerRef.current === controller) {
-        setToast({ kind: 'error', message: t('reports.loadError') });
+        toast.error(t('reports.loadError'), {
+          id: 'teacher-reports-toast',
+          testId: 'teacher-reports-toast',
+          duration: Infinity,
+        });
       }
     } finally {
       if (mountedRef.current && abortControllerRef.current === controller) {
@@ -212,7 +212,7 @@ export function TeacherReportsClient({
     }
 
     setIsExporting(true);
-    setToast(null);
+    toast.dismiss('teacher-reports-toast');
 
     try {
       const search = new URLSearchParams({
@@ -256,11 +256,19 @@ export function TeacherReportsClient({
       }
 
       if (mountedRef.current) {
-        setToast({ kind: 'success', message: t('reports.exportSuccess') });
+        toast.success(t('reports.exportSuccess'), {
+          id: 'teacher-reports-toast',
+          testId: 'teacher-reports-toast',
+          duration: 5000,
+        });
       }
     } catch {
       if (mountedRef.current) {
-        setToast({ kind: 'error', message: t('reports.exportError') });
+        toast.error(t('reports.exportError'), {
+          id: 'teacher-reports-toast',
+          testId: 'teacher-reports-toast',
+          duration: Infinity,
+        });
       }
     } finally {
       if (mountedRef.current) {
@@ -396,16 +404,6 @@ export function TeacherReportsClient({
           </div>
         )}
       </section>
-
-      {toast && (
-        <Toast
-          variant={toast.kind}
-          message={toast.message}
-          onDismiss={() => setToast(null)}
-          dismissLabel={t('grading.dismissToast')}
-          testId="teacher-reports-toast"
-        />
-      )}
 
       {data.classes.length === 0 ? (
         <StateFeedback

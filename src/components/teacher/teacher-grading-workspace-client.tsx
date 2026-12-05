@@ -15,6 +15,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { InlineAnnotator } from '@/components/grading/inline-annotator';
 import { useLanguage } from '@/components/providers/language-provider';
 import {
@@ -26,7 +27,6 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Toast } from '@/components/ui/toast';
 import type { SubmissionStatus } from '@/db/schema';
 import {
   calculateTotalScore,
@@ -117,10 +117,6 @@ export function TeacherGradingWorkspaceClient({
   );
   const [aiPregrading, setAiPregrading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{
-    variant: 'success' | 'error';
-    message: string;
-  } | null>(null);
 
   const liveTotalScore = useMemo(
     () => calculateTotalScore(criteriaScores),
@@ -267,7 +263,10 @@ export function TeacherGradingWorkspaceClient({
           ? `${baseMessage} (${firstIssue})`
           : baseMessage;
         setFormError(message);
-        setToast({ variant: 'error', message });
+        toast.error(message, {
+          id: 'grading-workspace-toast',
+          duration: Infinity,
+        });
         return;
       }
 
@@ -290,15 +289,18 @@ export function TeacherGradingWorkspaceClient({
       setInlineAnnotations(payload.grade.inlineAnnotations);
       setModelRewrite(payload.grade.modelRewrite);
       setOverallFeedback(payload.grade.overallFeedback);
-      setToast({
-        variant: 'success',
-        message: t('grading.workspace.toastAiPregraded'),
+      toast.success(t('grading.workspace.toastAiPregraded'), {
+        id: 'grading-workspace-toast',
+        duration: 5000,
       });
       router.refresh();
     } catch {
       const message = t('grading.workspace.aiPregradeError');
       setFormError(message);
-      setToast({ variant: 'error', message });
+      toast.error(message, {
+        id: 'grading-workspace-toast',
+        duration: Infinity,
+      });
     } finally {
       setAiPregrading(false);
     }
@@ -312,7 +314,10 @@ export function TeacherGradingWorkspaceClient({
     if (liveTotalScore > roundScore(detail.rubric.maxScore, 2)) {
       const message = t('grading.workspace.errorValidation');
       setFormError(message);
-      setToast({ variant: 'error', message });
+      toast.error(message, {
+        id: 'grading-workspace-toast',
+        duration: Infinity,
+      });
       return;
     }
 
@@ -352,7 +357,10 @@ export function TeacherGradingWorkspaceClient({
           ? `${baseMessage} (${firstIssue})`
           : baseMessage;
         setFormError(message);
-        setToast({ variant: 'error', message });
+        toast.error(message, {
+          id: 'grading-workspace-toast',
+          duration: Infinity,
+        });
         return;
       }
 
@@ -370,18 +378,23 @@ export function TeacherGradingWorkspaceClient({
       setModelRewrite(payload.grade.modelRewrite);
       setOverallFeedback(payload.grade.overallFeedback);
 
-      setToast({
-        variant: 'success',
-        message:
-          action === 'release'
-            ? t('grading.workspace.toastReleased')
-            : t('grading.workspace.toastDraftSaved'),
-      });
+      toast.success(
+        action === 'release'
+          ? t('grading.workspace.toastReleased')
+          : t('grading.workspace.toastDraftSaved'),
+        {
+          id: 'grading-workspace-toast',
+          duration: 5000,
+        },
+      );
       router.refresh();
     } catch {
       const message = t('grading.error.generic');
       setFormError(message);
-      setToast({ variant: 'error', message });
+      toast.error(message, {
+        id: 'grading-workspace-toast',
+        duration: Infinity,
+      });
     } finally {
       setSavingAction(null);
     }
@@ -392,15 +405,6 @@ export function TeacherGradingWorkspaceClient({
       className="mx-auto max-w-7xl space-y-6"
       data-testid="teacher-grading-workspace"
     >
-      {toast ? (
-        <Toast
-          variant={toast.variant}
-          message={toast.message}
-          dismissLabel={t('grading.dismissToast')}
-          onDismiss={() => setToast(null)}
-        />
-      ) : null}
-
       {/* Top header & navigation */}
       <section className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">

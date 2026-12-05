@@ -442,7 +442,7 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
       );
     });
     await waitFor(() => {
-      expect(screen.getByRole('status')).toHaveTextContent(
+      expect(screen.getByTestId('teacher-reports-toast')).toHaveTextContent(
         'CSV grade sheet downloaded successfully.',
       );
     });
@@ -481,7 +481,7 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
       target: { value: 'class-2' },
     });
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(
+      expect(screen.getByTestId('teacher-reports-toast')).toHaveTextContent(
         'Không thể tải báo cáo lớp lúc này.',
       );
     });
@@ -490,7 +490,7 @@ describe('Teacher reports page & UI (Story 4.3)', () => {
     // Failed CSV export surfaces error alert
     fireEvent.click(screen.getByTestId('export-report-csv-button'));
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent(
+      expect(screen.getByTestId('teacher-reports-toast')).toHaveTextContent(
         'Không thể xuất file CSV.',
       );
     });
