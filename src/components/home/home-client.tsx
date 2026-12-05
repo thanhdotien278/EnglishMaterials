@@ -557,16 +557,29 @@ export function HomeClient({
                     <Badge variant="secondary">
                       {t('home.programLevelLabel')}: {course.level}
                     </Badge>
-                    <Badge variant={course.isPublic ? 'success' : 'gold'}>
+                    <Badge
+                      variant={
+                        course.isPublic
+                          ? 'success'
+                          : !authenticatedRole
+                            ? 'gold'
+                            : 'secondary'
+                      }
+                    >
                       {course.isPublic ? (
                         <>
                           <Globe className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgePublic')}
                         </>
-                      ) : (
+                      ) : !authenticatedRole ? (
                         <>
                           <Lock className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgeLoginRequired')}
+                        </>
+                      ) : (
+                        <>
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassAccess')}
                         </>
                       )}
                     </Badge>

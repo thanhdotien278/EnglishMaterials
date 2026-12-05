@@ -270,16 +270,29 @@ export function CourseHubClient({
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Badge variant="secondary">{course.level}</Badge>
-                    <Badge variant={course.isPublic ? 'success' : 'gold'}>
+                    <Badge
+                      variant={
+                        course.isPublic
+                          ? 'success'
+                          : !isAuthenticated
+                            ? 'gold'
+                            : 'secondary'
+                      }
+                    >
                       {course.isPublic ? (
                         <>
                           <Globe className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgePublic')}
                         </>
-                      ) : (
+                      ) : !isAuthenticated ? (
                         <>
                           <Lock className="h-3 w-3" aria-hidden="true" />
                           {t('courses.badgeLoginRequired')}
+                        </>
+                      ) : (
+                        <>
+                          <BookOpen className="h-3 w-3" aria-hidden="true" />
+                          {t('courses.badgeClassAccess')}
                         </>
                       )}
                     </Badge>
@@ -296,7 +309,7 @@ export function CourseHubClient({
                     className="inline-flex items-center gap-1.5"
                   >
                     <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                    {publicOnly
+                    {publicOnly || isAuthenticated
                       ? `${stat.total} ${t('courses.resourceCountLabel')}`
                       : `${stat.open} ${t('courses.openCountShort')} / ${stat.total} ${t('courses.resourceCountLabel')}`}
                   </span>

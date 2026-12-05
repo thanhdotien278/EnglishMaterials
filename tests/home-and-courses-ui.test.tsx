@@ -133,6 +133,15 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(
       screen.queryByTestId('quick-action-teacher-grading'),
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-course-ck1')).toHaveTextContent(
+      'Học liệu lớp',
+    );
+    expect(screen.getByTestId('home-course-ck1')).not.toHaveTextContent(
+      'Yêu cầu đăng nhập',
+    );
+    expect(screen.getByTestId('home-course-ielts')).toHaveTextContent(
+      'Mở công khai',
+    );
   });
 
   it('renders teacher and admin role-specific dashboard shortcuts including /teacher', () => {
@@ -329,6 +338,18 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
 
     expect(screen.queryByTestId('courses-guest-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('course-card-ck1')).toHaveTextContent(
+      'Học liệu lớp',
+    );
+    expect(screen.getByTestId('course-card-ck1')).not.toHaveTextContent(
+      'Yêu cầu đăng nhập',
+    );
+    expect(screen.getByTestId('course-count-life-pre')).toHaveTextContent(
+      '5 tài nguyên',
+    );
+    expect(screen.getByTestId('course-count-life-pre')).not.toHaveTextContent(
+      '0 mở',
+    );
     const classCard = screen.getByTestId('resource-card-ck1-u1-lesson');
     expect(classCard).toHaveTextContent('Học liệu lớp');
     expect(classCard).not.toHaveTextContent('Yêu cầu đăng nhập');
