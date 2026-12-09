@@ -22,16 +22,30 @@ import {
 } from '@/lib/grading/rubrics-catalog';
 
 describe('Canonical rubrics catalog', () => {
-  it('defines the 4 canonical rubrics with valid criteria sums, error codes, and AI prompts', () => {
+  it('defines the 5 canonical rubrics with valid criteria sums, error codes, and AI prompts', () => {
     const codes = CANONICAL_RUBRICS.map((rubric) => rubric.code);
-    expect(codes).toEqual(['sentence', 'paragraph', 'vstep_task1', 'essay']);
+    expect(codes).toEqual([
+      'sentence',
+      'paragraph',
+      'paragraph_analytic_5',
+      'vstep_task1',
+      'essay',
+    ]);
     expect(codes).toEqual([...RUBRIC_CODES]);
-    expect(new Set(CANONICAL_RUBRICS.map((r) => r.id)).size).toBe(4);
+    expect(new Set(CANONICAL_RUBRICS.map((r) => r.id)).size).toBe(5);
 
     expect(isValidRubricCode('sentence')).toBe(true);
+    expect(isValidRubricCode('paragraph_analytic_5')).toBe(true);
     expect(isValidRubricCode('vstep_task1')).toBe(true);
     expect(isValidRubricCode('unknown')).toBe(false);
     expect(getCanonicalRubricByCode('paragraph')?.id).toBe('rubric-paragraph');
+    expect(getCanonicalRubricByCode('paragraph_analytic_5')?.id).toBe(
+      'rubric-paragraph-analytic-5',
+    );
+    expect(getCanonicalRubricByCode('paragraph_analytic_5')?.maxScore).toBe(25);
+    expect(getCanonicalRubricByCode('paragraph_analytic_5')?.criteria).toHaveLength(
+      5,
+    );
 
     const requiredErrorCodes = [
       'GR',
@@ -49,7 +63,9 @@ describe('Canonical rubrics catalog', () => {
     }
 
     for (const rubric of CANONICAL_RUBRICS) {
-      expect(rubric.maxScore).toBe(10);
+      expect(rubric.maxScore).toBe(
+        rubric.code === 'paragraph_analytic_5' ? 25 : 10,
+      );
       expect(rubric.aiSystemPrompt.trim().length).toBeGreaterThan(20);
 
       const criterionKeys = new Set<string>();
@@ -783,16 +799,16 @@ describe('seedRubrics idempotency', () => {
       mockDb as unknown as Parameters<typeof seedRubrics>[0],
     );
 
-    expect(firstCount).toBe(4);
-    expect(secondCount).toBe(4);
+    expect(firstCount).toBe(5);
+    expect(secondCount).toBe(5);
     expect(transactionCalls).toBe(2);
-    expect(insertedTables).toHaveLength(8);
+    expect(insertedTables).toHaveLength(10);
     expect(insertedTables.every((table) => table === rubrics)).toBe(true);
-    expect(conflictTargets).toHaveLength(8);
+    expect(conflictTargets).toHaveLength(10);
     expect(conflictTargets.every((target) => target === rubrics.code)).toBe(
       true,
     );
-    expect(store.size).toBe(4);
+    expect(store.size).toBe(5);
 
     const updatedParagraph = store.get('paragraph');
     expect(updatedParagraph?.id).toBe('legacy-paragraph-rubric-id');
@@ -825,8 +841,8 @@ describe('seedRubrics idempotency', () => {
     const result = await seedDatabase(
       mockDb as unknown as Parameters<typeof seedDatabase>[0],
     );
-    expect(result).toEqual({ coursesCount: 6, rubricsCount: 4 });
+    expect(result).toEqual({ coursesCount: 6, rubricsCount: 5 });
     expect(tablesSeeded.filter((t) => t === courses)).toHaveLength(6);
-    expect(tablesSeeded.filter((t) => t === rubrics)).toHaveLength(4);
+    expect(tablesSeeded.filter((t) => t === rubrics)).toHaveLength(5);
   });
 });

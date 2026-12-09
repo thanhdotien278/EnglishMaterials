@@ -43,13 +43,23 @@ import {
   type TeacherSubmissionDetail,
 } from '@/lib/grading/workspace';
 import type { AiGradeSuccessData } from '@/lib/ai/grading';
+import { AI_PROVIDER_LIST, type AiProviderId } from '@/lib/ai/models';
+import type { PublicAiGradingOptions } from '@/lib/ai/runtime-config';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { formatScoreDelta } from '@/lib/results/revisions';
 import { cn } from '@/lib/utils';
 
 interface TeacherGradingWorkspaceClientProps {
   detail: TeacherSubmissionDetail;
+  aiOptions?: PublicAiGradingOptions;
+  actorRole?: 'teacher' | 'admin';
 }
+
+const PROVIDER_SHORT_LABEL: Record<AiProviderId, string> = {
+  gemini: 'Gemini',
+  openai: 'ChatGPT',
+  anthropic: 'Claude',
+};
 
 function getWorkspaceStatusBadge(
   status: SubmissionStatus,
@@ -75,6 +85,8 @@ function getWorkspaceStatusBadge(
 
 export function TeacherGradingWorkspaceClient({
   detail,
+  aiOptions,
+  actorRole,
 }: TeacherGradingWorkspaceClientProps) {
   const { locale, t } = useLanguage();
   const router = useRouter();
@@ -89,6 +101,26 @@ export function TeacherGradingWorkspaceClient({
   );
   const usingAiSeed = aiPrefillActive && Boolean(aiGrade);
   const [confirmUnreleaseDraft, setConfirmUnreleaseDraft] = useState(false);
+
+  const defaultProvider: AiProviderId = aiOptions?.activeProvider ?? 'gemini';
+  const [prevAiOptions, setPrevAiOptions] = useState(aiOptions);
+  const [selectedAiProvider, setSelectedAiProvider] =
+    useState<AiProviderId>(defaultProvider);
+  const [selectedAiModel, setSelectedAiModel] = useState<string>(
+    () => aiOptions?.providers[defaultProvider]?.model ?? '',
+  );
+  const [lastAiRunMeta, setLastAiRunMeta] = useState<{
+    provider: AiProviderId;
+    model: string;
+  } | null>(null);
+
+  if (aiOptions !== prevAiOptions) {
+    setPrevAiOptions(aiOptions);
+    if (aiOptions) {
+      setSelectedAiProvider(aiOptions.activeProvider);
+      setSelectedAiModel(aiOptions.providers[aiOptions.activeProvider].model);
+    }
+  }
 
   const [submissionStatus, setSubmissionStatus] = useState<SubmissionStatus>(
     detail.status,
@@ -233,10 +265,23 @@ export function TeacherGradingWorkspaceClient({
     setFormError(null);
 
     try {
+      const requestBody: {
+        submissionId: string;
+        provider?: AiProviderId;
+        model?: string;
+      } = { submissionId: detail.submissionId };
+
+      if (actorRole === 'admin' && aiOptions) {
+        requestBody.provider = selectedAiProvider;
+        if (selectedAiModel.trim()) {
+          requestBody.model = selectedAiModel.trim();
+        }
+      }
+
       const response = await fetch('/api/ai/grade', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submissionId: detail.submissionId }),
+        body: JSON.stringify(requestBody),
       });
 
       const payload = (await response.json().catch(() => null)) as
@@ -276,6 +321,10 @@ export function TeacherGradingWorkspaceClient({
 
       setAiGrade(payload.grade);
       setAiPrefillActive(true);
+      setLastAiRunMeta({
+        provider: payload.provider,
+        model: payload.model,
+      });
       setConfirmUnreleaseDraft(false);
       setSubmissionStatus(payload.submissionStatus);
       if (
@@ -714,9 +763,85 @@ export function TeacherGradingWorkspaceClient({
                     {formatScoreValue(liveTotalScore)} /{' '}
                     {formatScoreValue(detail.rubric.maxScore)}
                   </p>
+                  {roundScore(detail.rubric.maxScore, 2) === 25 ? (
+                    <p
+                      data-testid="workspace-scaled-ten-score"
+                      className="text-[11px] font-semibold text-muted-foreground"
+                    >
+                      {t('grading.workspace.scaledTenLabel')}:{' '}
+                      {formatScoreValue(roundScore(liveTotalScore * 0.4, 2))} / 10
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>
+
+            {aiOptions ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface-subtle/50 px-3 py-2 text-xs">
+                <span
+                  data-testid="active-ai-model-badge"
+                  className="inline-flex items-center gap-1.5 font-medium text-foreground"
+                >
+                  <Sparkles
+                    className="h-3.5 w-3.5 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>{t('grading.workspace.aiActiveModelLabel')}:</span>
+                  <code className="rounded bg-surface px-1.5 py-0.5 font-semibold text-primary">
+                    {PROVIDER_SHORT_LABEL[aiOptions.activeProvider]} ·{' '}
+                    {aiOptions.providers[aiOptions.activeProvider].model}
+                  </code>
+                </span>
+
+                {actorRole === 'admin' ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={t('grading.workspace.aiPickerProviderLabel')}
+                      data-testid="workspace-ai-provider-select"
+                      disabled={aiPregrading || savingAction !== null}
+                      value={selectedAiProvider}
+                      onChange={(event) => {
+                        const nextProv = event.target.value as AiProviderId;
+                        setSelectedAiProvider(nextProv);
+                        setSelectedAiModel(
+                          aiOptions.providers[nextProv].model,
+                        );
+                      }}
+                      className="h-7 rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground"
+                    >
+                      {AI_PROVIDER_LIST.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {PROVIDER_SHORT_LABEL[prov]}
+                          {aiOptions.providers[prov].configured ? '' : ' (!)'}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label={t('grading.workspace.aiPickerModelLabel')}
+                      data-testid="workspace-ai-model-select"
+                      disabled={aiPregrading || savingAction !== null}
+                      value={selectedAiModel}
+                      onChange={(event) =>
+                        setSelectedAiModel(event.target.value)
+                      }
+                      className="h-7 rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground"
+                    >
+                      {Array.from(
+                        new Set([
+                          aiOptions.providers[selectedAiProvider].model,
+                          ...aiOptions.providers[selectedAiProvider]
+                            .recommendedModels,
+                        ]),
+                      ).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {usingAiSeed ? (
               <div
@@ -728,7 +853,12 @@ export function TeacherGradingWorkspaceClient({
                     className="h-3.5 w-3.5 text-primary"
                     aria-hidden="true"
                   />
-                  <span>{t('grading.workspace.aiSeedNotice')}</span>
+                  <span>
+                    {t('grading.workspace.aiSeedNotice')}
+                    {lastAiRunMeta
+                      ? ` (${t('grading.workspace.aiRunMetaLabel')} ${PROVIDER_SHORT_LABEL[lastAiRunMeta.provider]} · ${lastAiRunMeta.model})`
+                      : ''}
+                  </span>
                 </span>
                 <Button
                   type="button"

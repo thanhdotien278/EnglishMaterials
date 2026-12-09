@@ -264,6 +264,14 @@ const CRITERION_ALIASES: Record<RubricCode, Record<string, string>> = {
     gr: 'grammar_accuracy',
     ngu_phap: 'grammar_accuracy',
   },
+  paragraph_analytic_5: {
+    task_fulfilment: 'task_fulfilment',
+    task: 'task_fulfilment',
+    paragraph_structure: 'paragraph_structure',
+    organisation_cohesion: 'organisation_cohesion',
+    lexical_resource: 'lexical_resource',
+    grammatical_accuracy: 'grammatical_accuracy',
+  },
   sentence: {
     task_accuracy: 'task_accuracy',
     task_meaning: 'task_accuracy',

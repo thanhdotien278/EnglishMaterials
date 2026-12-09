@@ -229,6 +229,7 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
 
     expect(messages.systemPrompt).toContain('"task_response"');
     expect(messages.userPrompt).toContain('Week 4 Paragraph');
+    expect(messages.userPrompt).toContain('Actual Student Word Count: 13 words');
     expect(messages.userPrompt).toContain(SAMPLE_ESSAY);
     expect(messages.userPrompt).toContain(`length=${SAMPLE_ESSAY.length}`);
 
@@ -594,5 +595,121 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       ok: true,
       data: { prompt: 'Write a paragraph.' },
     });
+  });
+
+  it('realigns shifted UTF-16 offsets for valid verbatim quotes and supports paragraph_analytic_5 (25pt)', () => {
+    const text =
+      'Students has many challenges, and students has to practice daily.';
+    const firstIdx = text.indexOf('students has');
+    const shiftedPayload = JSON.stringify({
+      criteria_scores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 2,
+        max: c.max,
+        comment: 'Good.',
+      })),
+      inline_annotations: [
+        {
+          start: firstIdx + 3,
+          end: firstIdx + 3 + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'GR',
+          comment: 'Subject-verb agreement.',
+          suggestion: 'students have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Fix SVA.',
+    });
+
+    const realigned = parseAiGradeOutput(shiftedPayload, PARAGRAPH_RUBRIC, text);
+    expect(realigned.ok).toBe(true);
+    if (realigned.ok) {
+      expect(realigned.data.inlineAnnotations[0]).toMatchObject({
+        id: 'ann-1',
+        start: firstIdx,
+        end: firstIdx + 'students has'.length,
+        quote: 'students has',
+      });
+    }
+
+    // Avoids duplicate ann-2 ID collision & preserves repeated exact offsets
+    const repeatedText =
+      'We know students has issues, and students has to practice daily.';
+    const firstLowerIdx = repeatedText.indexOf('students has');
+    const secondIdx = repeatedText.indexOf('students has', firstLowerIdx + 1);
+    const collisionAndRepeatedPayload = JSON.stringify({
+      criteria_scores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 2,
+        max: c.max,
+        comment: 'Good.',
+      })),
+      inline_annotations: [
+        {
+          id: 'ann-2',
+          start: secondIdx,
+          end: secondIdx + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'GR',
+          comment: 'First note on second occurrence.',
+          suggestion: 'students have',
+        },
+        {
+          start: secondIdx,
+          end: secondIdx + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'VOC',
+          comment: 'Second note on exact same occurrence.',
+          suggestion: 'learners have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Fix SVA.',
+    });
+    const noCollision = parseAiGradeOutput(
+      collisionAndRepeatedPayload,
+      PARAGRAPH_RUBRIC,
+      repeatedText,
+    );
+    expect(noCollision.ok).toBe(true);
+    if (noCollision.ok) {
+      expect(noCollision.data.inlineAnnotations[0]?.id).toBe('ann-2');
+      expect(noCollision.data.inlineAnnotations[1]?.id).toBe('ann-3');
+      expect(noCollision.data.inlineAnnotations[1]?.start).toBe(secondIdx);
+    }
+
+    const rubric5c = getCanonicalRubricByCode('paragraph_analytic_5')!;
+    const fiveCriteriaPayload = JSON.stringify({
+      criteria_scores: rubric5c.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 4,
+        max: c.max,
+        comment: 'Đạt mức 4.',
+      })),
+      inline_annotations: [
+        {
+          id: 'ann-sva',
+          start: 0,
+          end: 12,
+          quote: 'Students has',
+          errorCode: 'SVA',
+          comment: 'Chia động từ theo chủ ngữ số nhiều.',
+          suggestion: 'Students have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Điểm mạnh: rõ ý.',
+    });
+    const parsed5c = parseAiGradeOutput(fiveCriteriaPayload, rubric5c, text);
+    expect(parsed5c.ok).toBe(true);
+    if (parsed5c.ok) {
+      expect(parsed5c.data.totalScore).toBe(20);
+      expect(parsed5c.data.maxScore).toBe(25);
+      expect(parsed5c.data.inlineAnnotations[0]?.errorCode).toBe('SVA');
+    }
   });
 });

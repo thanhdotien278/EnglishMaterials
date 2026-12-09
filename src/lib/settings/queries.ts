@@ -2,17 +2,66 @@ import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { systemSettings, user } from '@/db/schema';
 import {
+  AI_PROVIDER_LIST,
+  isValidAiModelName,
+  type AiProviderId,
+} from '@/lib/ai/models';
+import {
   buildRuntimeSystemSettings,
   coerceStoredSettingValue,
   DEFAULT_RUNTIME_SYSTEM_SETTINGS,
   SYSTEM_SETTINGS_DEFINITIONS,
+  unwrapStoredSettingValue,
   validateSettingUpdate,
   wrapSettingValueForStorage,
   type RuntimeSystemSettings,
   type SettingValidationErrorCode,
+  type SystemSettingDefinition,
   type SystemSettingKey,
+  type SystemSettingValue,
   type SystemSettingView,
 } from './schema';
+import {
+  decryptSecret,
+  encryptSecret,
+  maskApiKeyPreview,
+} from './secret-crypto';
+
+function isEnvKeyConfigured(provider?: AiProviderId): boolean {
+  switch (provider) {
+    case 'gemini':
+      return Boolean(process.env.GEMINI_API_KEY?.trim());
+    case 'openai':
+      return Boolean(process.env.OPENAI_API_KEY?.trim());
+    case 'anthropic':
+      return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+    default:
+      return false;
+  }
+}
+
+function resolveEffectiveDefaultValue(
+  def: SystemSettingDefinition,
+): SystemSettingValue {
+  if (def.key === 'ai.active_provider') {
+    const envProvider = process.env.AI_PROVIDER?.trim().toLowerCase() ?? '';
+    if ((AI_PROVIDER_LIST as readonly string[]).includes(envProvider)) {
+      return envProvider;
+    }
+  } else if (def.kind === 'model' && def.provider) {
+    const envRaw =
+      def.provider === 'gemini'
+        ? process.env.GEMINI_MODEL
+        : def.provider === 'openai'
+          ? process.env.OPENAI_MODEL
+          : process.env.ANTHROPIC_MODEL;
+    const envModel = envRaw?.trim() ?? '';
+    if (envModel && isValidAiModelName(envModel)) {
+      return envModel;
+    }
+  }
+  return def.defaultValue;
+}
 
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -43,13 +92,56 @@ export async function listSystemSettingsForAdmin(): Promise<ListSystemSettingsRe
     const settings: SystemSettingView[] = SYSTEM_SETTINGS_DEFINITIONS.map(
       (def) => {
         const stored = rowMap.get(def.key);
+        const effectiveDefault = resolveEffectiveDefaultValue(def);
+        if (def.kind === 'secret') {
+          const envFallbackConfigured = isEnvKeyConfigured(def.provider);
+          if (!stored) {
+            return {
+              key: def.key,
+              group: def.group,
+              kind: def.kind,
+              value: '',
+              defaultValue: '',
+              isOverridden: false,
+              updatedAt: null,
+              updatedByName: null,
+              hasSecret: false,
+              secretPreview: null,
+              secretCorrupted: false,
+              envFallbackConfigured,
+            };
+          }
+
+          const rawUnwrapped = unwrapStoredSettingValue(stored.value);
+          const decrypted =
+            typeof rawUnwrapped === 'string'
+              ? decryptSecret(rawUnwrapped)
+              : null;
+          const hasSecret = Boolean(decrypted && decrypted.trim().length > 0);
+          return {
+            key: def.key,
+            group: def.group,
+            kind: def.kind,
+            value: '',
+            defaultValue: '',
+            isOverridden: true,
+            updatedAt: toIsoString(stored.updatedAt),
+            updatedByName: stored.updatedByName ?? null,
+            hasSecret,
+            secretPreview:
+              hasSecret && decrypted ? maskApiKeyPreview(decrypted) : null,
+            secretCorrupted: !hasSecret,
+            envFallbackConfigured,
+          };
+        }
+
         if (!stored) {
           return {
             key: def.key,
             group: def.group,
             kind: def.kind,
-            value: def.defaultValue,
-            defaultValue: def.defaultValue,
+            value: effectiveDefault,
+            defaultValue: effectiveDefault,
             isOverridden: false,
             updatedAt: null,
             updatedByName: null,
@@ -61,7 +153,7 @@ export async function listSystemSettingsForAdmin(): Promise<ListSystemSettingsRe
           group: def.group,
           kind: def.kind,
           value: coerceStoredSettingValue(def, stored.value),
-          defaultValue: def.defaultValue,
+          defaultValue: effectiveDefault,
           isOverridden: true,
           updatedAt: toIsoString(stored.updatedAt),
           updatedByName: stored.updatedByName ?? null,
@@ -85,7 +177,10 @@ export type UpsertSystemSettingResult =
   | {
       ok: false;
       status: 400 | 503;
-      code: SettingValidationErrorCode | 'DATABASE_UNAVAILABLE';
+      code:
+        | SettingValidationErrorCode
+        | 'DATABASE_UNAVAILABLE'
+        | 'SECRET_ENCRYPTION_UNCONFIGURED';
     };
 
 export async function upsertSystemSetting(
@@ -110,7 +205,20 @@ export async function upsertSystemSetting(
         .where(eq(systemSettings.key, validation.key));
     } else {
       const now = new Date();
-      const storedPayload = wrapSettingValueForStorage(validation.value);
+      let valueToStore = validation.value;
+      if (validation.definition.kind === 'secret') {
+        try {
+          valueToStore = encryptSecret(String(validation.value));
+        } catch (error) {
+          console.error('[settings] Secret encryption failed:', error);
+          return {
+            ok: false,
+            status: 503,
+            code: 'SECRET_ENCRYPTION_UNCONFIGURED',
+          };
+        }
+      }
+      const storedPayload = wrapSettingValueForStorage(valueToStore);
       await db
         .insert(systemSettings)
         .values({

@@ -401,4 +401,174 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
     expect(announcementInput.value).toBe('Thông báo chưa lưu');
     expect(displayNameInput.value).toBe('  EnglishMaterials  ');
   });
+
+  it('renders AI & Grading tab with Claude/ChatGPT/Gemini settings, masked secret save, model picker, and test connection', async () => {
+    const initial = makeInitialSettings().map((item) =>
+      item.key === 'ai.openai_api_key'
+        ? { ...item, envFallbackConfigured: true }
+        : item,
+    );
+
+    const afterSaveKey = initial.map((item) =>
+      item.key === 'ai.anthropic_api_key'
+        ? {
+            ...item,
+            value: '',
+            isOverridden: true,
+            hasSecret: true,
+            secretPreview: '••••7890',
+          }
+        : item,
+    );
+
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          setting: afterSaveKey.find((s) => s.key === 'ai.anthropic_api_key'),
+          settings: afterSaveKey,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          provider: 'openai',
+          model: 'gpt-4o',
+          keySource: 'env',
+          latencyMs: 245,
+        }),
+      });
+
+    render(
+      <AppProviders>
+        <AdminSettingsClient initialSettings={initial} />
+      </AppProviders>,
+    );
+
+    fireEvent.click(screen.getByTestId('settings-tab-ai'));
+    expect(screen.getByTestId('ai-settings-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-provider-card-gemini')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-provider-card-openai')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-provider-card-anthropic')).toBeInTheDocument();
+
+    // OpenAI shows .env source badge
+    expect(screen.getByTestId('ai-provider-card-openai')).toHaveTextContent(
+      'Đang dùng .env',
+    );
+
+    // Save Anthropic API key -> sends PATCH and updates preview mask without keeping raw key in input
+    const claudeKeyInput = screen.getByTestId(
+      'setting-input-ai.anthropic_api_key',
+    ) as HTMLInputElement;
+    expect(claudeKeyInput.type).toBe('password');
+    fireEvent.change(claudeKeyInput, {
+      target: { value: 'sk-ant-test-key-7890' },
+    });
+    fireEvent.click(screen.getByTestId('setting-save-ai.anthropic_api_key'));
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'ai.anthropic_api_key',
+          value: 'sk-ant-test-key-7890',
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('ai-provider-card-anthropic'),
+      ).toHaveTextContent('••••7890');
+    });
+    expect(claudeKeyInput.value).toBe('');
+
+    // Test connection on OpenAI (verifies URL, payload, and latency rendering)
+    fireEvent.click(screen.getByTestId('ai-test-btn-openai'));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/api/admin/settings/ai-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'openai', model: 'gpt-4o' }),
+      });
+      expect(screen.getByTestId('ai-test-result-openai')).toHaveTextContent(
+        'Kết nối thành công (gpt-4o · 245ms)',
+      );
+    });
+
+    // Test failed connection renders error alert with upstream detail
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({
+        ok: false,
+        error: 'AI_PROVIDER_ERROR',
+        detail: 'anthropic returned HTTP 401.',
+        message: {
+          vi: 'Không thể kết nối hoặc nhận phản hồi hợp lệ từ nhà cung cấp AI.',
+          en: 'Unable to get a valid response.',
+        },
+      }),
+    });
+    fireEvent.click(screen.getByTestId('ai-test-btn-anthropic'));
+    await waitFor(() => {
+      const alertEl = screen.getByTestId('ai-test-result-anthropic');
+      expect(alertEl).toHaveAttribute('role', 'alert');
+      expect(alertEl).toHaveTextContent('anthropic returned HTTP 401.');
+    });
+
+    // Switch Gemini model select to custom, verify custom input appears, save active provider, and clear DB key
+    fireEvent.change(screen.getByTestId('ai-model-select-gemini'), {
+      target: { value: '__custom__' },
+    });
+    const customModelInput = screen.getByTestId(
+      'setting-input-ai.gemini_model',
+    ) as HTMLInputElement;
+    expect(customModelInput).toBeInTheDocument();
+    fireEvent.change(customModelInput, { target: { value: 'gemini-custom-x' } });
+    expect(screen.getByTestId('setting-save-ai.gemini_model')).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('ai-active-provider-option-openai'));
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        setting: {
+          ...afterSaveKey.find((s) => s.key === 'ai.active_provider'),
+          value: 'openai',
+          isOverridden: true,
+        },
+        settings: afterSaveKey.map((s) =>
+          s.key === 'ai.active_provider'
+            ? { ...s, value: 'openai', isOverridden: true }
+            : s,
+        ),
+      }),
+    });
+    fireEvent.click(screen.getByTestId('setting-save-ai.active_provider'));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'ai.active_provider', value: 'openai' }),
+      });
+    });
+
+    // Clear DB key for Anthropic
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        setting: initial.find((s) => s.key === 'ai.anthropic_api_key'),
+        settings: initial,
+      }),
+    });
+    fireEvent.click(screen.getByTestId('setting-reset-ai.anthropic_api_key'));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'ai.anthropic_api_key', value: null }),
+      });
+    });
+  });
 });

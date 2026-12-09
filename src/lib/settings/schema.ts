@@ -1,8 +1,25 @@
 import { z } from 'zod';
+import {
+  AI_PROVIDER_LIST,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  isValidAiModelName,
+  type AiProviderId,
+} from '@/lib/ai/models';
 import type { MessageKey } from '@/lib/i18n/messages';
 
-export type SettingGroup = 'site' | 'maintenance' | 'policy';
-export type SettingKind = 'text' | 'email' | 'textarea' | 'boolean' | 'integer';
+export type SettingGroup = 'site' | 'maintenance' | 'policy' | 'ai';
+export type SettingKind =
+  | 'text'
+  | 'email'
+  | 'textarea'
+  | 'boolean'
+  | 'integer'
+  | 'select'
+  | 'model'
+  | 'secret';
 
 export const SYSTEM_SETTING_KEYS = [
   'site.display_name',
@@ -12,6 +29,13 @@ export const SYSTEM_SETTING_KEYS = [
   'maintenance.message',
   'policy.default_ai_daily_quota',
   'policy.default_review_sla_hours',
+  'ai.active_provider',
+  'ai.gemini_model',
+  'ai.openai_model',
+  'ai.anthropic_model',
+  'ai.gemini_api_key',
+  'ai.openai_api_key',
+  'ai.anthropic_api_key',
 ] as const;
 
 export type SystemSettingKey = (typeof SYSTEM_SETTING_KEYS)[number];
@@ -28,6 +52,8 @@ export interface SystemSettingDefinition {
   maxLength?: number;
   min?: number;
   max?: number;
+  options?: readonly string[];
+  provider?: AiProviderId;
 }
 
 export interface SystemSettingView {
@@ -39,6 +65,10 @@ export interface SystemSettingView {
   isOverridden: boolean;
   updatedAt: string | null;
   updatedByName: string | null;
+  hasSecret?: boolean;
+  secretPreview?: string | null;
+  secretCorrupted?: boolean;
+  envFallbackConfigured?: boolean;
 }
 
 export interface RuntimeSystemSettings {
@@ -125,6 +155,81 @@ export const SYSTEM_SETTINGS_DEFINITIONS: readonly SystemSettingDefinition[] = [
     min: 1,
     max: 720,
   },
+  {
+    key: 'ai.active_provider',
+    group: 'ai',
+    kind: 'select',
+    defaultValue: DEFAULT_AI_PROVIDER,
+    labelKey: 'admin.settings.key.aiActiveProvider.label',
+    descriptionKey: 'admin.settings.key.aiActiveProvider.desc',
+    options: AI_PROVIDER_LIST,
+  },
+  {
+    key: 'ai.gemini_model',
+    group: 'ai',
+    kind: 'model',
+    provider: 'gemini',
+    defaultValue: DEFAULT_GEMINI_MODEL,
+    labelKey: 'admin.settings.key.aiGeminiModel.label',
+    descriptionKey: 'admin.settings.key.aiGeminiModel.desc',
+    minLength: 1,
+    maxLength: 100,
+  },
+  {
+    key: 'ai.openai_model',
+    group: 'ai',
+    kind: 'model',
+    provider: 'openai',
+    defaultValue: DEFAULT_OPENAI_MODEL,
+    labelKey: 'admin.settings.key.aiOpenaiModel.label',
+    descriptionKey: 'admin.settings.key.aiOpenaiModel.desc',
+    minLength: 1,
+    maxLength: 100,
+  },
+  {
+    key: 'ai.anthropic_model',
+    group: 'ai',
+    kind: 'model',
+    provider: 'anthropic',
+    defaultValue: DEFAULT_ANTHROPIC_MODEL,
+    labelKey: 'admin.settings.key.aiAnthropicModel.label',
+    descriptionKey: 'admin.settings.key.aiAnthropicModel.desc',
+    minLength: 1,
+    maxLength: 100,
+  },
+  {
+    key: 'ai.gemini_api_key',
+    group: 'ai',
+    kind: 'secret',
+    provider: 'gemini',
+    defaultValue: '',
+    labelKey: 'admin.settings.key.aiGeminiApiKey.label',
+    descriptionKey: 'admin.settings.key.aiGeminiApiKey.desc',
+    minLength: 8,
+    maxLength: 512,
+  },
+  {
+    key: 'ai.openai_api_key',
+    group: 'ai',
+    kind: 'secret',
+    provider: 'openai',
+    defaultValue: '',
+    labelKey: 'admin.settings.key.aiOpenaiApiKey.label',
+    descriptionKey: 'admin.settings.key.aiOpenaiApiKey.desc',
+    minLength: 8,
+    maxLength: 512,
+  },
+  {
+    key: 'ai.anthropic_api_key',
+    group: 'ai',
+    kind: 'secret',
+    provider: 'anthropic',
+    defaultValue: '',
+    labelKey: 'admin.settings.key.aiAnthropicApiKey.label',
+    descriptionKey: 'admin.settings.key.aiAnthropicApiKey.desc',
+    minLength: 8,
+    maxLength: 512,
+  },
 ];
 
 const DEFINITION_MAP = new Map<SystemSettingKey, SystemSettingDefinition>(
@@ -154,6 +259,7 @@ export type SettingValidationErrorCode =
   | 'UNKNOWN_SETTING_KEY'
   | 'INVALID_SETTING_VALUE'
   | 'INVALID_EMAIL'
+  | 'INVALID_AI_MODEL'
   | 'VALUE_TOO_SHORT'
   | 'VALUE_TOO_LONG'
   | 'VALUE_OUT_OF_RANGE'
@@ -232,16 +338,36 @@ export function validateSettingUpdate(
     if (controlRe.test(trimmed)) {
       return { ok: false, code: 'INVALID_SETTING_VALUE' };
     }
-    if (def.minLength !== undefined && trimmed.length < def.minLength) {
-      return { ok: false, code: 'VALUE_TOO_SHORT' };
-    }
-    if (def.maxLength !== undefined && trimmed.length > def.maxLength) {
-      return { ok: false, code: 'VALUE_TOO_LONG' };
-    }
-    if (def.kind === 'email' && trimmed.length > 0) {
-      const emailCheck = EMAIL_SCHEMA.safeParse(trimmed);
-      if (!emailCheck.success) {
-        return { ok: false, code: 'INVALID_EMAIL' };
+    if (def.kind === 'select') {
+      if (!def.options?.includes(trimmed)) {
+        return { ok: false, code: 'INVALID_SETTING_VALUE' };
+      }
+    } else if (def.kind === 'model') {
+      if (!isValidAiModelName(trimmed)) {
+        return { ok: false, code: 'INVALID_AI_MODEL' };
+      }
+    } else if (def.kind === 'secret') {
+      if (/\s/.test(trimmed)) {
+        return { ok: false, code: 'INVALID_SETTING_VALUE' };
+      }
+      if (def.minLength !== undefined && trimmed.length < def.minLength) {
+        return { ok: false, code: 'VALUE_TOO_SHORT' };
+      }
+      if (def.maxLength !== undefined && trimmed.length > def.maxLength) {
+        return { ok: false, code: 'VALUE_TOO_LONG' };
+      }
+    } else {
+      if (def.minLength !== undefined && trimmed.length < def.minLength) {
+        return { ok: false, code: 'VALUE_TOO_SHORT' };
+      }
+      if (def.maxLength !== undefined && trimmed.length > def.maxLength) {
+        return { ok: false, code: 'VALUE_TOO_LONG' };
+      }
+      if (def.kind === 'email' && trimmed.length > 0) {
+        const emailCheck = EMAIL_SCHEMA.safeParse(trimmed);
+        if (!emailCheck.success) {
+          return { ok: false, code: 'INVALID_EMAIL' };
+        }
       }
     }
     normalized = trimmed;
@@ -261,6 +387,9 @@ export function coerceStoredSettingValue(
   def: SystemSettingDefinition,
   storedValue: unknown,
 ): SystemSettingValue {
+  if (def.kind === 'secret') {
+    return def.defaultValue;
+  }
   const checked = validateSettingUpdate(
     def.key,
     unwrapStoredSettingValue(storedValue),
@@ -329,6 +458,10 @@ export function mapSettingsApiErrorToMessageKey(
       return 'admin.settings.error.unknownKey';
     case 'INVALID_EMAIL':
       return 'admin.settings.error.invalidEmail';
+    case 'INVALID_AI_MODEL':
+      return 'admin.settings.error.invalidModel';
+    case 'SECRET_ENCRYPTION_UNCONFIGURED':
+      return 'admin.settings.error.secretEncryptionUnconfigured';
     case 'VALUE_TOO_SHORT':
       return 'admin.settings.error.tooShort';
     case 'VALUE_TOO_LONG':

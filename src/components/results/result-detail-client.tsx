@@ -306,6 +306,18 @@ export function ResultDetailClient({
                   / {formatScoreValue(detail.grade.maxScore)}
                 </span>
               </p>
+              {Math.round(detail.grade.maxScore * 100) / 100 === 25 ? (
+                <p
+                  data-testid="detail-scaled-ten-score"
+                  className="mt-0.5 text-xs font-semibold text-muted-foreground"
+                >
+                  {t('grading.workspace.scaledTenLabel')}:{' '}
+                  {formatScoreValue(
+                    Math.round(detail.grade.totalScore * 0.4 * 100) / 100,
+                  )}{' '}
+                  / 10
+                </p>
+              ) : null}
               {detail.progression && detail.previousReleasedAttempt && (
                 <div className="mt-2 flex flex-col items-end gap-0.5">
                   <span

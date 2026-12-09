@@ -4,6 +4,7 @@ import { RotateCcw, Save, Settings } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { AiSettingsPanel } from '@/components/admin/ai-settings-panel';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,7 @@ type GroupFilter = 'all' | SettingGroup;
 
 const GROUP_TABS: ReadonlyArray<{ id: GroupFilter; labelKey: MessageKey }> = [
   { id: 'all', labelKey: 'admin.settings.tabs.all' },
+  { id: 'ai', labelKey: 'admin.settings.tabs.ai' },
   { id: 'site', labelKey: 'admin.settings.tabs.site' },
   { id: 'maintenance', labelKey: 'admin.settings.tabs.maintenance' },
   { id: 'policy', labelKey: 'admin.settings.tabs.policy' },
@@ -110,11 +112,16 @@ export function AdminSettingsClient({
   >({});
 
   const visibleSettings = useMemo(() => {
+    if (activeGroup === 'ai') {
+      return [];
+    }
     if (activeGroup === 'all') {
-      return settings;
+      return settings.filter((item) => item.group !== 'ai');
     }
     return settings.filter((item) => item.group === activeGroup);
   }, [settings, activeGroup]);
+
+  const showAiPanel = activeGroup === 'all' || activeGroup === 'ai';
 
   function updateDraft(key: SystemSettingKey, value: string | boolean) {
     setDrafts((prev) => ({ ...prev, [key]: value }));
@@ -253,6 +260,18 @@ export function AdminSettingsClient({
         aria-labelledby={`settings-tab-${activeGroup}`}
         className="space-y-4"
       >
+        {showAiPanel ? (
+          <AiSettingsPanel
+            settings={settings}
+            drafts={drafts}
+            savingKey={savingKey}
+            rowErrors={rowErrors}
+            onUpdateDraft={updateDraft}
+            onSaveSetting={handleSave}
+            onResetSetting={(key) => void submitSettingUpdate(key, null, true)}
+          />
+        ) : null}
+
         {visibleSettings.map((setting) => {
           const def = getSettingDefinition(setting.key);
           if (!def) {
