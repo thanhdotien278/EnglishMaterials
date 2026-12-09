@@ -3,8 +3,12 @@ import { ForbiddenError, UnauthorizedError } from '@/lib/rbac';
 import {
   buildRuntimeSystemSettings,
   DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+  extractSettingsApiErrorCode,
+  mapSettingsApiErrorToMessageKey,
   SYSTEM_SETTINGS_DEFINITIONS,
+  unwrapStoredSettingValue,
   validateSettingUpdate,
+  wrapSettingValueForStorage,
 } from '@/lib/settings/schema';
 
 const mockGetDb = vi.fn();
@@ -84,14 +88,22 @@ describe('system_settings schema, validation, queries, and API routes', () => {
       value: null,
     });
 
+    expect(wrapSettingValueForStorage('2026')).toEqual({ v: '2026' });
+    expect(unwrapStoredSettingValue({ v: '2026' })).toBe('2026');
+    expect(unwrapStoredSettingValue('legacy-bare')).toBe('legacy-bare');
+
     const built = buildRuntimeSystemSettings([
-      { key: 'site.display_name', value: 'Lop Co Huong' },
-      { key: 'maintenance.enabled', value: true },
-      { key: 'policy.default_ai_daily_quota', value: 9999 }, // invalid -> fallback default
+      { key: 'site.display_name', value: { v: '2026' } },
+      { key: 'site.announcement', value: { v: 'true' } },
+      { key: 'maintenance.message', value: { v: '"Notice"' } },
+      { key: 'maintenance.enabled', value: true }, // backward-compatible bare value
+      { key: 'policy.default_ai_daily_quota', value: { v: 9999 } }, // invalid -> fallback default
     ]);
     expect(built).toEqual({
       ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
-      displayName: 'Lop Co Huong',
+      displayName: '2026',
+      announcement: 'true',
+      maintenanceMessage: '"Notice"',
       maintenanceEnabled: true,
       defaultAiDailyQuota: 5,
     });
@@ -101,6 +113,20 @@ describe('system_settings schema, validation, queries, and API routes', () => {
     expect(await getRuntimeSystemSettings()).toEqual(
       DEFAULT_RUNTIME_SYSTEM_SETTINGS,
     );
+
+    mockGetDb.mockReturnValueOnce({
+      select: () => ({
+        from: async () => [
+          { key: 'site.display_name', value: { v: 'Lớp Cô Hương' } },
+          { key: 'maintenance.enabled', value: { v: true } },
+        ],
+      }),
+    });
+    expect(await getRuntimeSystemSettings()).toEqual({
+      ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+      displayName: 'Lớp Cô Hương',
+      maintenanceEnabled: true,
+    });
 
     mockGetDb.mockReturnValueOnce({
       select: () => ({
@@ -124,6 +150,27 @@ describe('system_settings schema, validation, queries, and API routes', () => {
     const forbiddenRes = await GET();
     expect(forbiddenRes.status).toBe(403);
 
+    mockRequireRole.mockRejectedValueOnce(new UnauthorizedError());
+    const patchUnauthRes = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'maintenance.enabled', value: true }),
+      }),
+    );
+    expect(patchUnauthRes.status).toBe(401);
+
+    mockRequireRole.mockRejectedValueOnce(new ForbiddenError());
+    const patchForbiddenRes = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'maintenance.enabled', value: true }),
+      }),
+    );
+    expect(patchForbiddenRes.status).toBe(403);
+    expect(mockRequireRole).toHaveBeenCalledWith(['admin']);
+
     mockIsAllowedRequestOrigin.mockReturnValueOnce(false);
     const badOriginRes = await PATCH(
       new Request('http://localhost/api/admin/settings', {
@@ -137,6 +184,29 @@ describe('system_settings schema, validation, queries, and API routes', () => {
     );
     expect(badOriginRes.status).toBe(403);
 
+    const malformedJsonRes = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid-json',
+      }),
+    );
+    expect(malformedJsonRes.status).toBe(400);
+    expect(await malformedJsonRes.json()).toEqual({ error: 'INVALID_JSON' });
+
+    const arrayBodyRes = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(['not-an-object']),
+      }),
+    );
+    expect(arrayBodyRes.status).toBe(400);
+    expect(await arrayBodyRes.json()).toEqual({
+      error: 'VALIDATION_ERROR',
+      issues: [{ path: 'body', message: 'INVALID_SETTING_VALUE' }],
+    });
+
     const invalidKeyRes = await PATCH(
       new Request('http://localhost/api/admin/settings', {
         method: 'PATCH',
@@ -147,7 +217,27 @@ describe('system_settings schema, validation, queries, and API routes', () => {
     expect(invalidKeyRes.status).toBe(400);
     expect(await invalidKeyRes.json()).toEqual({
       error: 'VALIDATION_ERROR',
-      issues: [{ path: 'value', message: 'UNKNOWN_SETTING_KEY' }],
+      issues: [{ path: 'key', message: 'UNKNOWN_SETTING_KEY' }],
+    });
+
+    mockGetDb.mockReturnValueOnce(null);
+    const getUnavailableRes = await GET();
+    expect(getUnavailableRes.status).toBe(503);
+    expect(await getUnavailableRes.json()).toEqual({
+      error: 'DATABASE_UNAVAILABLE',
+    });
+
+    mockGetDb.mockReturnValueOnce(null);
+    const patchUnavailableRes = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'maintenance.enabled', value: true }),
+      }),
+    );
+    expect(patchUnavailableRes.status).toBe(503);
+    expect(await patchUnavailableRes.json()).toEqual({
+      error: 'DATABASE_UNAVAILABLE',
     });
 
     const storedRows = new Map<
@@ -190,6 +280,7 @@ describe('system_settings schema, validation, queries, and API routes', () => {
     );
     expect(patchEnableRes.status).toBe(200);
     expect(patchEnableRes.headers.get('cache-control')).toBe('no-store');
+    expect(storedRows.get('maintenance.enabled')?.value).toEqual({ v: true });
     const enableJson = await patchEnableRes.json();
     expect(enableJson.setting).toMatchObject({
       key: 'maintenance.enabled',
@@ -225,5 +316,21 @@ describe('system_settings schema, validation, queries, and API routes', () => {
       value: false,
       isOverridden: false,
     });
+
+    expect(
+      extractSettingsApiErrorCode({
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'value', message: 'VALUE_OUT_OF_RANGE' }],
+      }),
+    ).toBe('VALUE_OUT_OF_RANGE');
+    expect(mapSettingsApiErrorToMessageKey('VALUE_OUT_OF_RANGE')).toBe(
+      'admin.settings.error.outOfRange',
+    );
+    expect(mapSettingsApiErrorToMessageKey('UNKNOWN_SETTING_KEY')).toBe(
+      'admin.settings.error.unknownKey',
+    );
+    expect(mapSettingsApiErrorToMessageKey(null)).toBe(
+      'admin.settings.error.generic',
+    );
   });
 });

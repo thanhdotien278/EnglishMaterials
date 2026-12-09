@@ -113,8 +113,35 @@ export function isProtectedLessonOpenPath(raw: string): boolean {
 }
 
 /**
+ * Rejects unsafe URLs and self-referential `/courses/open/...` paths so saved
+ * lessons cannot trigger redirect loops through `/courses/open/[lessonId]`.
+ */
+export function isAllowedLessonTargetUrl(raw: string): boolean {
+  if (!isSafeLessonUrl(raw)) {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/')) {
+    try {
+      const normalizedPath = new URL(trimmed, 'http://localhost').pathname
+        .replace(/\/{2,}/g, '/')
+        .toLowerCase();
+      if (
+        normalizedPath === '/courses/open' ||
+        normalizedPath.startsWith('/courses/open/')
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Projects a lesson URL for client payloads.
- * - Unsafe URLs fail closed (`null`).
+ * - Unsafe or self-referential `/courses/open/...` URLs fail closed (`null`).
  * - Internal app routes (`/writing/guides/...`) remain directly navigable.
  * - External `http(s)://` URLs are replaced by the opaque server redirect path so
  *   raw `source_url` values are never serialized into client HTML/RSC payloads.
@@ -123,14 +150,18 @@ export function projectClientLessonUrl(
   lessonId: string,
   rawUrl: string,
 ): string | null {
-  if (!isSafeLessonUrl(rawUrl)) {
+  if (!isAllowedLessonTargetUrl(rawUrl)) {
     return null;
   }
   const trimmed = rawUrl.trim();
   if (isInternalLessonUrl(trimmed)) {
     return trimmed;
   }
-  return buildLessonOpenPath(lessonId);
+  const normalizedId = typeof lessonId === 'string' ? lessonId.trim() : '';
+  if (!normalizedId) {
+    return null;
+  }
+  return buildLessonOpenPath(normalizedId);
 }
 
 export function normalizeLessonSlug(raw: string): string {
@@ -226,7 +257,10 @@ export const createLessonSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => (value && value.length > 0 ? value : null)),
-  url: z.string().trim().refine(isSafeLessonUrl, { message: 'INVALID_URL' }),
+  url: z
+    .string()
+    .trim()
+    .refine(isAllowedLessonTargetUrl, { message: 'INVALID_URL' }),
   accessScope: z.enum(LESSON_ACCESS_SCOPES, {
     message: 'INVALID_ACCESS_SCOPE',
   }),
@@ -278,7 +312,7 @@ export const updateLessonSchema = z
     url: z
       .string()
       .trim()
-      .refine(isSafeLessonUrl, { message: 'INVALID_URL' })
+      .refine(isAllowedLessonTargetUrl, { message: 'INVALID_URL' })
       .optional(),
     accessScope: z
       .enum(LESSON_ACCESS_SCOPES, { message: 'INVALID_ACCESS_SCOPE' })
@@ -526,7 +560,7 @@ export function parseBulkLessonInput(
       }
     }
 
-    if (!isSafeLessonUrl(rawUrl)) {
+    if (!isAllowedLessonTargetUrl(rawUrl)) {
       errors.push('INVALID_URL');
     }
 
@@ -550,7 +584,7 @@ export function parseBulkLessonInput(
       errors.push('INVALID_ACCESS_SCOPE');
     }
 
-    if (isSafeLessonUrl(rawUrl) && LESSON_SLUG_REGEX.test(slug)) {
+    if (isAllowedLessonTargetUrl(rawUrl) && LESSON_SLUG_REGEX.test(slug)) {
       if (seenSlugs.has(slug)) {
         errors.push('DUPLICATE_IN_BATCH');
       } else {

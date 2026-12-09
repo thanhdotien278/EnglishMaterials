@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { DEFAULT_RUNTIME_SYSTEM_SETTINGS } from '@/lib/settings/schema';
+
 const mockRedirect = vi.fn((url: string): never => {
   throw new Error(`NEXT_REDIRECT:${url}`);
 });
@@ -13,6 +15,7 @@ const mockIsGoogleOAuthConfigured = vi.fn();
 const mockRequirePageAccess = vi.fn();
 const mockNextJsGet = vi.fn();
 const mockNextJsPost = vi.fn();
+const mockGetRuntimeSystemSettings = vi.fn();
 
 vi.mock('next/navigation', () => ({
   redirect: (url: string) => mockRedirect(url),
@@ -55,9 +58,16 @@ vi.mock('@/lib/rbac', () => ({
   requirePageAccess: (opts: unknown) => mockRequirePageAccess(opts),
 }));
 
+vi.mock('@/lib/settings/queries', () => ({
+  getRuntimeSystemSettings: () => mockGetRuntimeSystemSettings(),
+}));
+
 describe('Auth catch-all route and Server Component page guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetRuntimeSystemSettings.mockResolvedValue({
+      ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+    });
   });
 
   it('/api/auth/[...all] returns 503 no-store when getAuth() is null or throws, and delegates when available', async () => {
@@ -209,7 +219,7 @@ describe('Auth catch-all route and Server Component page guards', () => {
     });
 
     const el = await PortalLayout({ children: <div>ChildContent</div> });
-    render(<AppProviders>{el}</AppProviders>);
+    const { unmount } = render(<AppProviders>{el}</AppProviders>);
 
     expect(screen.getByTestId('topbar-profile-link')).toHaveTextContent(
       'English User',
@@ -218,5 +228,33 @@ describe('Auth catch-all route and Server Component page guards', () => {
       'Teacher',
     );
     expect(document.documentElement.lang).toBe('en');
+    unmount();
+
+    mockGetServerSession.mockResolvedValueOnce({
+      user: {
+        id: 'u-stu',
+        name: 'Student One',
+        username: 'stu1',
+        role: 'student',
+        preferredLang: 'vi',
+        mustChangePassword: false,
+      },
+    });
+    mockGetRuntimeSystemSettings.mockResolvedValueOnce({
+      ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+      displayName: 'Cổng Lớp Cô Hương',
+      supportEmail: 'help@example.com',
+      maintenanceEnabled: true,
+      maintenanceMessage: 'Đang bảo trì máy chủ.',
+    });
+    const customEl = await PortalLayout({ children: <div>ChildContent</div> });
+    render(<AppProviders>{customEl}</AppProviders>);
+    expect(screen.getByText('Cổng Lớp Cô Hương')).toBeInTheDocument();
+    expect(screen.getByTestId('system-maintenance-banner')).toHaveTextContent(
+      'Đang bảo trì máy chủ.',
+    );
+    expect(screen.getByTestId('system-maintenance-banner')).toHaveTextContent(
+      'help@example.com',
+    );
   });
 });

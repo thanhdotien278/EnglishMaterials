@@ -4,6 +4,7 @@ import { getServerSession } from '@/lib/auth';
 import {
   buildLegacyResourceUrl,
   findLegacyResourceById,
+  INTERNAL_RESOURCE_URL_BY_ID,
 } from '@/lib/courses/legacy-resources';
 import { getCourseHubViewerScope } from '@/lib/courses/queries';
 import {
@@ -11,8 +12,12 @@ import {
   getLessonForOpenById,
   type LessonRecord,
 } from '@/lib/lessons/queries';
-import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
-import { NO_STORE_HEADERS } from '@/lib/rbac';
+import {
+  buildLessonOpenPath,
+  isAllowedLessonTargetUrl,
+  isInternalLessonUrl,
+} from '@/lib/lessons/validation';
+import { buildLoginRedirectUrl } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,21 +33,33 @@ interface OpenLessonRouteContext {
   params: Promise<{ lessonId: string }>;
 }
 
+function prefersHtmlNavigation(request: Request): boolean {
+  const dest = request.headers.get('sec-fetch-dest')?.toLowerCase() ?? '';
+  const accept = request.headers.get('accept')?.toLowerCase() ?? '';
+  return dest === 'document' || accept.includes('text/html');
+}
+
 export async function GET(request: Request, context: OpenLessonRouteContext) {
   const { lessonId } = await context.params;
   const trimmedId = lessonId?.trim() ?? '';
   if (!trimmedId || trimmedId.length > MAX_LESSON_ID_LENGTH) {
     return NextResponse.json(
       { error: 'LESSON_NOT_FOUND' },
-      { status: 404, headers: NO_STORE_HEADERS },
+      { status: 404, headers: REDIRECT_SECURITY_HEADERS },
     );
   }
 
   const session = await getServerSession();
   if (session && session.user.isActive === false) {
+    if (prefersHtmlNavigation(request)) {
+      return NextResponse.redirect(new URL('/account-inactive', request.url), {
+        status: 302,
+        headers: REDIRECT_SECURITY_HEADERS,
+      });
+    }
     return NextResponse.json(
       { error: 'ACCOUNT_INACTIVE' },
-      { status: 403, headers: NO_STORE_HEADERS },
+      { status: 403, headers: REDIRECT_SECURITY_HEADERS },
     );
   }
 
@@ -66,22 +83,19 @@ export async function GET(request: Request, context: OpenLessonRouteContext) {
   } else if (lookup.status === 'not_found') {
     return NextResponse.json(
       { error: 'LESSON_NOT_FOUND' },
-      { status: 404, headers: NO_STORE_HEADERS },
+      { status: 404, headers: REDIRECT_SECURITY_HEADERS },
+    );
+  } else if (lookup.status === 'error') {
+    return NextResponse.json(
+      { error: 'DATABASE_UNAVAILABLE' },
+      { status: 503, headers: REDIRECT_SECURITY_HEADERS },
     );
   } else {
     const legacy = findLegacyResourceById(trimmedId);
     if (!legacy) {
       return NextResponse.json(
-        {
-          error:
-            lookup.status === 'error'
-              ? 'DATABASE_UNAVAILABLE'
-              : 'LESSON_NOT_FOUND',
-        },
-        {
-          status: lookup.status === 'error' ? 503 : 404,
-          headers: NO_STORE_HEADERS,
-        },
+        { error: 'LESSON_NOT_FOUND' },
+        { status: 404, headers: REDIRECT_SECURITY_HEADERS },
       );
     }
 
@@ -94,33 +108,46 @@ export async function GET(request: Request, context: OpenLessonRouteContext) {
       allowedClassIds: [],
       allowedUserIds: [],
     };
-    targetUrl = buildLegacyResourceUrl(legacy.legacySlug);
+    targetUrl =
+      INTERNAL_RESOURCE_URL_BY_ID[legacy.id] ??
+      buildLegacyResourceUrl(legacy.legacySlug);
   }
 
-  const viewerScope = await getCourseHubViewerScope(effectiveSession);
-  const { canOpen, lockReason } = evaluateLessonAccess(
-    accessTarget,
-    viewerScope,
-  );
+  const { canOpen, lockReason } =
+    accessTarget.accessScope === 'public'
+      ? { canOpen: true, lockReason: null }
+      : evaluateLessonAccess(
+          accessTarget,
+          await getCourseHubViewerScope(effectiveSession),
+        );
 
   if (!canOpen) {
     if (lockReason === 'unauthenticated') {
+      if (prefersHtmlNavigation(request)) {
+        return NextResponse.redirect(
+          new URL(
+            buildLoginRedirectUrl(buildLessonOpenPath(trimmedId)),
+            request.url,
+          ),
+          { status: 302, headers: REDIRECT_SECURITY_HEADERS },
+        );
+      }
       return NextResponse.json(
         { error: 'UNAUTHORIZED' },
-        { status: 401, headers: NO_STORE_HEADERS },
+        { status: 401, headers: REDIRECT_SECURITY_HEADERS },
       );
     }
     return NextResponse.json(
       { error: 'FORBIDDEN' },
-      { status: 403, headers: NO_STORE_HEADERS },
+      { status: 403, headers: REDIRECT_SECURITY_HEADERS },
     );
   }
 
   const normalizedUrl = targetUrl.trim();
-  if (!isSafeLessonUrl(normalizedUrl)) {
+  if (!isAllowedLessonTargetUrl(normalizedUrl)) {
     return NextResponse.json(
       { error: 'INVALID_URL' },
-      { status: 400, headers: NO_STORE_HEADERS },
+      { status: 400, headers: REDIRECT_SECURITY_HEADERS },
     );
   }
 

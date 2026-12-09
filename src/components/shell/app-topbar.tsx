@@ -49,6 +49,7 @@ export function AppTopbar({
   const breadcrumbKey = getBreadcrumbKey(pathname);
   const effectiveRole = normalizeRole(user?.role ?? role);
   const roleLabelKey = ROLE_LABEL_KEYS[effectiveRole];
+  const brandLabel = displayName?.trim() || t('brand.name');
 
   async function handleSignOut() {
     if (signingOut) {
@@ -87,7 +88,7 @@ export function AppTopbar({
 
         <Link
           href="/"
-          aria-label={t('brand.name')}
+          aria-label={brandLabel}
           className="inline-flex shrink-0 items-center rounded-lg p-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--a-gold)] lg:hidden"
         >
           <BrandLockup variant="inline" decorative imgClassName="h-8 w-auto" />
@@ -98,7 +99,7 @@ export function AppTopbar({
           className="hidden min-w-0 items-center gap-1.5 text-sm sm:flex"
         >
           <span className="hidden sm:inline truncate font-medium text-[#d6c2e6]">
-            {displayName?.trim() || t('brand.name')}
+            {brandLabel}
           </span>
           <ChevronRight
             className="hidden sm:inline h-4 w-4 shrink-0 text-[#d6c2e6]/70"

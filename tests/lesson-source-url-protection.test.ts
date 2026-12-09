@@ -13,6 +13,7 @@ import {
 } from '@/lib/lessons/queries';
 import {
   buildLessonOpenPath,
+  isAllowedLessonTargetUrl,
   isProtectedLessonOpenPath,
   projectClientLessonUrl,
 } from '@/lib/lessons/validation';
@@ -127,6 +128,16 @@ describe('Lesson source_url protection', () => {
       projectClientLessonUrl('les-2', '/writing/guides/vstep-writing'),
     ).toBe('/writing/guides/vstep-writing');
     expect(projectClientLessonUrl('les-3', 'javascript:alert(1)')).toBeNull();
+    expect(projectClientLessonUrl('', 'https://secret.example.com/a')).toBeNull();
+    expect(
+      projectClientLessonUrl('les-4', '/courses/open/les-4'),
+    ).toBeNull();
+    expect(isAllowedLessonTargetUrl('/courses/open/les-4')).toBe(false);
+    expect(isAllowedLessonTargetUrl('/COURSES/OPEN/les-4')).toBe(false);
+    expect(isAllowedLessonTargetUrl('/courses/./open/les-4')).toBe(false);
+    expect(isAllowedLessonTargetUrl('/writing/guides/vstep-writing')).toBe(
+      true,
+    );
 
     const projectedDb = projectLessonsForViewer(
       [SAMPLE_PRIVATE_LESSON, SAMPLE_PUBLIC_LESSON],
@@ -149,13 +160,12 @@ describe('Lesson source_url protection', () => {
     const { GET } =
       await import('@/app/(portal)/courses/open/[lessonId]/route');
 
-    // 1. Public lesson redirects for guest with security headers
+    // 1. Public lesson redirects for guest with security headers and skips viewer scope query
     mockGetServerSession.mockResolvedValueOnce(null);
     mockGetLessonForOpenById.mockResolvedValueOnce({
       status: 'ok',
       lesson: SAMPLE_PUBLIC_LESSON,
     });
-    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
 
     const publicRes = await GET(
       new Request('http://localhost/courses/open/les-public-guide'),
@@ -168,8 +178,9 @@ describe('Lesson source_url protection', () => {
     expect(publicRes.headers.get('x-robots-tag')).toBe(
       'noindex, nofollow, noarchive',
     );
+    expect(mockGetCourseHubViewerScope).not.toHaveBeenCalled();
 
-    // 2. Private lesson rejects guest (401)
+    // 2. Private lesson rejects guest (401 JSON for non-HTML, 302 login redirect for browser navigation)
     mockGetServerSession.mockResolvedValueOnce(null);
     mockGetLessonForOpenById.mockResolvedValueOnce({
       status: 'ok',
@@ -184,13 +195,42 @@ describe('Lesson source_url protection', () => {
     expect(guestPrivateRes.status).toBe(401);
     expect(guestPrivateRes.headers.get('location')).toBeNull();
 
-    // 3. Inactive student blocked (403)
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: SAMPLE_PRIVATE_LESSON,
+    });
+    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
+    const browserGuestRes = await GET(
+      new Request('http://localhost/courses/open/les-secret-ck1', {
+        headers: { accept: 'text/html' },
+      }),
+      { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
+    );
+    expect(browserGuestRes.status).toBe(302);
+    expect(browserGuestRes.headers.get('location')).toBe(
+      'http://localhost/login?callbackUrl=%2Fcourses%2Fopen%2Fles-secret-ck1',
+    );
+
+    // 3. Inactive student blocked (403 JSON, or 302 /account-inactive for HTML navigation)
     mockGetServerSession.mockResolvedValueOnce(makeStudentSession(false));
     const inactiveRes = await GET(
       new Request('http://localhost/courses/open/les-secret-ck1'),
       { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
     );
     expect(inactiveRes.status).toBe(403);
+
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession(false));
+    const browserInactiveRes = await GET(
+      new Request('http://localhost/courses/open/les-secret-ck1', {
+        headers: { 'sec-fetch-dest': 'document' },
+      }),
+      { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
+    );
+    expect(browserInactiveRes.status).toBe(302);
+    expect(browserInactiveRes.headers.get('location')).toBe(
+      'http://localhost/account-inactive',
+    );
 
     // 4. Student without matching class blocked (403)
     mockGetServerSession.mockResolvedValueOnce(makeStudentSession(true));
@@ -239,20 +279,115 @@ describe('Lesson source_url protection', () => {
     );
     expect(missingDbRes.status).toBe(404);
 
-    // 7. Unsafe URL fails closed with 400
+    // 7. Unsafe or self-referential URL fails closed with 400
     mockGetServerSession.mockResolvedValueOnce(makeStudentSession(true));
     mockGetLessonForOpenById.mockResolvedValueOnce({
       status: 'ok',
       lesson: { ...SAMPLE_PUBLIC_LESSON, url: 'javascript:alert(1)' },
-    });
-    mockGetCourseHubViewerScope.mockResolvedValueOnce({
-      role: 'student',
-      userId: 'stu-1',
     });
     const unsafeRes = await GET(
       new Request('http://localhost/courses/open/les-public-guide'),
       { params: Promise.resolve({ lessonId: 'les-public-guide' }) },
     );
     expect(unsafeRes.status).toBe(400);
+
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession(true));
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: {
+        ...SAMPLE_PUBLIC_LESSON,
+        url: '/courses/open/les-public-guide',
+      },
+    });
+    const loopRes = await GET(
+      new Request('http://localhost/courses/open/les-public-guide'),
+      { params: Promise.resolve({ lessonId: 'les-public-guide' }) },
+    );
+    expect(loopRes.status).toBe(400);
+
+    // 8. DB query error fails closed with 503 even for legacy IDs (never falls back to LEGACY_RESOURCES)
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'error' });
+    const dbErrRes = await GET(
+      new Request('http://localhost/courses/open/ck1-handbook'),
+      { params: Promise.resolve({ lessonId: 'ck1-handbook' }) },
+    );
+    expect(dbErrRes.status).toBe(503);
+    expect(dbErrRes.headers.get('x-robots-tag')).toBe(
+      'noindex, nofollow, noarchive',
+    );
+
+    // 9. db_unavailable falls back to LEGACY_RESOURCES (with internal route map & RBAC) and 404 for unknown IDs
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    const legacyInternalRes = await GET(
+      new Request('http://localhost/courses/open/vstep-writing'),
+      { params: Promise.resolve({ lessonId: 'vstep-writing' }) },
+    );
+    expect(legacyInternalRes.status).toBe(302);
+    expect(legacyInternalRes.headers.get('location')).toBe(
+      'http://localhost/writing/guides/vstep-writing',
+    );
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
+    const legacyPrivateGuestRes = await GET(
+      new Request('http://localhost/courses/open/ck1-u1-lesson'),
+      { params: Promise.resolve({ lessonId: 'ck1-u1-lesson' }) },
+    );
+    expect(legacyPrivateGuestRes.status).toBe(401);
+
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    const legacyUnknownRes = await GET(
+      new Request('http://localhost/courses/open/unknown-id'),
+      { params: Promise.resolve({ lessonId: 'unknown-id' }) },
+    );
+    expect(legacyUnknownRes.status).toBe(404);
+
+    // 10. Admin preview as guest is blocked from private lessons
+    mockGetServerSession.mockResolvedValueOnce({
+      user: { ...makeStudentSession(true).user, id: 'adm-1', role: 'admin' },
+    });
+    mockGetAdminPreviewRole.mockResolvedValueOnce('guest');
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: SAMPLE_PRIVATE_LESSON,
+    });
+    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
+    const previewGuestRes = await GET(
+      new Request('http://localhost/courses/open/les-secret-ck1'),
+      { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
+    );
+    expect(previewGuestRes.status).toBe(401);
+
+    // 11. Internal DB lesson URL resolves against request origin & overlong/blank IDs return 404 with security headers
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: {
+        ...SAMPLE_PUBLIC_LESSON,
+        url: '/writing/guides/vstep-writing',
+      },
+    });
+    const internalDbRes = await GET(
+      new Request('http://localhost/courses/open/les-internal'),
+      { params: Promise.resolve({ lessonId: 'les-internal' }) },
+    );
+    expect(internalDbRes.status).toBe(302);
+    expect(internalDbRes.headers.get('location')).toBe(
+      'http://localhost/writing/guides/vstep-writing',
+    );
+
+    const overlongRes = await GET(
+      new Request('http://localhost/courses/open/too-long'),
+      { params: Promise.resolve({ lessonId: 'a'.repeat(201) }) },
+    );
+    expect(overlongRes.status).toBe(404);
+    expect(overlongRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(overlongRes.headers.get('x-robots-tag')).toBe(
+      'noindex, nofollow, noarchive',
+    );
   });
 });

@@ -1,11 +1,27 @@
 import { projectClientLessonUrl } from '@/lib/lessons/validation';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
-import type {
-  CourseHubResource,
-  CourseResourceLockReason,
-  CourseSlug,
-  ResourceType,
+import {
+  getUnlockedCourseSlugs,
+  type CourseHubResource,
+  type CourseResourceLockReason,
+  type CourseSlug,
+  type ResourceType,
 } from './catalog';
+
+export { getUnlockedCourseSlugs };
+
+export const INTERNAL_RESOURCE_URL_BY_ID: Readonly<Record<string, string>> = {
+  'vstep-writing': '/writing/guides/vstep-writing',
+  'academic-writing-handbook': '/writing/guides/academic-writing-handbook',
+  'academic-writing-step-by-step': '/writing/guides/sentences-and-paragraphs',
+  'academic-writing-paragraph-types': '/writing/guides/nine-paragraph-types',
+  'academic-writing-essay-step-by-step': '/writing/guides/essays-step-by-step',
+  'writing-practice-vstep-t1': '/writing/practice/practice-vstep-task1',
+  'writing-practice-sentence': '/writing/practice/practice-sentence',
+  'writing-practice-paragraph': '/writing/practice/practice-paragraph',
+  'writing-practice-essay': '/writing/practice/practice-essay',
+  'writing-practice-life-dh': '/writing/practice/practice-life-pre-hp',
+};
 
 export interface CourseResourceDefinition {
   id: string;
@@ -820,24 +836,4 @@ export function findLegacyResourceById(
   id: string,
 ): CourseResourceDefinition | null {
   return LEGACY_RESOURCES.find((resource) => resource.id === id) ?? null;
-}
-
-/**
- * Returns the distinct course slugs whose private resources are unlocked for the viewer.
- */
-export function getUnlockedCourseSlugs(
-  resources: readonly CourseHubResource[],
-  viewerRole: UserRole,
-): CourseSlug[] {
-  if (normalizeRole(viewerRole) === 'admin') {
-    return [...new Set(resources.map((item) => item.courseSlug))];
-  }
-
-  return [
-    ...new Set(
-      resources
-        .filter((item) => !item.isPublic && !item.locked)
-        .map((item) => item.courseSlug),
-    ),
-  ];
 }

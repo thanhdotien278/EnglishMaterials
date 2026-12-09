@@ -1,3 +1,5 @@
+import { normalizeRole, type UserRole } from '@/lib/navigation';
+
 export type CourseSlug =
   | 'ck1'
   | 'ch'
@@ -220,4 +222,54 @@ export function filterCourseResources(
 
     return tokens.every((token) => haystack.includes(token));
   });
+}
+
+const RELATED_COURSE_SLUGS: Readonly<
+  Record<CourseSlug, readonly CourseSlug[]>
+> = {
+  ck1: ['ck1', 'writing', 'speaking'],
+  ch: ['ch', 'writing', 'speaking'],
+  'life-pre': ['life-pre', 'writing', 'speaking'],
+  ielts: ['ielts', 'writing'],
+  writing: ['writing'],
+  speaking: ['speaking'],
+};
+
+/**
+ * Returns the distinct course slugs whose private resources are unlocked for the viewer.
+ */
+export function getUnlockedCourseSlugs(
+  resources: readonly CourseHubResource[],
+  viewerRole: UserRole,
+): CourseSlug[] {
+  if (normalizeRole(viewerRole) === 'admin') {
+    return [...new Set(resources.map((item) => item.courseSlug))];
+  }
+
+  return [
+    ...new Set(
+      resources
+        .filter((item) => !item.isPublic && !item.locked)
+        .map((item) => item.courseSlug),
+    ),
+  ];
+}
+
+/**
+ * Derives unlocked course slugs purely from enrolled course slugs without
+ * importing legacy resource catalogs or URLs into client components.
+ */
+export function deriveUnlockedCourseSlugsFromEnrolled(
+  enrolledCourseSlugs: Iterable<string>,
+): CourseSlug[] {
+  const unlocked = new Set<CourseSlug>();
+  for (const raw of enrolledCourseSlugs) {
+    const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (isValidCourseSlug(normalized)) {
+      for (const slug of RELATED_COURSE_SLUGS[normalized]) {
+        unlocked.add(slug);
+      }
+    }
+  }
+  return [...unlocked];
 }

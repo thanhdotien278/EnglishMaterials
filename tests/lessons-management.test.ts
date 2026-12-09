@@ -1962,4 +1962,97 @@ describe('Lesson DB mutations and Course Hub DB fallback / scoping', () => {
       accessibleClassIds: ['class-archived'],
     });
   });
+
+  it('getLessonForOpenById enforces activeOnly + id filtering and distinguishes ok, not_found, db_unavailable, and error', async () => {
+    const actualLessonsQueries = await vi.importActual<
+      typeof import('@/lib/lessons/queries')
+    >('@/lib/lessons/queries');
+
+    mockGetDb.mockReturnValueOnce(null);
+    expect(await actualLessonsQueries.getLessonForOpenById('les-1')).toEqual({
+      status: 'db_unavailable',
+    });
+
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: () => ({
+          innerJoin: () => ({
+            where: () => ({
+              orderBy: () => Promise.reject(new Error('query failed')),
+            }),
+          }),
+        }),
+      }),
+    });
+    expect(await actualLessonsQueries.getLessonForOpenById('les-1')).toEqual({
+      status: 'error',
+    });
+
+    const dialect = new PgDialect();
+    let capturedWhereSql = '';
+    const now = new Date('2026-12-09T00:00:00.000Z');
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === lessons) {
+            return {
+              innerJoin: () => ({
+                where: (condition: unknown) => {
+                  capturedWhereSql = dialect.sqlToQuery(condition as never).sql;
+                  return {
+                    orderBy: async () => [
+                      {
+                        id: 'les-active',
+                        courseId: 'course-ck1',
+                        courseSlug: 'ck1',
+                        slug: 'active-lesson',
+                        type: 'lesson',
+                        title: 'Active Lesson',
+                        description: '',
+                        unit: null,
+                        url: 'https://docs.example.org/active',
+                        accessScope: 'public',
+                        allowedCourseSlugs: [],
+                        sortOrder: 1,
+                        isActive: true,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ],
+                  };
+                },
+              }),
+            };
+          }
+          return {
+            where: async () => [],
+          };
+        },
+      }),
+    });
+
+    const okResult =
+      await actualLessonsQueries.getLessonForOpenById('les-active');
+    expect(okResult).toMatchObject({
+      status: 'ok',
+      lesson: { id: 'les-active', isActive: true },
+    });
+    expect(capturedWhereSql).toContain('"lessons"."id"');
+    expect(capturedWhereSql).toContain('"lessons"."is_active"');
+
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: () => ({
+          innerJoin: () => ({
+            where: () => ({
+              orderBy: async () => [],
+            }),
+          }),
+        }),
+      }),
+    });
+    expect(
+      await actualLessonsQueries.getLessonForOpenById('les-missing'),
+    ).toEqual({ status: 'not_found' });
+  });
 });

@@ -84,6 +84,10 @@ describe('role-aware navigation and breadcrumbs', () => {
       'admin',
       'account',
     ]);
+    const adminGroup = adminGroups.find((g) => g.id === 'admin');
+    expect(adminGroup?.items.map((item) => item.href)).toContain(
+      '/admin/settings',
+    );
   });
 
   it('falls back unknown roles to guest', () => {

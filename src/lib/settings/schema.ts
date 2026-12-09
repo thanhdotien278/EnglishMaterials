@@ -171,6 +171,25 @@ export type SettingValidationResult =
       code: SettingValidationErrorCode;
     };
 
+export function wrapSettingValueForStorage(value: SystemSettingValue): {
+  v: SystemSettingValue;
+} {
+  return { v: value };
+}
+
+export function unwrapStoredSettingValue(stored: unknown): unknown {
+  if (
+    stored &&
+    typeof stored === 'object' &&
+    !Array.isArray(stored) &&
+    Object.prototype.hasOwnProperty.call(stored, 'v') &&
+    Object.keys(stored).length === 1
+  ) {
+    return (stored as { v: unknown }).v;
+  }
+  return stored;
+}
+
 export function validateSettingUpdate(
   key: unknown,
   rawValue: unknown,
@@ -229,7 +248,7 @@ export function validateSettingUpdate(
   }
 
   const serializedBytes = new TextEncoder().encode(
-    JSON.stringify(normalized),
+    JSON.stringify(wrapSettingValueForStorage(normalized)),
   ).byteLength;
   if (serializedBytes > MAX_SETTING_JSON_BYTES) {
     return { ok: false, code: 'VALUE_TOO_LARGE' };
@@ -242,7 +261,10 @@ export function coerceStoredSettingValue(
   def: SystemSettingDefinition,
   storedValue: unknown,
 ): SystemSettingValue {
-  const checked = validateSettingUpdate(def.key, storedValue);
+  const checked = validateSettingUpdate(
+    def.key,
+    unwrapStoredSettingValue(storedValue),
+  );
   if (checked.ok && checked.value !== null) {
     return checked.value;
   }

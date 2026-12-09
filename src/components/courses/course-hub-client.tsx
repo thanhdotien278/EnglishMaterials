@@ -19,13 +19,13 @@ import { StateFeedback } from '@/components/ui/state-feedback';
 import {
   COURSE_DESCRIPTIONS,
   filterCourseResources,
+  getUnlockedCourseSlugs,
   RESOURCE_TYPES,
   type CourseHubResource,
   type CourseRecord,
   type CourseSlug,
   type ResourceType,
 } from '@/lib/courses/catalog';
-import { getUnlockedCourseSlugs } from '@/lib/courses/legacy-resources';
 import type { MessageKey } from '@/lib/i18n/messages';
 import {
   isInternalLessonUrl,

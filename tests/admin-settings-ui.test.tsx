@@ -81,6 +81,19 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       ok: true,
       session: { user: { id: 'admin-1', role: 'admin' } },
     });
+    mockListSystemSettingsForAdmin.mockResolvedValueOnce({ status: 'error' });
+    const errTree = await AdminSettingsPage();
+    const { unmount: unmountErr } = render(
+      <AppProviders>{errTree}</AppProviders>,
+    );
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByTestId('admin-settings-page')).not.toBeInTheDocument();
+    unmountErr();
+
+    mockRequirePageAccess.mockResolvedValueOnce({
+      ok: true,
+      session: { user: { id: 'admin-1', role: 'admin' } },
+    });
     mockListSystemSettingsForAdmin.mockResolvedValueOnce({
       status: 'ok',
       settings: makeInitialSettings(),
@@ -183,6 +196,9 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
     );
 
     expect(screen.getByText('Lan Hương Writing')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: 'Lan Hương Writing' }),
+    ).toHaveAttribute('href', '/');
     const maintenanceBanner = screen.getByTestId('system-maintenance-banner');
     expect(maintenanceBanner).toHaveTextContent(
       'Hệ thống đang nâng cấp định kỳ.',
@@ -228,5 +244,118 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
     expect(screen.getByTestId('system-announcement-banner')).toHaveTextContent(
       'Hạn nộp bài Writing tuần 5 là Chủ nhật.',
     );
+  });
+
+  it('handles integer overflow guard, boolean switch, tab filtering, and API error messages in AdminSettingsClient', async () => {
+    const initial = makeInitialSettings();
+    const updatedSla = initial.map((item) =>
+      item.key === 'policy.default_review_sla_hours'
+        ? { ...item, value: 24, isOverridden: true }
+        : item,
+    );
+    const updatedMaintenance = updatedSla.map((item) =>
+      item.key === 'maintenance.enabled'
+        ? { ...item, value: true, isOverridden: true }
+        : item,
+    );
+
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          setting: updatedSla[6],
+          settings: updatedSla,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        json: async () => ({
+          error: 'VALIDATION_ERROR',
+          issues: [{ path: 'value', message: 'VALUE_OUT_OF_RANGE' }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          setting: updatedMaintenance[3],
+          settings: updatedMaintenance,
+        }),
+      });
+
+    render(
+      <AppProviders>
+        <AdminSettingsClient initialSettings={initial} />
+      </AppProviders>,
+    );
+
+    // 310-digit integer must fail client-side without triggering fetch(null)
+    fireEvent.change(
+      screen.getByTestId('setting-input-policy.default_ai_daily_quota'),
+      { target: { value: '9'.repeat(310) } },
+    );
+    fireEvent.click(
+      screen.getByTestId('setting-save-policy.default_ai_daily_quota'),
+    );
+    expect(
+      screen.getByTestId('setting-error-policy.default_ai_daily_quota'),
+    ).toBeInTheDocument();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // Tab filtering shows only policy cards
+    fireEvent.click(screen.getByTestId('settings-tab-policy'));
+    expect(
+      screen.getByTestId('setting-card-policy.default_review_sla_hours'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('setting-card-site.display_name'),
+    ).not.toBeInTheDocument();
+
+    // Valid integer save sends numeric payload
+    fireEvent.change(
+      screen.getByTestId('setting-input-policy.default_review_sla_hours'),
+      { target: { value: '24' } },
+    );
+    fireEvent.click(
+      screen.getByTestId('setting-save-policy.default_review_sla_hours'),
+    );
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'policy.default_review_sla_hours',
+          value: 24,
+        }),
+      });
+    });
+
+    // Server validation error renders per-row error message
+    fireEvent.change(
+      screen.getByTestId('setting-input-policy.default_review_sla_hours'),
+      { target: { value: '9999' } },
+    );
+    fireEvent.click(
+      screen.getByTestId('setting-save-policy.default_review_sla_hours'),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('setting-error-policy.default_review_sla_hours'),
+      ).toHaveTextContent('Giá trị số nằm ngoài phạm vi cho phép.');
+    });
+
+    // Switch back to all and toggle boolean switch
+    fireEvent.click(screen.getByTestId('settings-tab-all'));
+    fireEvent.click(screen.getByTestId('setting-input-maintenance.enabled'));
+    fireEvent.click(screen.getByTestId('setting-save-maintenance.enabled'));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'maintenance.enabled',
+          value: true,
+        }),
+      });
+    });
   });
 });

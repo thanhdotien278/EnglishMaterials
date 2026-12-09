@@ -7,6 +7,7 @@ import {
   DEFAULT_RUNTIME_SYSTEM_SETTINGS,
   SYSTEM_SETTINGS_DEFINITIONS,
   validateSettingUpdate,
+  wrapSettingValueForStorage,
   type RuntimeSystemSettings,
   type SettingValidationErrorCode,
   type SystemSettingKey,
@@ -109,18 +110,19 @@ export async function upsertSystemSetting(
         .where(eq(systemSettings.key, validation.key));
     } else {
       const now = new Date();
+      const storedPayload = wrapSettingValueForStorage(validation.value);
       await db
         .insert(systemSettings)
         .values({
           key: validation.key,
-          value: validation.value,
+          value: storedPayload,
           updatedBy: actorUserId,
           updatedAt: now,
         })
         .onConflictDoUpdate({
           target: systemSettings.key,
           set: {
-            value: validation.value,
+            value: storedPayload,
             updatedBy: actorUserId,
             updatedAt: now,
           },

@@ -12,6 +12,8 @@ import {
 } from '@/lib/settings/queries';
 import { validateSettingUpdate } from '@/lib/settings/schema';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   try {
     await requireRole(['admin']);
@@ -66,7 +68,10 @@ export async function PATCH(request: Request) {
 
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
     return NextResponse.json(
-      { error: 'INVALID_SETTING_VALUE' },
+      {
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'body', message: 'INVALID_SETTING_VALUE' }],
+      },
       { status: 400, headers: NO_STORE_HEADERS },
     );
   }
@@ -77,7 +82,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         error: 'VALIDATION_ERROR',
-        issues: [{ path: 'value', message: validation.code }],
+        issues: [
+          {
+            path: validation.code === 'UNKNOWN_SETTING_KEY' ? 'key' : 'value',
+            message: validation.code,
+          },
+        ],
       },
       { status: 400, headers: NO_STORE_HEADERS },
     );

@@ -2,7 +2,7 @@
 
 import { RotateCcw, Save, Settings } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
@@ -57,7 +57,11 @@ function parseDraftValue(
     if (!/^-?\d+$/.test(raw)) {
       return null;
     }
-    return Number.parseInt(raw, 10);
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isSafeInteger(parsed)) {
+      return null;
+    }
+    return parsed;
   }
   return String(draft);
 }
@@ -72,6 +76,11 @@ export function AdminSettingsClient({
   const [drafts, setDrafts] = useState<
     Record<SystemSettingKey, string | boolean>
   >(() => buildDraftMap(initialSettings));
+
+  useEffect(() => {
+    setSettings(initialSettings);
+    setDrafts(buildDraftMap(initialSettings));
+  }, [initialSettings]);
   const [activeGroup, setActiveGroup] = useState<GroupFilter>('all');
   const [savingKey, setSavingKey] = useState<SystemSettingKey | null>(null);
   const [rowErrors, setRowErrors] = useState<
@@ -200,9 +209,11 @@ export function AdminSettingsClient({
           return (
             <Button
               key={tab.id}
+              id={`settings-tab-${tab.id}`}
               type="button"
               role="tab"
               aria-selected={isSelected}
+              aria-controls="settings-tabpanel"
               size="sm"
               variant={isSelected ? 'default' : 'outline'}
               onClick={() => setActiveGroup(tab.id)}
@@ -214,7 +225,12 @@ export function AdminSettingsClient({
         })}
       </div>
 
-      <div className="space-y-4">
+      <div
+        id="settings-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${activeGroup}`}
+        className="space-y-4"
+      >
         {visibleSettings.map((setting) => {
           const def = getSettingDefinition(setting.key);
           if (!def) {
@@ -226,7 +242,7 @@ export function AdminSettingsClient({
           const isDirty =
             setting.kind === 'boolean'
               ? Boolean(draft) !== Boolean(setting.value)
-              : String(draft) !== String(setting.value);
+              : String(draft).trim() !== String(setting.value);
           const inputId = `setting-input-${setting.key}`;
           const rowError = rowErrors[setting.key];
           const defaultDisplay =
@@ -365,7 +381,7 @@ export function AdminSettingsClient({
                     </span>
                   </p>
                   {setting.updatedAt && (
-                    <p>
+                    <p suppressHydrationWarning>
                       {t('admin.settings.updatedAt')}{' '}
                       {new Date(setting.updatedAt).toLocaleString(
                         locale === 'en' ? 'en-US' : 'vi-VN',

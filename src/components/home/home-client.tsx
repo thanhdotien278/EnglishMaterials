@@ -25,15 +25,11 @@ import { Badge } from '@/components/ui/badge';
 import type { StudentEnrollmentItem } from '@/lib/classes/enrollments';
 import {
   COURSE_DESCRIPTIONS,
+  deriveUnlockedCourseSlugsFromEnrolled,
   type CourseHubResource,
   type CourseRecord,
   type CourseSlug,
 } from '@/lib/courses/catalog';
-import {
-  getUnlockedCourseSlugs,
-  LEGACY_RESOURCES,
-  projectResourcesForViewer,
-} from '@/lib/courses/legacy-resources';
 import {
   isInternalLessonUrl,
   isProtectedLessonOpenPath,
@@ -258,14 +254,12 @@ export function HomeClient({
     if (authenticatedRole === 'admin') {
       return new Set<CourseSlug>(courses.map((course) => course.slug));
     }
-    const scopedResources = projectResourcesForViewer(LEGACY_RESOURCES, {
-      role: authenticatedRole,
-      accessibleCourseSlugs: enrolledClasses
-        .filter((item) => item.status === 'active')
-        .map((item) => item.courseSlug),
-    });
     return new Set<CourseSlug>(
-      getUnlockedCourseSlugs(scopedResources, authenticatedRole),
+      deriveUnlockedCourseSlugsFromEnrolled(
+        enrolledClasses
+          .filter((item) => item.status === 'active')
+          .map((item) => item.courseSlug),
+      ),
     );
   }, [unlockedCourseSlugs, authenticatedRole, courses, enrolledClasses]);
 

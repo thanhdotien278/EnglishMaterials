@@ -9,6 +9,7 @@ import { account, courses, lessons, rubrics, user } from '@/db/schema';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 import {
   buildLegacyResourceUrl,
+  INTERNAL_RESOURCE_URL_BY_ID,
   LEGACY_RESOURCES,
 } from '@/lib/courses/legacy-resources';
 import { CANONICAL_RUBRICS } from '@/lib/grading/rubrics-catalog';
@@ -105,18 +106,7 @@ export async function seedDatabase(
   return { coursesCount, rubricsCount };
 }
 
-export const INTERNAL_RESOURCE_URL_BY_ID: Readonly<Record<string, string>> = {
-  'vstep-writing': '/writing/guides/vstep-writing',
-  'academic-writing-handbook': '/writing/guides/academic-writing-handbook',
-  'academic-writing-step-by-step': '/writing/guides/sentences-and-paragraphs',
-  'academic-writing-paragraph-types': '/writing/guides/nine-paragraph-types',
-  'academic-writing-essay-step-by-step': '/writing/guides/essays-step-by-step',
-  'writing-practice-vstep-t1': '/writing/practice/practice-vstep-task1',
-  'writing-practice-sentence': '/writing/practice/practice-sentence',
-  'writing-practice-paragraph': '/writing/practice/practice-paragraph',
-  'writing-practice-essay': '/writing/practice/practice-essay',
-  'writing-practice-life-dh': '/writing/practice/practice-life-pre-hp',
-};
+export { INTERNAL_RESOURCE_URL_BY_ID };
 
 export async function seedLessons(
   db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
