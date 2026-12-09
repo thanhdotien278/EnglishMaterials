@@ -182,6 +182,39 @@ describe('Auth and Profile UI flows', () => {
     );
   });
 
+  it('uses window.location.assign for /courses/open/<id> callbackUrl in LoginForm', async () => {
+    window.localStorage.clear();
+    const assignMock = vi.fn();
+    vi.stubGlobal('location', {
+      ...window.location,
+      assign: assignMock,
+    });
+    mockPush.mockClear();
+    mockSignInUsername.mockResolvedValueOnce({
+      data: { user: { id: '1', mustChangePassword: false } },
+      error: null,
+    });
+
+    render(
+      <AppProviders>
+        <LoginForm callbackUrl="/courses/open/les-1" googleEnabled={false} />
+      </AppProviders>,
+    );
+    fireEvent.change(screen.getByLabelText('Email hoặc Tên đăng nhập'), {
+      target: { value: 'student1' },
+    });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), {
+      target: { value: 'Password123' },
+    });
+    fireEvent.click(screen.getByTestId('login-submit-button'));
+
+    await waitFor(() => {
+      expect(assignMock).toHaveBeenCalledWith('/courses/open/les-1');
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('validates RegisterForm fields, handles blank username & server errors, and supports Google button', async () => {
     mockSignUpEmail.mockResolvedValueOnce({ data: { user: { id: '2' } }, error: null });
 

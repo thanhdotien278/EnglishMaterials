@@ -16,6 +16,7 @@ import {
   buildLessonOpenPath,
   isAllowedLessonTargetUrl,
   isInternalLessonUrl,
+  isLessonOpenPathname,
 } from '@/lib/lessons/validation';
 import { buildLoginRedirectUrl } from '@/lib/rbac';
 
@@ -35,8 +36,11 @@ interface OpenLessonRouteContext {
 
 function prefersHtmlNavigation(request: Request): boolean {
   const dest = request.headers.get('sec-fetch-dest')?.toLowerCase() ?? '';
+  if (dest) {
+    return dest === 'document';
+  }
   const accept = request.headers.get('accept')?.toLowerCase() ?? '';
-  return dest === 'document' || accept.includes('text/html');
+  return accept.includes('text/html');
 }
 
 export async function GET(request: Request, context: OpenLessonRouteContext) {
@@ -123,7 +127,7 @@ export async function GET(request: Request, context: OpenLessonRouteContext) {
 
   if (!canOpen) {
     if (lockReason === 'unauthenticated') {
-      if (prefersHtmlNavigation(request)) {
+      if (prefersHtmlNavigation(request) && !session) {
         return NextResponse.redirect(
           new URL(
             buildLoginRedirectUrl(buildLessonOpenPath(trimmedId)),
@@ -151,9 +155,32 @@ export async function GET(request: Request, context: OpenLessonRouteContext) {
     );
   }
 
-  const destination = isInternalLessonUrl(normalizedUrl)
-    ? new URL(normalizedUrl, request.url)
-    : normalizedUrl;
+  let destination: URL | string;
+  if (isInternalLessonUrl(normalizedUrl)) {
+    destination = new URL(normalizedUrl, request.url);
+  } else {
+    const parsed = new URL(normalizedUrl);
+    const requestOrigin = new URL(request.url).origin;
+    let authOrigin: string | null = null;
+    if (process.env.BETTER_AUTH_URL) {
+      try {
+        authOrigin = new URL(process.env.BETTER_AUTH_URL).origin;
+      } catch {
+        authOrigin = null;
+      }
+    }
+    if (
+      (parsed.origin === requestOrigin ||
+        (authOrigin !== null && parsed.origin === authOrigin)) &&
+      isLessonOpenPathname(parsed.pathname)
+    ) {
+      return NextResponse.json(
+        { error: 'INVALID_URL' },
+        { status: 400, headers: REDIRECT_SECURITY_HEADERS },
+      );
+    }
+    destination = normalizedUrl;
+  }
 
   return NextResponse.redirect(destination, {
     status: 302,

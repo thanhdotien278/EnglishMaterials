@@ -19,12 +19,14 @@ import {
   type LessonRecord,
 } from '@/lib/lessons/queries';
 import {
+  createLessonSchema,
   extractLessonApiErrorCode,
   isSafeLessonUrl,
   LESSON_SLUG_REGEX,
   mapLessonApiErrorToMessageKey,
   normalizeLessonSlug,
   parseBulkLessonInput,
+  updateLessonSchema,
 } from '@/lib/lessons/validation';
 import { ForbiddenError, UnauthorizedError } from '@/lib/rbac';
 
@@ -235,6 +237,8 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       'https://cdn.example.org/not-a-url',
       'https://cdn.example.org/unit-1',
       'Duplicate Unit | https://cdn.example.org/folder/unit-1',
+      'Self Loop | /courses/open/les-loop',
+      'Encoded Loop | /courses/%6fpen/les-loop',
     ].join('\n');
 
     const parsedInvalid = parseBulkLessonInput(invalidInput, {
@@ -243,12 +247,34 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       accessScope: 'course',
     });
     expect(parsedInvalid.ok).toBe(false);
-    expect(parsedInvalid.invalidCount).toBe(3);
+    expect(parsedInvalid.invalidCount).toBe(5);
     expect(parsedInvalid.rows[0]?.errors).toContain('INVALID_URL');
     expect(parsedInvalid.rows[1]?.errors).toContain('INVALID_URL');
     expect(parsedInvalid.rows[2]?.valid).toBe(true);
     expect(parsedInvalid.rows[2]?.errors).not.toContain('DUPLICATE_IN_BATCH');
     expect(parsedInvalid.rows[4]?.errors).toContain('DUPLICATE_IN_BATCH');
+    expect(parsedInvalid.rows[5]?.errors).toContain('INVALID_URL');
+    expect(parsedInvalid.rows[6]?.errors).toContain('INVALID_URL');
+
+    for (const loopUrl of ['/courses/open/les-loop', '/courses/%6fpen/les-loop']) {
+      const createParsed = createLessonSchema.safeParse({
+        courseId: 'course-ck1',
+        slug: 'loop-lesson',
+        type: 'lesson',
+        title: 'Loop Lesson',
+        url: loopUrl,
+      });
+      expect(createParsed.success).toBe(false);
+      if (!createParsed.success) {
+        expect(createParsed.error.issues[0]?.message).toBe('INVALID_URL');
+      }
+
+      const updateParsed = updateLessonSchema.safeParse({ url: loopUrl });
+      expect(updateParsed.success).toBe(false);
+      if (!updateParsed.success) {
+        expect(updateParsed.error.issues[0]?.message).toBe('INVALID_URL');
+      }
+    }
   });
 
   it('enforces public, course, class-grant, and direct-user-grant access without leaking locked URLs', () => {
@@ -787,6 +813,40 @@ describe('Admin Lessons API routes RBAC, validation, and mutations', () => {
       error: 'VALIDATION_ERROR',
       issues: [{ path: 'url', message: 'INVALID_URL' }],
     });
+
+    for (const loopUrl of ['/courses/open/les-loop', '/courses/%6fpen/les-loop']) {
+      const loopCreateRes = await POST(
+        new Request('http://localhost:3500/api/admin/lessons', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: 'course-ck1',
+            slug: 'loop-url',
+            type: 'lesson',
+            title: 'Loop URL Lesson',
+            url: loopUrl,
+            accessScope: 'restricted',
+          }),
+        }),
+      );
+      expect(loopCreateRes.status).toBe(400);
+      expect(await loopCreateRes.json()).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'url', message: 'INVALID_URL' }],
+      });
+
+      const loopPatchRes = await PATCH(
+        new Request('http://localhost:3500/api/admin/lessons/les-restricted', {
+          method: 'PATCH',
+          body: JSON.stringify({ url: loopUrl }),
+        }),
+        { params: Promise.resolve({ lessonId: 'les-restricted' }) },
+      );
+      expect(loopPatchRes.status).toBe(400);
+      expect(await loopPatchRes.json()).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'url', message: 'INVALID_URL' }],
+      });
+    }
 
     const badPatchRes = await PATCH(
       new Request('http://localhost:3500/api/admin/lessons/les-restricted', {

@@ -112,6 +112,50 @@ export function isProtectedLessonOpenPath(raw: string): boolean {
   );
 }
 
+function normalizeLessonPathname(rawPathname: string): string | null {
+  if (!rawPathname || /[\x00-\x1f\x7f]/.test(rawPathname)) {
+    return null;
+  }
+
+  let decoded = rawPathname;
+  for (let pass = 0; pass < 3; pass++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) {
+        break;
+      }
+      decoded = next;
+    } catch {
+      return null;
+    }
+  }
+
+  if (decoded.includes('\\') || /[\x00-\x1f\x7f]/.test(decoded)) {
+    return null;
+  }
+
+  const collapsed = decoded.replace(/\/{2,}/g, '/');
+  const prefixed = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
+
+  try {
+    const resolved = new URL(prefixed, 'http://localhost').pathname;
+    return resolved.replace(/\/{2,}/g, '/').toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isLessonOpenPathname(rawPathname: string): boolean {
+  const normalized = normalizeLessonPathname(rawPathname);
+  if (normalized === null) {
+    return true;
+  }
+  return (
+    normalized === '/courses/open' ||
+    normalized.startsWith('/courses/open/')
+  );
+}
+
 /**
  * Rejects unsafe URLs and self-referential `/courses/open/...` paths so saved
  * lessons cannot trigger redirect loops through `/courses/open/[lessonId]`.
@@ -123,15 +167,8 @@ export function isAllowedLessonTargetUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (trimmed.startsWith('/')) {
     try {
-      const normalizedPath = new URL(trimmed, 'http://localhost').pathname
-        .replace(/\/{2,}/g, '/')
-        .toLowerCase();
-      if (
-        normalizedPath === '/courses/open' ||
-        normalizedPath.startsWith('/courses/open/')
-      ) {
-        return false;
-      }
+      const parsed = new URL(trimmed, 'http://localhost');
+      return !isLessonOpenPathname(parsed.pathname);
     } catch {
       return false;
     }

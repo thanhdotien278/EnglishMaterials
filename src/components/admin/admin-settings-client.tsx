@@ -2,7 +2,7 @@
 
 import { RotateCcw, Save, Settings } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
@@ -71,16 +71,38 @@ export function AdminSettingsClient({
 }: AdminSettingsClientProps) {
   const router = useRouter();
   const { locale, t } = useLanguage();
+  const [prevInitialSettings, setPrevInitialSettings] =
+    useState<SystemSettingView[]>(initialSettings);
   const [settings, setSettings] =
     useState<SystemSettingView[]>(initialSettings);
   const [drafts, setDrafts] = useState<
     Record<SystemSettingKey, string | boolean>
   >(() => buildDraftMap(initialSettings));
 
-  useEffect(() => {
+  if (initialSettings !== prevInitialSettings) {
+    const previousByKey = new Map(
+      settings.map((item) => [
+        item.key,
+        item.kind === 'boolean' ? Boolean(item.value) : String(item.value),
+      ]),
+    );
+    setPrevInitialSettings(initialSettings);
     setSettings(initialSettings);
-    setDrafts(buildDraftMap(initialSettings));
-  }, [initialSettings]);
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const item of initialSettings) {
+        const currentDraft = prev[item.key];
+        const prevSaved = previousByKey.get(item.key);
+        if (currentDraft === undefined || currentDraft === prevSaved) {
+          next[item.key] =
+            item.kind === 'boolean'
+              ? Boolean(item.value)
+              : String(item.value);
+        }
+      }
+      return next;
+    });
+  }
   const [activeGroup, setActiveGroup] = useState<GroupFilter>('all');
   const [savingKey, setSavingKey] = useState<SystemSettingKey | null>(null);
   const [rowErrors, setRowErrors] = useState<

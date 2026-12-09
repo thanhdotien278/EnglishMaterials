@@ -135,6 +135,7 @@ describe('Lesson source_url protection', () => {
     expect(isAllowedLessonTargetUrl('/courses/open/les-4')).toBe(false);
     expect(isAllowedLessonTargetUrl('/COURSES/OPEN/les-4')).toBe(false);
     expect(isAllowedLessonTargetUrl('/courses/./open/les-4')).toBe(false);
+    expect(isAllowedLessonTargetUrl('/courses/%6fpen/les-4')).toBe(false);
     expect(isAllowedLessonTargetUrl('/writing/guides/vstep-writing')).toBe(
       true,
     );
@@ -346,7 +347,7 @@ describe('Lesson source_url protection', () => {
     );
     expect(legacyUnknownRes.status).toBe(404);
 
-    // 10. Admin preview as guest is blocked from private lessons
+    // 10. Admin preview as guest is blocked from private lessons (401 JSON even with Accept: text/html, no /login loop)
     mockGetServerSession.mockResolvedValueOnce({
       user: { ...makeStudentSession(true).user, id: 'adm-1', role: 'admin' },
     });
@@ -361,6 +362,69 @@ describe('Lesson source_url protection', () => {
       { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
     );
     expect(previewGuestRes.status).toBe(401);
+
+    mockGetServerSession.mockResolvedValueOnce({
+      user: { ...makeStudentSession(true).user, id: 'adm-1', role: 'admin' },
+    });
+    mockGetAdminPreviewRole.mockResolvedValueOnce('guest');
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: SAMPLE_PRIVATE_LESSON,
+    });
+    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
+    const previewGuestHtmlRes = await GET(
+      new Request('http://localhost/courses/open/les-secret-ck1', {
+        headers: { accept: 'text/html', 'sec-fetch-dest': 'document' },
+      }),
+      { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
+    );
+    expect(previewGuestHtmlRes.status).toBe(401);
+    expect(previewGuestHtmlRes.headers.get('location')).toBeNull();
+
+    // 10b. Sec-Fetch-Dest: empty + Accept: text/html returns 401 JSON (not 302 redirect)
+    mockGetServerSession.mockResolvedValueOnce(null);
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: SAMPLE_PRIVATE_LESSON,
+    });
+    mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
+    const fetchWithHtmlAcceptRes = await GET(
+      new Request('http://localhost/courses/open/les-secret-ck1', {
+        headers: { accept: 'text/html', 'sec-fetch-dest': 'empty' },
+      }),
+      { params: Promise.resolve({ lessonId: 'les-secret-ck1' }) },
+    );
+    expect(fetchWithHtmlAcceptRes.status).toBe(401);
+    expect(fetchWithHtmlAcceptRes.headers.get('location')).toBeNull();
+
+    // 10c. Percent-encoded and same-origin absolute /courses/open URLs fail closed with 400 INVALID_URL
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession(true));
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: {
+        ...SAMPLE_PUBLIC_LESSON,
+        url: '/courses/%6fpen/les-public-guide',
+      },
+    });
+    const encodedLoopRes = await GET(
+      new Request('http://localhost/courses/open/les-public-guide'),
+      { params: Promise.resolve({ lessonId: 'les-public-guide' }) },
+    );
+    expect(encodedLoopRes.status).toBe(400);
+
+    mockGetServerSession.mockResolvedValueOnce(makeStudentSession(true));
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'ok',
+      lesson: {
+        ...SAMPLE_PUBLIC_LESSON,
+        url: 'http://localhost/courses/open/les-public-guide',
+      },
+    });
+    const sameOriginLoopRes = await GET(
+      new Request('http://localhost/courses/open/les-public-guide'),
+      { params: Promise.resolve({ lessonId: 'les-public-guide' }) },
+    );
+    expect(sameOriginLoopRes.status).toBe(400);
 
     // 11. Internal DB lesson URL resolves against request origin & overlong/blank IDs return 404 with security headers
     mockGetServerSession.mockResolvedValueOnce(null);

@@ -160,6 +160,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('home-course-ck1')).toHaveTextContent(
       'Học liệu lớp',
     );
+    expect(screen.getByTestId('home-course-speaking')).toHaveTextContent(
+      'Học liệu lớp',
+    );
     expect(screen.getByTestId('home-course-ck1')).not.toHaveTextContent(
       'Yêu cầu đăng nhập',
     );

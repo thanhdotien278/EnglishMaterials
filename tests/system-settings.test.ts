@@ -253,11 +253,20 @@ describe('system_settings schema, validation, queries, and API routes', () => {
       }),
       insert: () => ({
         values: (vals: { key: string; value: unknown; updatedAt: Date }) => ({
-          onConflictDoUpdate: async () => {
+          onConflictDoUpdate: async (opts?: {
+            set?: { value?: unknown; updatedAt?: Date };
+          }) => {
+            const existing = storedRows.get(vals.key);
             storedRows.set(vals.key, {
               key: vals.key,
-              value: vals.value,
-              updatedAt: vals.updatedAt,
+              value:
+                existing && opts?.set && 'value' in opts.set
+                  ? opts.set.value
+                  : vals.value,
+              updatedAt:
+                existing && opts?.set?.updatedAt
+                  ? opts.set.updatedAt
+                  : vals.updatedAt,
               updatedByName: 'Admin One',
             });
           },
@@ -315,6 +324,49 @@ describe('system_settings schema, validation, queries, and API routes', () => {
       key: 'maintenance.enabled',
       value: false,
       isOverridden: false,
+    });
+
+    // Second PATCH on an already-overridden key must invoke onConflictDoUpdate set.value
+    const firstNamePatch = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'site.display_name',
+          value: 'Lớp Cô Lan Hương',
+        }),
+      }),
+    );
+    expect(firstNamePatch.status).toBe(200);
+    expect(storedRows.get('site.display_name')?.value).toEqual({
+      v: 'Lớp Cô Lan Hương',
+    });
+
+    const secondNamePatch = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'site.display_name', value: '2026' }),
+      }),
+    );
+    expect(secondNamePatch.status).toBe(200);
+    expect(storedRows.get('site.display_name')?.value).toEqual({ v: '2026' });
+
+    // Valid key with out-of-range value returns 400 VALIDATION_ERROR
+    const outOfRangePatch = await PATCH(
+      new Request('http://localhost/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'policy.default_review_sla_hours',
+          value: 0,
+        }),
+      }),
+    );
+    expect(outOfRangePatch.status).toBe(400);
+    expect(await outOfRangePatch.json()).toEqual({
+      error: 'VALIDATION_ERROR',
+      issues: [{ path: 'value', message: 'VALUE_OUT_OF_RANGE' }],
     });
 
     expect(

@@ -3,6 +3,7 @@ import { courses } from '@/db/schema';
 import { seedCourses } from '@/db/seed';
 import {
   CANONICAL_COURSES,
+  deriveUnlockedCourseSlugsFromEnrolled,
   filterCourseResources,
   isValidCourseSlug,
   isValidResourceType,
@@ -363,5 +364,22 @@ describe('getCourses and getCourseHubData database queries', () => {
     expect(
       authHub.resources.find((r) => r.id === 'ck1-u1-lesson')?.externalUrl,
     ).toBe('/courses/open/ck1-u1-lesson');
+  });
+
+  it('derives unlocked course slugs from enrolled slugs consistently with RELATED_COURSE_SLUGS', () => {
+    expect(deriveUnlockedCourseSlugsFromEnrolled([' CK1 ', 'unknown', ''])).toEqual([
+      'ck1',
+      'writing',
+      'speaking',
+    ]);
+    expect(deriveUnlockedCourseSlugsFromEnrolled(['ielts'])).toEqual([
+      'ielts',
+      'writing',
+    ]);
+    expect(deriveUnlockedCourseSlugsFromEnrolled(['writing', 'speaking'])).toEqual([
+      'writing',
+      'speaking',
+    ]);
+    expect(deriveUnlockedCourseSlugsFromEnrolled([])).toEqual([]);
   });
 });

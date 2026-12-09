@@ -358,4 +358,47 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       });
     });
   });
+
+  it('preserves dirty drafts across initialSettings rerenders and keeps whitespace-only edits disabled', () => {
+    const initial = makeInitialSettings();
+    const { rerender } = render(
+      <AppProviders>
+        <AdminSettingsClient initialSettings={initial} />
+      </AppProviders>,
+    );
+
+    const displayNameInput = screen.getByTestId(
+      'setting-input-site.display_name',
+    ) as HTMLInputElement;
+    const announcementInput = screen.getByTestId(
+      'setting-input-site.announcement',
+    ) as HTMLInputElement;
+
+    // Whitespace padding around current value keeps save button disabled
+    fireEvent.change(displayNameInput, {
+      target: { value: '  EnglishMaterials  ' },
+    });
+    expect(
+      screen.getByTestId('setting-save-site.display_name'),
+    ).toBeDisabled();
+
+    // Dirty draft on announcement must survive initialSettings reference update
+    fireEvent.change(announcementInput, {
+      target: { value: 'Thông báo chưa lưu' },
+    });
+
+    const refreshedSettings = initial.map((item) =>
+      item.key === 'site.display_name'
+        ? { ...item, value: 'Updated Server Name', isOverridden: true }
+        : item,
+    );
+    rerender(
+      <AppProviders>
+        <AdminSettingsClient initialSettings={refreshedSettings} />
+      </AppProviders>,
+    );
+
+    expect(announcementInput.value).toBe('Thông báo chưa lưu');
+    expect(displayNameInput.value).toBe('  EnglishMaterials  ');
+  });
 });
