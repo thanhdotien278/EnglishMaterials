@@ -25,6 +25,7 @@ const vi = {
   'nav.adminOverview': 'Quản trị hệ thống',
   'nav.adminAccounts': 'Quản lý tài khoản',
   'nav.adminLessons': 'Quản lý bài giảng',
+  'nav.adminSettings': 'Cài đặt hệ thống',
   'nav.profile': 'Hồ sơ cá nhân',
 
   'shell.skipToContent': 'Chuyển tới nội dung chính',
@@ -42,6 +43,12 @@ const vi = {
   'shell.themeToLight': 'Chuyển sang giao diện sáng',
   'shell.themeLight': 'Sáng',
   'shell.themeDark': 'Tối',
+  'shell.maintenance.badge': 'Đang bảo trì',
+  'shell.maintenance.adminNotice':
+    'Chế độ bảo trì đang bật cho học viên và giảng viên.',
+  'shell.maintenance.manageLink': 'Quản lý trong Cài đặt',
+  'shell.maintenance.supportPrefix': 'Hỗ trợ:',
+  'shell.announcement.badge': 'Thông báo hệ thống',
 
   'auth.backHome': 'Về trang chủ',
   'auth.loginTitle': 'Đăng nhập tài khoản',
@@ -1439,6 +1446,66 @@ const vi = {
     'Cơ sở dữ liệu hiện không khả dụng.',
   'admin.lessons.error.generic': 'Không thể xử lý yêu cầu. Vui lòng thử lại.',
 
+  'admin.settings.badge': 'Cấu hình vận hành',
+  'admin.settings.title': 'Cài đặt hệ thống',
+  'admin.settings.subtitle':
+    'Chỉnh sửa thông tin hiển thị, thông báo bảo trì và chính sách vận hành trực tiếp trong cơ sở dữ liệu mà không cần deploy lại.',
+  'admin.settings.cardTitle': 'Cài đặt hệ thống',
+  'admin.settings.cardDesc':
+    'Chỉnh tên hiển thị, email hỗ trợ, thông báo bảo trì và định mức hệ thống ngay lập tức.',
+  'admin.settings.tabs.all': 'Tất cả',
+  'admin.settings.tabs.site': 'Thông tin trang',
+  'admin.settings.tabs.maintenance': 'Bảo trì',
+  'admin.settings.tabs.policy': 'Chính sách',
+  'admin.settings.status.default': 'Mặc định',
+  'admin.settings.status.custom': 'Đang tùy chỉnh',
+  'admin.settings.defaultLabel': 'Giá trị mặc định',
+  'admin.settings.updatedAt': 'Cập nhật lúc',
+  'admin.settings.updatedBy': 'bởi',
+  'admin.settings.booleanOn': 'Đang bật',
+  'admin.settings.booleanOff': 'Đang tắt',
+  'admin.settings.saveButton': 'Lưu cấu hình',
+  'admin.settings.savingButton': 'Đang lưu...',
+  'admin.settings.resetButton': 'Khôi phục mặc định',
+  'admin.settings.savedSuccess': 'Đã lưu cấu hình hệ thống.',
+  'admin.settings.resetSuccess': 'Đã khôi phục giá trị mặc định.',
+  'admin.settings.key.siteDisplayName.label': 'Tên hiển thị hệ thống',
+  'admin.settings.key.siteDisplayName.desc':
+    'Tên thương hiệu hiển thị trên thanh tiêu đề cổng học tập.',
+  'admin.settings.key.siteSupportEmail.label': 'Email hỗ trợ học viên',
+  'admin.settings.key.siteSupportEmail.desc':
+    'Địa chỉ email liên hệ hiển thị trong thông báo bảo trì và hỗ trợ.',
+  'admin.settings.key.siteAnnouncement.label': 'Thông báo toàn hệ thống',
+  'admin.settings.key.siteAnnouncement.desc':
+    'Biểu ngữ thông báo ngắn hiển thị ở đầu cổng học tập khi không bật bảo trì (để trống để ẩn).',
+  'admin.settings.key.maintenanceEnabled.label': 'Bật chế độ bảo trì',
+  'admin.settings.key.maintenanceEnabled.desc':
+    'Hiển thị biểu ngữ bảo trì cho học viên và giảng viên; quản trị viên vẫn thao tác bình thường.',
+  'admin.settings.key.maintenanceMessage.label': 'Nội dung thông báo bảo trì',
+  'admin.settings.key.maintenanceMessage.desc':
+    'Thông điệp giải thích hiển thị khi chế độ bảo trì đang bật.',
+  'admin.settings.key.defaultAiDailyQuota.label':
+    'Hạn mức AI mặc định mỗi ngày',
+  'admin.settings.key.defaultAiDailyQuota.desc':
+    'Số lượt chấm bài AI mỗi ngày mặc định tham chiếu khi tạo lớp học mới (0–100).',
+  'admin.settings.key.defaultReviewSlaHours.label':
+    'Thời hạn chấm bài mặc định (giờ)',
+  'admin.settings.key.defaultReviewSlaHours.desc':
+    'Số giờ mục tiêu cho mỗi lượt phản hồi bài viết (1–720).',
+  'admin.settings.error.unauthorized': 'Bạn cần đăng nhập để thay đổi cài đặt.',
+  'admin.settings.error.forbidden':
+    'Chỉ quản trị viên mới có quyền chỉnh sửa cài đặt hệ thống.',
+  'admin.settings.error.unknownKey': 'Khóa cài đặt không hợp lệ.',
+  'admin.settings.error.invalidEmail': 'Địa chỉ email hỗ trợ không hợp lệ.',
+  'admin.settings.error.tooShort': 'Giá trị không được để trống.',
+  'admin.settings.error.tooLong': 'Giá trị vượt quá độ dài cho phép.',
+  'admin.settings.error.outOfRange': 'Giá trị số nằm ngoài phạm vi cho phép.',
+  'admin.settings.error.invalidValue': 'Giá trị cấu hình không hợp lệ.',
+  'admin.settings.error.databaseUnavailable':
+    'Cơ sở dữ liệu hiện không khả dụng.',
+  'admin.settings.error.generic':
+    'Không thể cập nhật cài đặt. Vui lòng thử lại.',
+
   'notFound.code': '404 Not Found',
   'notFound.title': 'Không tìm thấy trang bạn yêu cầu',
   'notFound.desc':
@@ -1478,6 +1545,7 @@ const en: Record<MessageKey, string> = {
   'nav.adminOverview': 'System Admin',
   'nav.adminAccounts': 'Account Management',
   'nav.adminLessons': 'Lesson Management',
+  'nav.adminSettings': 'System Settings',
   'nav.profile': 'Profile',
 
   'shell.skipToContent': 'Skip to main content',
@@ -1495,6 +1563,12 @@ const en: Record<MessageKey, string> = {
   'shell.themeToLight': 'Switch to light mode',
   'shell.themeLight': 'Light',
   'shell.themeDark': 'Dark',
+  'shell.maintenance.badge': 'Maintenance',
+  'shell.maintenance.adminNotice':
+    'Maintenance mode is currently active for students and teachers.',
+  'shell.maintenance.manageLink': 'Manage in Settings',
+  'shell.maintenance.supportPrefix': 'Support:',
+  'shell.announcement.badge': 'Announcement',
 
   'auth.backHome': 'Back to home',
   'auth.loginTitle': 'Sign in to your account',
@@ -2892,6 +2966,66 @@ const en: Record<MessageKey, string> = {
   'admin.lessons.error.databaseUnavailable':
     'Database is currently unavailable.',
   'admin.lessons.error.generic': 'Unable to process request. Please try again.',
+
+  'admin.settings.badge': 'Runtime Config',
+  'admin.settings.title': 'System Settings',
+  'admin.settings.subtitle':
+    'Update site metadata, maintenance notices, and operational policies directly in the database without redeploying.',
+  'admin.settings.cardTitle': 'System Settings',
+  'admin.settings.cardDesc':
+    'Configure display name, support email, maintenance notice, and default quotas live.',
+  'admin.settings.tabs.all': 'All',
+  'admin.settings.tabs.site': 'Site Info',
+  'admin.settings.tabs.maintenance': 'Maintenance',
+  'admin.settings.tabs.policy': 'Policies',
+  'admin.settings.status.default': 'Default',
+  'admin.settings.status.custom': 'Customized',
+  'admin.settings.defaultLabel': 'Default value',
+  'admin.settings.updatedAt': 'Updated at',
+  'admin.settings.updatedBy': 'by',
+  'admin.settings.booleanOn': 'Enabled',
+  'admin.settings.booleanOff': 'Disabled',
+  'admin.settings.saveButton': 'Save setting',
+  'admin.settings.savingButton': 'Saving...',
+  'admin.settings.resetButton': 'Reset to default',
+  'admin.settings.savedSuccess': 'System setting saved.',
+  'admin.settings.resetSuccess': 'Setting reset to default.',
+  'admin.settings.key.siteDisplayName.label': 'Display Name',
+  'admin.settings.key.siteDisplayName.desc':
+    'Brand name shown in the portal topbar header.',
+  'admin.settings.key.siteSupportEmail.label': 'Support Email',
+  'admin.settings.key.siteSupportEmail.desc':
+    'Contact email shown in maintenance and support banners.',
+  'admin.settings.key.siteAnnouncement.label': 'System Announcement',
+  'admin.settings.key.siteAnnouncement.desc':
+    'Short portal-wide banner shown when maintenance mode is off (leave empty to hide).',
+  'admin.settings.key.maintenanceEnabled.label': 'Maintenance Mode',
+  'admin.settings.key.maintenanceEnabled.desc':
+    'Display the maintenance banner to students and teachers while admins retain full access.',
+  'admin.settings.key.maintenanceMessage.label': 'Maintenance Message',
+  'admin.settings.key.maintenanceMessage.desc':
+    'Notice displayed when maintenance mode is enabled.',
+  'admin.settings.key.defaultAiDailyQuota.label': 'Default AI Daily Quota',
+  'admin.settings.key.defaultAiDailyQuota.desc':
+    'Default daily AI pre-grading limit per student when provisioning new classes (0–100).',
+  'admin.settings.key.defaultReviewSlaHours.label':
+    'Default Review SLA (hours)',
+  'admin.settings.key.defaultReviewSlaHours.desc':
+    'Target turnaround window in hours for essay review (1–720).',
+  'admin.settings.error.unauthorized':
+    'Authentication required to modify settings.',
+  'admin.settings.error.forbidden':
+    'Only administrators can modify system settings.',
+  'admin.settings.error.unknownKey': 'Unknown setting key.',
+  'admin.settings.error.invalidEmail': 'Invalid support email address.',
+  'admin.settings.error.tooShort': 'Value cannot be empty.',
+  'admin.settings.error.tooLong': 'Value exceeds the maximum allowed length.',
+  'admin.settings.error.outOfRange':
+    'Numeric value is outside the allowed range.',
+  'admin.settings.error.invalidValue': 'Invalid setting value.',
+  'admin.settings.error.databaseUnavailable':
+    'Database is currently unavailable.',
+  'admin.settings.error.generic': 'Unable to update setting. Please try again.',
 
   'notFound.code': '404 Not Found',
   'notFound.title': 'Page not found',

@@ -279,7 +279,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
     expect(ck1StudentView[1]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-course',
     });
     expect(ck1StudentView[2]).toMatchObject({
       locked: true,
@@ -288,15 +288,18 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
 
     // Student enrolled in granted class unlocks restricted lesson
-    const vipClassStudentView = projectLessonsForViewer(SAMPLE_LESSONS, {
-      role: 'student',
-      userId: 'stu-other',
-      accessibleCourseSlugs: [],
-      accessibleClassIds: ['class-ck1-vip'],
-    });
+    const vipClassStudentView = projectResourcesForViewerCompat();
+    function projectResourcesForViewerCompat() {
+      return projectLessonsForViewer(SAMPLE_LESSONS, {
+        role: 'student',
+        userId: 'stu-other',
+        accessibleCourseSlugs: [],
+        accessibleClassIds: ['class-ck1-vip'],
+      });
+    }
     expect(vipClassStudentView[2]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-pack',
+      externalUrl: '/courses/open/les-restricted',
     });
 
     // Directly granted student unlocks restricted lesson even with no classes
@@ -308,7 +311,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
     expect(directStudentView[2]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-pack',
+      externalUrl: '/courses/open/les-restricted',
     });
 
     // Admin unlocks all
@@ -335,7 +338,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       })[0],
     ).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-cross',
     });
     expect(
       projectLessonsForViewer([crossCourseLesson], {
@@ -345,7 +348,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       })[0],
     ).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-cross',
     });
     expect(
       projectLessonsForViewer([crossCourseLesson], {
@@ -1733,7 +1736,7 @@ describe('Lesson DB mutations and Course Hub DB fallback / scoping', () => {
     expect(directStudentHub.resources[0]).toMatchObject({
       id: 'les-restricted-db',
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-db',
+      externalUrl: '/courses/open/les-restricted-db',
     });
 
     const otherStudentHub = await actualCoursesQueries.getCourseHubData({

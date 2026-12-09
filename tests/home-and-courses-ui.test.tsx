@@ -439,10 +439,8 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     const openLink = screen.getByTestId('resource-open-ck1-u1-lesson');
     expect(openLink).toHaveAttribute('target', '_blank');
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(openLink).toHaveAttribute(
-      'href',
-      `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
-    );
+    expect(openLink).toHaveAttribute('href', '/courses/open/ck1-u1-lesson');
+    expect(document.body.innerHTML).not.toContain(LEGACY_BASE_URL);
     expect(
       screen.queryByTestId('courses-manage-lessons-link'),
     ).not.toBeInTheDocument();
@@ -465,7 +463,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       ...baseResources[0],
       id: 'safe-external-test',
       title: 'Safe External Resource',
-      externalUrl: 'https://docs.example.org/unit-1',
+      externalUrl: '/courses/open/safe-external-test',
       isPublic: true,
       locked: false,
     };

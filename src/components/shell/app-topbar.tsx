@@ -31,12 +31,14 @@ export interface ShellUser {
 interface AppTopbarProps {
   role?: UserRole;
   user?: ShellUser | null;
+  displayName?: string;
   onOpenMobileMenu: () => void;
 }
 
 export function AppTopbar({
   role = 'guest',
   user = null,
+  displayName,
   onOpenMobileMenu,
 }: AppTopbarProps) {
   const pathname = usePathname() ?? '/';
@@ -96,7 +98,7 @@ export function AppTopbar({
           className="hidden min-w-0 items-center gap-1.5 text-sm sm:flex"
         >
           <span className="hidden sm:inline truncate font-medium text-[#d6c2e6]">
-            {t('brand.name')}
+            {displayName?.trim() || t('brand.name')}
           </span>
           <ChevronRight
             className="hidden sm:inline h-4 w-4 shrink-0 text-[#d6c2e6]/70"

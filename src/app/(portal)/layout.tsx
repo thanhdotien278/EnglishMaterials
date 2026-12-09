@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AppShell } from '@/components/shell/app-shell';
 import { getAdminPreviewRole, resolveEffectiveRole } from '@/lib/admin-preview';
 import { getServerSession } from '@/lib/auth';
+import { getRuntimeSystemSettings } from '@/lib/settings/queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +12,10 @@ export default async function PortalLayout({
 }: {
   children: ReactNode;
 }) {
-  const session = await getServerSession();
+  const [session, runtimeSettings] = await Promise.all([
+    getServerSession(),
+    getRuntimeSystemSettings(),
+  ]);
   if (session && session.user.isActive === false) {
     redirect('/account-inactive');
   }
@@ -35,7 +39,12 @@ export default async function PortalLayout({
         : null;
 
   return (
-    <AppShell role={effectiveRole} user={shellUser} previewRole={previewRole}>
+    <AppShell
+      role={effectiveRole}
+      user={shellUser}
+      previewRole={previewRole}
+      runtimeSettings={runtimeSettings}
+    >
       {children}
     </AppShell>
   );

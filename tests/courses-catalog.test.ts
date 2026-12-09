@@ -37,7 +37,9 @@ describe('Course catalog and idempotent seed', () => {
       'speaking',
     ]);
     expect(new Set(slugs).size).toBe(6);
-    expect(CANONICAL_COURSES.map((c) => c.sortOrder)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(CANONICAL_COURSES.map((c) => c.sortOrder)).toEqual([
+      1, 2, 3, 4, 5, 6,
+    ]);
     expect(isValidCourseSlug('ck1')).toBe(true);
     expect(isValidCourseSlug('CK1')).toBe(false);
     expect(isValidResourceType('mock-test')).toBe(true);
@@ -56,9 +58,7 @@ describe('Course catalog and idempotent seed', () => {
     const privateItem = guestView.find((item) => item.id === 'ck1-u1-lesson');
 
     expect(publicItem?.locked).toBe(false);
-    expect(publicItem?.externalUrl).toBe(
-      `${LEGACY_BASE_URL}/kho-tai-lieu-ielts/`,
-    );
+    expect(publicItem?.externalUrl).toBe('/courses/open/ielts-library');
 
     expect(privateItem?.locked).toBe(true);
     expect(privateItem?.externalUrl).toBeNull();
@@ -66,9 +66,7 @@ describe('Course catalog and idempotent seed', () => {
     const authView = projectResourcesForViewer(LEGACY_RESOURCES, true);
     const unlockedItem = authView.find((item) => item.id === 'ck1-u1-lesson');
     expect(unlockedItem?.locked).toBe(false);
-    expect(unlockedItem?.externalUrl).toBe(
-      `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
-    );
+    expect(unlockedItem?.externalUrl).toBe('/courses/open/ck1-u1-lesson');
   });
 
   it('scopes private resources to enrolled courses plus shared related resources while keeping admin unrestricted', () => {
@@ -81,21 +79,21 @@ describe('Course catalog and idempotent seed', () => {
     expect(ck1StudentView.find((r) => r.id === 'ck1-u1-lesson')).toMatchObject({
       locked: false,
       lockReason: null,
-      externalUrl: `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
+      externalUrl: '/courses/open/ck1-u1-lesson',
     });
     expect(
       ck1StudentView.find((r) => r.id === 'speaking-sdh-bank'),
     ).toMatchObject({
       locked: false,
       lockReason: null,
-      externalUrl: `${LEGACY_BASE_URL}/SDH-speaking-practice-bank/`,
+      externalUrl: '/courses/open/speaking-sdh-bank',
     });
     expect(
       ck1StudentView.find((r) => r.id === 'writing-practice-vstep-t1'),
     ).toMatchObject({
       locked: false,
       lockReason: null,
-      externalUrl: `${LEGACY_BASE_URL}/vstep-writing-task1-practice/`,
+      externalUrl: '/courses/open/writing-practice-vstep-t1',
     });
 
     // Unrelated courses & Life Pre-Int shared modules stay locked with class_required
@@ -160,12 +158,12 @@ describe('Course catalog and idempotent seed', () => {
     const levelA2Matches = filterCourseResources(allForAuth, {
       query: 'A2',
     });
-    expect(
-      levelA2Matches.some((item) => item.courseSlug === 'life-pre'),
-    ).toBe(true);
-    expect(
-      levelA2Matches.some((item) => item.courseSlug === 'speaking'),
-    ).toBe(true);
+    expect(levelA2Matches.some((item) => item.courseSlug === 'life-pre')).toBe(
+      true,
+    );
+    expect(levelA2Matches.some((item) => item.courseSlug === 'speaking')).toBe(
+      true,
+    );
 
     const vietnameseCourseTitleMatches = filterCourseResources(allForAuth, {
       query: 'Cao học',
@@ -341,9 +339,8 @@ describe('getCourses and getCourseHubData database queries', () => {
   });
 
   it('falls back to CANONICAL_COURSES when getDb is null, table is empty, or DB throws (with console.error)', async () => {
-    const { getCourses, getCourseHubData } = await import(
-      '@/lib/courses/queries'
-    );
+    const { getCourses, getCourseHubData } =
+      await import('@/lib/courses/queries');
 
     mockGetDb.mockReturnValue(null);
     expect(await getCourses()).toEqual([...CANONICAL_COURSES]);
@@ -365,6 +362,6 @@ describe('getCourses and getCourseHubData database queries', () => {
     const authHub = await getCourseHubData(true);
     expect(
       authHub.resources.find((r) => r.id === 'ck1-u1-lesson')?.externalUrl,
-    ).toBe(`${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`);
+    ).toBe('/courses/open/ck1-u1-lesson');
   });
 });

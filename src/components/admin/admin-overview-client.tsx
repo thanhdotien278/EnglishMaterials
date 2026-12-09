@@ -8,6 +8,7 @@ import {
   CheckSquare,
   Eye,
   LogOut,
+  Settings,
   ShieldCheck,
   User,
   Users,
@@ -53,6 +54,14 @@ const ADMIN_OVERVIEW_CARDS: readonly AdminCard[] = [
     titleKey: 'admin.lessons.cardTitle',
     descKey: 'admin.lessons.cardDesc',
     icon: BookMarked,
+  },
+  {
+    id: 'settings',
+    testId: 'admin-card-settings',
+    href: '/admin/settings',
+    titleKey: 'admin.settings.cardTitle',
+    descKey: 'admin.settings.cardDesc',
+    icon: Settings,
   },
   {
     id: 'classes',

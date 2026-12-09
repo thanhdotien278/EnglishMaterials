@@ -23,6 +23,7 @@ import { normalizeRole, type UserRole } from '@/lib/navigation';
 import {
   isValidLessonAccessScope,
   parseBulkLessonInput,
+  projectClientLessonUrl,
   type BulkImportMode,
 } from './validation';
 
@@ -186,7 +187,8 @@ export function evaluateLessonAccess(
 
 /**
  * Projects database lesson records into CourseHubResource items, stripping
- * externalUrl whenever the viewer does not have access.
+ * locked URLs and replacing external source URLs with `/courses/open/[lessonId]`
+ * so raw source URLs are never exposed to client payloads.
  */
 export function projectLessonsForViewer(
   records: readonly LessonRecord[],
@@ -207,7 +209,9 @@ export function projectLessonsForViewer(
       isPublic: lesson.accessScope === 'public',
       locked: !canOpen,
       lockReason,
-      externalUrl: canOpen ? lesson.url : null,
+      externalUrl: canOpen
+        ? projectClientLessonUrl(lesson.id, lesson.url)
+        : null,
     };
   });
 }
@@ -355,6 +359,36 @@ export async function listLessonsForHub(): Promise<
     return { status: 'ok', lessons: records };
   } catch (error) {
     console.error('[lessons] Failed to list lessons for hub:', error);
+    return { status: 'error' };
+  }
+}
+
+export type LessonOpenLookupResult =
+  | { status: 'ok'; lesson: LessonRecord }
+  | { status: 'not_found' }
+  | { status: 'db_unavailable' }
+  | { status: 'error' };
+
+export async function getLessonForOpenById(
+  lessonId: string,
+): Promise<LessonOpenLookupResult> {
+  const db = getDb();
+  if (!db) {
+    return { status: 'db_unavailable' };
+  }
+
+  try {
+    const records = await fetchLessonRows({
+      activeOnly: true,
+      lessonIds: [lessonId],
+    });
+    const match = records[0];
+    if (!match) {
+      return { status: 'not_found' };
+    }
+    return { status: 'ok', lesson: match };
+  } catch (error) {
+    console.error('[lessons] Failed to load lesson for open:', error);
     return { status: 'error' };
   }
 }

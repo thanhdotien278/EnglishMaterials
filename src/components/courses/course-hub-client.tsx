@@ -27,7 +27,11 @@ import {
 } from '@/lib/courses/catalog';
 import { getUnlockedCourseSlugs } from '@/lib/courses/legacy-resources';
 import type { MessageKey } from '@/lib/i18n/messages';
-import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
+import {
+  isInternalLessonUrl,
+  isProtectedLessonOpenPath,
+  isSafeLessonUrl,
+} from '@/lib/lessons/validation';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 
@@ -590,7 +594,8 @@ export function CourseHubClient({
                     {!resource.locked ? (
                       resource.externalUrl &&
                       isSafeLessonUrl(resource.externalUrl) ? (
-                        isInternalLessonUrl(resource.externalUrl) ? (
+                        isInternalLessonUrl(resource.externalUrl) &&
+                        !isProtectedLessonOpenPath(resource.externalUrl) ? (
                           <Link
                             href={resource.externalUrl}
                             aria-label={`${resource.title} — ${t('courses.openNewTab')}`}

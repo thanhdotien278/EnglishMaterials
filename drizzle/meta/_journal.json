@@ -71,6 +71,13 @@
       "when": 1796730130783,
       "tag": "0009_thick_nick_fury",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796812890702,
+      "tag": "0010_odd_johnny_storm",
+      "breakpoints": true
     }
   ]
 }

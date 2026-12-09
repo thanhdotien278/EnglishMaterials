@@ -227,6 +227,10 @@ describe('Home and Courses Server Components', () => {
       'target',
       '_blank',
     );
+    expect(screen.getByTestId('resource-open-ck1-u1-lesson')).toHaveAttribute(
+      'href',
+      '/courses/open/ck1-u1-lesson',
+    );
     expect(screen.getByTestId('course-card-ch')).toHaveTextContent(
       'Cần tham gia lớp',
     );

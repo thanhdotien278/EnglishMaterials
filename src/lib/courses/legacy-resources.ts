@@ -1,3 +1,4 @@
+import { projectClientLessonUrl } from '@/lib/lessons/validation';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 import type {
   CourseHubResource,
@@ -805,9 +806,20 @@ export function projectResourcesForViewer(
       isPublic: resource.isPublic,
       locked: !canOpen,
       lockReason,
-      externalUrl: canOpen ? buildLegacyResourceUrl(resource.legacySlug) : null,
+      externalUrl: canOpen
+        ? projectClientLessonUrl(
+            resource.id,
+            buildLegacyResourceUrl(resource.legacySlug),
+          )
+        : null,
     };
   });
+}
+
+export function findLegacyResourceById(
+  id: string,
+): CourseResourceDefinition | null {
+  return LEGACY_RESOURCES.find((resource) => resource.id === id) ?? null;
 }
 
 /**

@@ -1,0 +1,232 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminSettingsClient } from '@/components/admin/admin-settings-client';
+import { AppProviders } from '@/components/providers/app-providers';
+import { AppShell } from '@/components/shell/app-shell';
+import {
+  DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+  SYSTEM_SETTINGS_DEFINITIONS,
+  type SystemSettingView,
+} from '@/lib/settings/schema';
+
+const mockRouterRefresh = vi.fn();
+const mockFetch = vi.fn();
+const mockRequirePageAccess = vi.fn();
+const mockListSystemSettingsForAdmin = vi.fn();
+
+vi.mock('next/link', () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children: ReactNode;
+    [key: string]: unknown;
+  }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    refresh: mockRouterRefresh,
+  }),
+  usePathname: () => '/admin/settings',
+}));
+
+vi.mock('@/lib/rbac', () => ({
+  requirePageAccess: (opts: unknown) => mockRequirePageAccess(opts),
+}));
+
+vi.mock('@/lib/settings/queries', () => ({
+  listSystemSettingsForAdmin: () => mockListSystemSettingsForAdmin(),
+}));
+
+function makeInitialSettings(): SystemSettingView[] {
+  return SYSTEM_SETTINGS_DEFINITIONS.map((def) => ({
+    key: def.key,
+    group: def.group,
+    kind: def.kind,
+    value: def.defaultValue,
+    defaultValue: def.defaultValue,
+    isOverridden: false,
+    updatedAt: null,
+    updatedByName: null,
+  }));
+}
+
+describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+  });
+
+  it('guards /admin/settings for non-admin roles and renders for admins', async () => {
+    const { default: AdminSettingsPage } =
+      await import('@/app/(portal)/admin/settings/page');
+
+    mockRequirePageAccess.mockResolvedValueOnce({ ok: false });
+    const forbiddenTree = await AdminSettingsPage();
+    const { unmount } = render(<AppProviders>{forbiddenTree}</AppProviders>);
+    expect(screen.getByTestId('forbidden-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('admin-settings-page')).not.toBeInTheDocument();
+    unmount();
+
+    mockRequirePageAccess.mockResolvedValueOnce({
+      ok: true,
+      session: { user: { id: 'admin-1', role: 'admin' } },
+    });
+    mockListSystemSettingsForAdmin.mockResolvedValueOnce({
+      status: 'ok',
+      settings: makeInitialSettings(),
+    });
+    const adminTree = await AdminSettingsPage();
+    render(<AppProviders>{adminTree}</AppProviders>);
+    expect(screen.getByTestId('admin-settings-page')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('setting-card-site.display_name'),
+    ).toBeInTheDocument();
+  });
+
+  it('saves and resets settings via /api/admin/settings and refreshes router', async () => {
+    const initial = makeInitialSettings();
+    const updatedList = initial.map((item) =>
+      item.key === 'site.display_name'
+        ? {
+            ...item,
+            value: 'Lớp Cô Lan Hương',
+            isOverridden: true,
+            updatedAt: '2026-12-09T10:00:00.000Z',
+            updatedByName: 'Admin',
+          }
+        : item,
+    );
+
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          setting: updatedList[0],
+          settings: updatedList,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          setting: initial[0],
+          settings: initial,
+        }),
+      });
+
+    render(
+      <AppProviders>
+        <AdminSettingsClient initialSettings={initial} />
+      </AppProviders>,
+    );
+
+    const input = screen.getByTestId('setting-input-site.display_name');
+    fireEvent.change(input, { target: { value: 'Lớp Cô Lan Hương' } });
+    fireEvent.click(screen.getByTestId('setting-save-site.display_name'));
+
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'site.display_name',
+          value: 'Lớp Cô Lan Hương',
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('setting-reset-site.display_name'),
+      ).toBeInTheDocument();
+    });
+    expect(mockRouterRefresh).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('setting-reset-site.display_name'));
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenLastCalledWith('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          key: 'site.display_name',
+          value: null,
+        }),
+      });
+    });
+  });
+
+  it('renders runtime display name, announcement, and role-aware maintenance banner in AppShell', () => {
+    const { unmount } = render(
+      <AppProviders>
+        <AppShell
+          role="student"
+          runtimeSettings={{
+            ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+            displayName: 'Lan Hương Writing',
+            supportEmail: 'support@example.com',
+            maintenanceEnabled: true,
+            maintenanceMessage: 'Hệ thống đang nâng cấp định kỳ.',
+          }}
+        >
+          <div>Content</div>
+        </AppShell>
+      </AppProviders>,
+    );
+
+    expect(screen.getByText('Lan Hương Writing')).toBeInTheDocument();
+    const maintenanceBanner = screen.getByTestId('system-maintenance-banner');
+    expect(maintenanceBanner).toHaveTextContent(
+      'Hệ thống đang nâng cấp định kỳ.',
+    );
+    expect(maintenanceBanner).toHaveTextContent('support@example.com');
+    expect(
+      screen.queryByTestId('maintenance-manage-link'),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    const { unmount: unmountAdmin } = render(
+      <AppProviders>
+        <AppShell
+          role="admin"
+          runtimeSettings={{
+            ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+            maintenanceEnabled: true,
+          }}
+        >
+          <div>Admin Content</div>
+        </AppShell>
+      </AppProviders>,
+    );
+    expect(screen.getByTestId('maintenance-manage-link')).toHaveAttribute(
+      'href',
+      '/admin/settings',
+    );
+    unmountAdmin();
+
+    render(
+      <AppProviders>
+        <AppShell
+          role="student"
+          runtimeSettings={{
+            ...DEFAULT_RUNTIME_SYSTEM_SETTINGS,
+            announcement: 'Hạn nộp bài Writing tuần 5 là Chủ nhật.',
+          }}
+        >
+          <div>Announcement Content</div>
+        </AppShell>
+      </AppProviders>,
+    );
+    expect(screen.getByTestId('system-announcement-banner')).toHaveTextContent(
+      'Hạn nộp bài Writing tuần 5 là Chủ nhật.',
+    );
+  });
+});

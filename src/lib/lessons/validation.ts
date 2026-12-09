@@ -94,6 +94,45 @@ export function isInternalLessonUrl(raw: string): boolean {
   return trimmed.startsWith('/') && isSafeLessonUrl(trimmed);
 }
 
+export const LESSON_OPEN_PATH_PREFIX = '/courses/open/';
+
+export function buildLessonOpenPath(lessonId: string): string {
+  return `${LESSON_OPEN_PATH_PREFIX}${encodeURIComponent(lessonId)}`;
+}
+
+export function isProtectedLessonOpenPath(raw: string): boolean {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const trimmed = raw.trim();
+  return (
+    trimmed.startsWith(LESSON_OPEN_PATH_PREFIX) &&
+    trimmed.length > LESSON_OPEN_PATH_PREFIX.length &&
+    isSafeLessonUrl(trimmed)
+  );
+}
+
+/**
+ * Projects a lesson URL for client payloads.
+ * - Unsafe URLs fail closed (`null`).
+ * - Internal app routes (`/writing/guides/...`) remain directly navigable.
+ * - External `http(s)://` URLs are replaced by the opaque server redirect path so
+ *   raw `source_url` values are never serialized into client HTML/RSC payloads.
+ */
+export function projectClientLessonUrl(
+  lessonId: string,
+  rawUrl: string,
+): string | null {
+  if (!isSafeLessonUrl(rawUrl)) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (isInternalLessonUrl(trimmed)) {
+    return trimmed;
+  }
+  return buildLessonOpenPath(lessonId);
+}
+
 export function normalizeLessonSlug(raw: string): string {
   const ascii = raw
     .replace(/[đĐ]/g, 'd')

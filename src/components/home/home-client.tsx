@@ -34,7 +34,11 @@ import {
   LEGACY_RESOURCES,
   projectResourcesForViewer,
 } from '@/lib/courses/legacy-resources';
-import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
+import {
+  isInternalLessonUrl,
+  isProtectedLessonOpenPath,
+  isSafeLessonUrl,
+} from '@/lib/lessons/validation';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
@@ -716,7 +720,8 @@ export function HomeClient({
               </div>
               {item.externalUrl && isSafeLessonUrl(item.externalUrl) && (
                 <div className="mt-4 border-t border-border pt-3">
-                  {isInternalLessonUrl(item.externalUrl) ? (
+                  {isInternalLessonUrl(item.externalUrl) &&
+                  !isProtectedLessonOpenPath(item.externalUrl) ? (
                     <Link
                       href={item.externalUrl}
                       aria-label={`${item.title} — ${t('courses.openNewTab')}`}
