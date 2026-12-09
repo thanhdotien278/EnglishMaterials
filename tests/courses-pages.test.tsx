@@ -126,10 +126,18 @@ describe('Home and Courses Server Components', () => {
     const featuredArticles = screen.getAllByTestId(/^featured-resource-/);
     expect(featuredArticles).toHaveLength(6);
     // Ensures featured selection covers all 4 courses with public items rather than skewing to one course
-    expect(screen.getByTestId('featured-resource-ck1-handbook')).toBeInTheDocument();
-    expect(screen.getByTestId('featured-resource-ch-handbook')).toBeInTheDocument();
-    expect(screen.getByTestId('featured-resource-ielts-library')).toBeInTheDocument();
-    expect(screen.getByTestId('featured-resource-vstep-writing')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('featured-resource-ck1-handbook'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('featured-resource-ch-handbook'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('featured-resource-ielts-library'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId('featured-resource-vstep-writing'),
+    ).toBeInTheDocument();
     expect(
       screen.queryByTestId('featured-resource-ck1-u1-lesson'),
     ).not.toBeInTheDocument();
@@ -151,7 +159,9 @@ describe('Home and Courses Server Components', () => {
     expect(
       screen.getByTestId('home-must-change-password-banner'),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('dashboard-stats')).toHaveTextContent('37');
+    expect(screen.getByTestId('dashboard-stats')).toHaveTextContent(
+      String(LEGACY_RESOURCES.length),
+    );
     // Class-gated materials never appear in Featured Public Materials even when authenticated
     expect(
       screen.queryByTestId('featured-resource-ck1-u1-lesson'),
@@ -159,9 +169,8 @@ describe('Home and Courses Server Components', () => {
   });
 
   it('CoursesPage normalizes uppercase/array searchParams, falls back invalid params to all, and gates private URLs by session', async () => {
-    const { default: CoursesPage } = await import(
-      '@/app/(portal)/courses/page'
-    );
+    const { default: CoursesPage } =
+      await import('@/app/(portal)/courses/page');
 
     mockGetServerSession.mockResolvedValueOnce(null);
     const validGuestTree = await CoursesPage({
@@ -208,8 +217,12 @@ describe('Home and Courses Server Components', () => {
     render(<AppProviders>{studentScopedTree}</AppProviders>);
 
     expect(mockGetCourseHubData).toHaveBeenCalledWith(ck1StudentSession);
-    expect(screen.queryByTestId('courses-guest-banner')).not.toBeInTheDocument();
-    expect(screen.getByTestId('courses-results-count')).toHaveTextContent('37');
+    expect(
+      screen.queryByTestId('courses-guest-banner'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('courses-results-count')).toHaveTextContent(
+      String(LEGACY_RESOURCES.length),
+    );
     expect(screen.getByTestId('resource-open-ck1-u1-lesson')).toHaveAttribute(
       'target',
       '_blank',

@@ -1,3 +1,4 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   classEnrollments,
@@ -9,7 +10,10 @@ import {
   user,
 } from '@/db/schema';
 import { INTERNAL_RESOURCE_URL_BY_ID, seedLessons } from '@/db/seed';
-import { LEGACY_RESOURCES } from '@/lib/courses/legacy-resources';
+import {
+  buildLegacyResourceUrl,
+  LEGACY_RESOURCES,
+} from '@/lib/courses/legacy-resources';
 import {
   projectLessonsForViewer,
   type LessonRecord,
@@ -394,7 +398,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     );
   });
 
-  it('seedLessons resolves courseId by slug, inserts 37 canonical lessons idempotently, and handles id-only/slug-only conflicts', async () => {
+  it('seedLessons resolves courseId by slug, inserts canonical lessons idempotently, and handles id-only/slug-only conflicts', async () => {
     const storeBySlug = new Map<string, Record<string, unknown>>();
     const storeById = new Map<string, Record<string, unknown>>();
     const conflictArgsList: unknown[][] = [];
@@ -447,9 +451,12 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       mockDb as unknown as Parameters<typeof seedLessons>[0],
     );
 
+    expect(LEGACY_RESOURCES.length).toBe(62);
     expect(first.seededCount).toBe(LEGACY_RESOURCES.length);
+    expect(first.updatedCount).toBe(0);
     expect(second.seededCount).toBe(0);
-    expect(storeBySlug.size).toBe(37);
+    expect(second.updatedCount).toBe(0);
+    expect(storeBySlug.size).toBe(LEGACY_RESOURCES.length);
     expect(conflictArgsList.every((args) => args.length === 0)).toBe(true);
     expect(storeBySlug.get('ck1-english-handbook')?.courseId).toBe(
       'legacy-ck1-id',
@@ -479,6 +486,136 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       mockDb as unknown as Parameters<typeof seedLessons>[0],
     );
     expect(afterIdConflict.seededCount).toBe(0);
+    expect(afterIdConflict.updatedCount).toBe(0);
+  });
+
+  it('buildLegacyResourceUrl reads NEXT_PUBLIC_LEGACY_BASE_URL dynamically and seedLessons upgrades placeholder URLs without overwriting custom or internal URLs', async () => {
+    const dialect = new PgDialect();
+    const storeById = new Map<string, Record<string, unknown>>([
+      [
+        'ch-handbook',
+        {
+          id: 'ch-handbook',
+          slug: 'ch-english-handbook',
+          url: 'https://resources.example.com/ch-english-handbook/',
+        },
+      ],
+      [
+        'ck1-handbook',
+        {
+          id: 'ck1-handbook',
+          slug: 'ck1-english-handbook',
+          url: 'https://custom.example.org/handbook-override/',
+        },
+      ],
+      [
+        'vstep-writing',
+        {
+          id: 'vstep-writing',
+          slug: 'vstep-writing-en',
+          url: '/writing/guides/vstep-writing',
+        },
+      ],
+    ]);
+    const storeBySlug = new Map<string, Record<string, unknown>>(
+      [...storeById.values()].map((row) => [String(row.slug), row]),
+    );
+
+    vi.stubEnv('NEXT_PUBLIC_LEGACY_BASE_URL', 'https://cdn.example.org/');
+    try {
+      expect(buildLegacyResourceUrl('/B1-Unit-5-wheels-and-wings-en/')).toBe(
+        'https://cdn.example.org/B1-Unit-5-wheels-and-wings-en/',
+      );
+
+      const tx = {
+        select: () => ({
+          from: async () => [
+            { id: 'course-ck1', slug: 'ck1' },
+            { id: 'course-ch', slug: 'ch' },
+            { id: 'course-life-pre', slug: 'life-pre' },
+            { id: 'course-ielts', slug: 'ielts' },
+            { id: 'course-writing', slug: 'writing' },
+            { id: 'course-speaking', slug: 'speaking' },
+          ],
+        }),
+        insert: () => ({
+          values: (row: Record<string, unknown>) => ({
+            onConflictDoNothing: () => ({
+              returning: async () => {
+                const id = String(row.id);
+                const slug = String(row.slug);
+                if (storeById.has(id) || storeBySlug.has(slug)) {
+                  return [];
+                }
+                storeById.set(id, row);
+                storeBySlug.set(slug, row);
+                return [{ id: row.id }];
+              },
+            }),
+          }),
+        }),
+        update: (table: unknown) => {
+          expect(table).toBe(lessons);
+          return {
+            set: (values: Record<string, unknown>) => ({
+              where: (condition: Parameters<typeof dialect.sqlToQuery>[0]) => ({
+                returning: async () => {
+                  const query = dialect.sqlToQuery(condition);
+                  const targetId = String(query.params[0] ?? '');
+                  const pattern = String(query.params[1] ?? '');
+                  expect(pattern).toBe('%resources.example.com%');
+                  const existing = storeById.get(targetId);
+                  if (
+                    existing &&
+                    String(existing.url)
+                      .toLowerCase()
+                      .includes('resources.example.com')
+                  ) {
+                    const updated = { ...existing, ...values };
+                    storeById.set(targetId, updated);
+                    storeBySlug.set(String(updated.slug), updated);
+                    return [{ id: targetId }];
+                  }
+                  return [];
+                },
+              }),
+            }),
+          };
+        },
+      };
+
+      const mockDb = {
+        transaction: async (callback: (txArg: typeof tx) => Promise<void>) => {
+          await callback(tx);
+        },
+      };
+
+      const first = await seedLessons(
+        mockDb as unknown as Parameters<typeof seedLessons>[0],
+      );
+      expect(first.seededCount).toBe(LEGACY_RESOURCES.length - 3);
+      expect(first.updatedCount).toBe(1);
+      expect(storeById.get('ch-handbook')?.url).toBe(
+        'https://cdn.example.org/ch-english-handbook/',
+      );
+      expect(storeById.get('ck1-handbook')?.url).toBe(
+        'https://custom.example.org/handbook-override/',
+      );
+      expect(storeById.get('vstep-writing')?.url).toBe(
+        '/writing/guides/vstep-writing',
+      );
+      expect(storeById.get('ck1-u5-lesson')?.url).toBe(
+        'https://cdn.example.org/B1-Unit-5-wheels-and-wings-en/',
+      );
+
+      const second = await seedLessons(
+        mockDb as unknown as Parameters<typeof seedLessons>[0],
+      );
+      expect(second.seededCount).toBe(0);
+      expect(second.updatedCount).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
