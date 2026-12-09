@@ -1,75 +1,80 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import '../styles/v3-skin.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --radius: 0.625rem;
-  --background: #FAF9FC;
-  --surface: #FFFFFF;
-  --surface-subtle: #F3EFFA;
-  --card: #FFFFFF;
-  --card-foreground: #1E1633;
-  --popover: #FFFFFF;
-  --popover-foreground: #1E1633;
-  --foreground: #1E1633;
-  --secondary: #F3EFFA;
-  --secondary-foreground: #1E1633;
-  --muted: #F3EFFA;
-  --muted-foreground: #52466E;
-  --accent: #F3EFFA;
-  --accent-foreground: #1E1633;
-  --primary: #5B21B6;
-  --primary-hover: #4C1D95;
-  --primary-foreground: #FFFFFF;
-  --accent-gold: #B45309;
-  --accent-gold-strong: #D97706;
-  --accent-gold-bg: #FEF3C7;
-  --accent-gold-text: #92400E;
-  --border: #E4DDF0;
-  --input: #E4DDF0;
-  --ring: #5B21B6;
-  --destructive: #B91C1C;
-  --destructive-foreground: #FFFFFF;
-  --destructive-bg: #FEE2E2;
-  --destructive-text: #991B1B;
-  --success-bg: #DCFCE7;
-  --success-text: #166534;
+  --radius: 0.75rem;
+  --background: #f8f0e4;
+  --surface: #fdf9f3;
+  --surface-subtle: #efe4f7;
+  --card: #fdf9f3;
+  --card-foreground: #2d0f4a;
+  --popover: #fdf9f3;
+  --popover-foreground: #2d0f4a;
+  --foreground: #2d0f4a;
+  --secondary: #efe4f7;
+  --secondary-foreground: #2d0f4a;
+  --muted: #f7f1fb;
+  --muted-foreground: #6f5d82;
+  --accent: #f7f1fb;
+  --accent-foreground: #2d0f4a;
+  --primary: #5d2487;
+  --primary-hover: #4a1a6e;
+  --primary-foreground: #ffffff;
+  --accent-gold: #b45309;
+  --accent-gold-strong: #c79536;
+  --accent-gold-bg: #f9dfa8;
+  --accent-gold-text: #3b1f0c;
+  --border: #eadfd0;
+  --input: #e4d6ef;
+  --ring: #7434a3;
+  --destructive: #c0392b;
+  --destructive-foreground: #ffffff;
+  --destructive-bg: #fbe1de;
+  --destructive-text: #9f3040;
+  --success-bg: #e2f2e5;
+  --success-text: #2e7d45;
+  --font-app-sans:
+    var(--font-lh, 'Be Vietnam Pro'), ui-sans-serif, system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 .dark {
-  --background: #120D1D;
-  --surface: #1C152B;
-  --surface-subtle: #261D3A;
-  --card: #1C152B;
-  --card-foreground: #F5F3FF;
-  --popover: #1C152B;
-  --popover-foreground: #F5F3FF;
-  --foreground: #F5F3FF;
-  --secondary: #261D3A;
-  --secondary-foreground: #F5F3FF;
-  --muted: #261D3A;
-  --muted-foreground: #C4B5FD;
-  --accent: #261D3A;
-  --accent-foreground: #F5F3FF;
-  --primary: #A78BFA;
-  --primary-hover: #C4B5FD;
-  --primary-foreground: #120D1D;
-  --accent-gold: #FBBF24;
-  --accent-gold-strong: #F59E0B;
-  --accent-gold-bg: #451A03;
-  --accent-gold-text: #FDE68A;
-  --border: #35294D;
-  --input: #35294D;
-  --ring: #A78BFA;
-  --destructive: #F87171;
-  --destructive-foreground: #120D1D;
-  --destructive-bg: #450A0A;
-  --destructive-text: #FECACA;
-  --success-bg: #052E16;
-  --success-text: #BBF7D0;
+  --background: #180b28;
+  --surface: #231138;
+  --surface-subtle: #311a4d;
+  --card: #231138;
+  --card-foreground: #f8ecdb;
+  --popover: #231138;
+  --popover-foreground: #f8ecdb;
+  --foreground: #f8ecdb;
+  --secondary: #311a4d;
+  --secondary-foreground: #f8ecdb;
+  --muted: #2d1747;
+  --muted-foreground: #d6c2e6;
+  --accent: #311a4d;
+  --accent-foreground: #f8ecdb;
+  --primary: #b884f5;
+  --primary-hover: #cfb3e6;
+  --primary-foreground: #180b28;
+  --accent-gold: #f2cd80;
+  --accent-gold-strong: #e8b85f;
+  --accent-gold-bg: #452908;
+  --accent-gold-text: #f9dfa8;
+  --border: #432763;
+  --input: #432763;
+  --ring: #b884f5;
+  --destructive: #f87171;
+  --destructive-foreground: #180b28;
+  --destructive-bg: #450a0a;
+  --destructive-text: #fecaca;
+  --success-bg: #0f3822;
+  --success-text: #bbf7d0;
 }
 
 @theme inline {
+  --font-sans: var(--font-app-sans);
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-subtle: var(--surface-subtle);
@@ -110,7 +115,7 @@ html,
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: 'Inter', 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--font-app-sans);
   overflow-x: clip;
 }
 
@@ -136,13 +141,13 @@ body {
     --foreground: #111827;
     --muted-foreground: #4b5563;
     --border: #d1d5db;
-    --primary: #5b21b6;
+    --primary: #5d2487;
     --primary-foreground: #ffffff;
     --accent-gold: #b45309;
-    --accent-gold-strong: #d97706;
+    --accent-gold-strong: #c79536;
     --accent-gold-bg: #fef3c7;
-    --accent-gold-text: #92400e;
-    --destructive: #b91c1c;
+    --accent-gold-text: #3b1f0c;
+    --destructive: #c0392b;
     --destructive-foreground: #ffffff;
     --destructive-bg: #fee2e2;
     --destructive-text: #991b1b;

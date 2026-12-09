@@ -104,7 +104,9 @@ export function WritingGuidesHubClient({
           <div className="flex flex-col items-start gap-3 sm:items-end">
             <div className="flex flex-wrap gap-2.5 text-xs">
               <div className="rounded-xl border border-border bg-surface-subtle px-3.5 py-2">
-                <div className="font-semibold text-foreground">{guides.length}</div>
+                <div className="font-semibold text-foreground">
+                  {guides.length}
+                </div>
                 <div className="text-muted-foreground">
                   {t('writing.guides.statsTotalLabel')}
                 </div>
@@ -116,7 +118,9 @@ export function WritingGuidesHubClient({
                 </div>
               </div>
               <div className="rounded-xl border border-border bg-surface-subtle px-3.5 py-2">
-                <div className="font-semibold text-accent-gold">{classCount}</div>
+                <div className="font-semibold text-accent-gold">
+                  {classCount}
+                </div>
                 <div className="text-muted-foreground">
                   {t('writing.guides.statsClassLabel')}
                 </div>
@@ -130,7 +134,10 @@ export function WritingGuidesHubClient({
                 FOCUS_RING_CLASS,
               )}
             >
-              <PenTool className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <PenTool
+                className="h-3.5 w-3.5 text-primary"
+                aria-hidden="true"
+              />
               <span>{t('writing.guides.openPracticeCta')}</span>
             </Link>
           </div>
@@ -141,7 +148,7 @@ export function WritingGuidesHubClient({
       {!isAuthenticated && (
         <section
           data-testid="guides-guest-banner"
-          className="flex flex-col justify-between gap-4 rounded-xl border border-accent-gold/30 bg-accent-gold-bg/50 p-4 sm:flex-row sm:items-center"
+          className="flex flex-col justify-between gap-4 rounded-xl border border-accent-gold/35 bg-accent-gold-bg p-4 shadow-xs sm:flex-row sm:items-center"
         >
           <div className="space-y-1">
             <p className="text-sm font-semibold text-accent-gold-text">
@@ -233,7 +240,7 @@ export function WritingGuidesHubClient({
 
       {/* Guide cards */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="v3-on-plum flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span data-testid="guides-results-count">
             {t('writing.guides.resultsSummaryPrefix')}:{' '}
             <strong className="text-foreground">{filteredGuides.length}</strong>{' '}
@@ -337,7 +344,10 @@ export function WritingGuidesHubClient({
                   <div className="mt-4 space-y-3 border-t border-border pt-3">
                     <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
-                        <Layers className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <Layers
+                          className="h-3.5 w-3.5 text-primary"
+                          aria-hidden="true"
+                        />
                         {guide.stepCount} {t('writing.guides.stepsUnit')}
                       </span>
                       <span className="inline-flex items-center gap-1">
@@ -348,8 +358,12 @@ export function WritingGuidesHubClient({
                         {guide.modelCount} {t('writing.guides.modelsUnit')}
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                        {guide.estimatedMinutes} {t('writing.guides.minutesUnit')}
+                        <Clock
+                          className="h-3.5 w-3.5 text-primary"
+                          aria-hidden="true"
+                        />
+                        {guide.estimatedMinutes}{' '}
+                        {t('writing.guides.minutesUnit')}
                       </span>
                     </div>
 
@@ -363,7 +377,10 @@ export function WritingGuidesHubClient({
                         )}
                       >
                         <span>{t('writing.guides.openGuide')}</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        <ArrowRight
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
                       </Link>
                     ) : guide.lockReason === 'unauthenticated' ? (
                       <Link
@@ -387,7 +404,9 @@ export function WritingGuidesHubClient({
                         )}
                       >
                         <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{t('writing.guides.teacherClassRequiredCta')}</span>
+                        <span>
+                          {t('writing.guides.teacherClassRequiredCta')}
+                        </span>
                       </Link>
                     ) : (
                       <Link

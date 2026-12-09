@@ -1,0 +1,604 @@
+/*
+ * Skin V3 — LH_UI_Kit (levienlanhuong.com)
+ *
+ * Nguồn chuẩn: thanhdotien278/chi-lan-huong-web (app/(dashboard)/admin/admin.css)
+ * - Nền tím đậm + dải lụa ở đầu vùng nội dung (silk-band.webp)
+ * - Sidebar lụa tím (sidebar-silk.webp) + thẻ kính + mục active phát quang + ô icon vàng mật ong
+ * - Panel kem (#fdf9f3), nút mật ong (#e8b85f), header bảng lavender (#efe4f7)
+ * - Đặt toàn bộ trong `@layer components` để utility class Tailwind ghi đè được khi cần.
+ */
+
+@layer components {
+  .v3-shell,
+  .admin-v2,
+  .admin-v2-portal {
+    /* Tím thương hiệu */
+    --a-plum-950: #1c0630;
+    --a-plum-900: #250a3d;
+    --a-plum-850: #2d0d49;
+    --a-plum-800: #3a1159;
+    --a-plum-700: #4a1a6e;
+    --a-plum-600: #5d2487;
+    --a-plum-500: #7434a3;
+    --a-plum-400: #9256c2;
+    --a-plum-300: #b892db;
+
+    /* Lavender (header bảng, pill vai trò, tab nhạt) */
+    --a-lav-50: #f7f1fb;
+    --a-lav-100: #efe4f7;
+    --a-lav-200: #e3d1f1;
+    --a-lav-300: #cfb3e6;
+
+    /* Panel kem */
+    --a-cream-50: #fdf9f3;
+    --a-cream-100: #f8f0e4;
+    --a-cream-200: #eee0cb;
+    --a-cream-ink: #2d0f4a;
+
+    /* Mật ong — nút chính + điểm nhấn */
+    --a-gold-light: #f2cd80;
+    --a-gold: #e8b85f;
+    --a-gold-dark: #c79536;
+    --a-gold-line: rgba(214, 172, 92, 0.55);
+    --a-gold-ink: #3b1f0c;
+    --a-gold-soft: #f9dfa8;
+
+    /* Chữ trên nền tím */
+    --a-text-on-plum: #f8ecdb;
+    --a-text-on-plum-muted: #d6c2e6;
+
+    /* Chữ trên panel kem */
+    --a-text-on-cream: #2d0f4a;
+    --a-text-on-cream-muted: #6f5d82;
+
+    /* Border */
+    --a-border-plum: rgba(255, 255, 255, 0.14);
+    --a-border-cream: #eadfd0;
+    --a-border-lav: #e4d6ef;
+
+    /* Status */
+    --a-ok: #2e7d45;
+    --a-ok-bg: #e2f2e5;
+    --a-warn: #a3620f;
+    --a-warn-bg: #fbe9c8;
+    --a-danger: #c0392b;
+    --a-danger-bg: #fbe1de;
+    --a-muted-bg: #ece8ee;
+    --a-muted: #5d5466;
+
+    /* Shadow */
+    --a-shadow-panel:
+      0 1px 2px rgba(20, 5, 40, 0.1), 0 10px 28px rgba(20, 5, 40, 0.18);
+    --a-shadow-sidebar: 2px 0 24px rgba(10, 2, 20, 0.35);
+
+    /* Radius */
+    --a-radius-panel: 16px;
+    --a-radius-field: 10px;
+    --a-radius-btn: 10px;
+    --a-radius-pill: 999px;
+  }
+
+  /* ------------------------------------------------- Shell backdrop */
+
+  .v3-shell {
+    background: linear-gradient(
+      180deg,
+      var(--a-plum-700) 0%,
+      var(--a-plum-800) 55%,
+      var(--a-plum-850) 100%
+    );
+    min-height: 100dvh;
+  }
+
+  .dark .v3-shell {
+    background: linear-gradient(180deg, #240b38 0%, #1a072b 55%, #12051f 100%);
+  }
+
+  /* ------------------------------------------------- Sidebar & Mobile drawer */
+
+  .v3-sidebar,
+  .v3-drawer,
+  .admin-v2__sidebar,
+  .admin-v2__drawer {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(28, 6, 48, 0) 0%,
+        rgba(28, 6, 48, 0.32) 30%,
+        rgba(28, 6, 48, 0.42) 70%,
+        rgba(28, 6, 48, 0.18) 100%
+      ),
+      url('/brand/ui-kit/sidebar-silk.webp') center top / cover no-repeat,
+      var(--a-plum-850);
+    color: var(--a-text-on-plum);
+    border-color: var(--a-border-plum);
+    box-shadow: var(--a-shadow-sidebar);
+  }
+
+  .v3-brand,
+  .admin-v2__brand {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    padding: 20px 14px 16px;
+    text-decoration: none;
+    background:
+      radial-gradient(
+        circle at 14% 58%,
+        rgba(255, 236, 255, 0.85) 0 1.5px,
+        transparent 4px
+      ),
+      radial-gradient(
+        circle at 86% 22%,
+        rgba(255, 236, 255, 0.8) 0 1.5px,
+        transparent 4px
+      ),
+      radial-gradient(
+        circle at 80% 44%,
+        rgba(255, 236, 255, 0.6) 0 1px,
+        transparent 3px
+      ),
+      radial-gradient(
+        circle at 24% 20%,
+        rgba(255, 236, 255, 0.55) 0 1px,
+        transparent 3px
+      ),
+      radial-gradient(
+        120% 90% at 50% 40%,
+        rgba(170, 116, 226, 0.55) 0%,
+        rgba(130, 78, 196, 0.32) 45%,
+        transparent 80%
+      ),
+      linear-gradient(
+        180deg,
+        rgba(150, 98, 212, 0.35) 0%,
+        rgba(150, 98, 212, 0.18) 70%,
+        transparent 100%
+      );
+  }
+
+  .v3-brand--drawer {
+    margin: -16px -16px 10px;
+    padding: 24px 16px 16px;
+  }
+
+  .v3-brand:focus-visible {
+    outline: 2px solid var(--a-gold);
+    outline-offset: -4px;
+  }
+
+  .v3-gold-rule,
+  .admin-v2__gold-rule {
+    height: 1px;
+    margin: 14px 10px;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--a-gold-line) 15%,
+      var(--a-gold-line) 85%,
+      transparent
+    );
+    border: 0;
+  }
+
+  /* ------------------------------------------------- Sidebar glass nav */
+
+  .v3-nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(214, 194, 230, 0.35) transparent;
+  }
+
+  .v3-nav-group-label,
+  .admin-v2__nav-group-label {
+    padding: 4px 6px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(214, 194, 230, 0.78);
+  }
+
+  .v3-nav-item,
+  .admin-v2__nav-item {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 40px;
+    padding: 6px 28px 6px 8px;
+    border: 1px solid rgba(196, 160, 240, 0.22);
+    border-radius: 13px;
+    background: linear-gradient(
+      160deg,
+      rgba(168, 124, 222, 0.2) 0%,
+      rgba(140, 98, 200, 0.12) 55%,
+      rgba(120, 80, 186, 0.16) 100%
+    );
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    color: #ede3f7;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.005em;
+    text-decoration: none;
+    transition:
+      background 0.2s ease,
+      border-color 0.2s ease,
+      box-shadow 0.2s ease,
+      transform 0.12s ease;
+  }
+
+  .v3-nav-item--compact {
+    justify-content: center;
+    padding: 6px;
+  }
+
+  .v3-nav-item::after,
+  .admin-v2__nav-item::after {
+    content: '';
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-top: 1.4px solid rgba(229, 217, 239, 0.62);
+    border-right: 1.4px solid rgba(229, 217, 239, 0.62);
+    transform: rotate(45deg);
+    transition:
+      transform 0.2s ease,
+      border-color 0.2s ease;
+  }
+
+  .v3-nav-item--compact::after,
+  .v3-nav-item--compact[aria-current='page']::before {
+    display: none;
+  }
+
+  .v3-nav-item:hover,
+  .admin-v2__nav-item:hover {
+    background: linear-gradient(
+      160deg,
+      rgba(180, 136, 232, 0.28) 0%,
+      rgba(150, 108, 210, 0.18) 60%,
+      rgba(130, 88, 196, 0.22) 100%
+    );
+    border-color: rgba(206, 172, 248, 0.36);
+    color: #ffffff;
+  }
+
+  .v3-nav-item:hover::after {
+    transform: translateX(2px) rotate(45deg);
+    border-color: rgba(255, 255, 255, 0.85);
+  }
+
+  .v3-nav-item:active {
+    transform: scale(0.985);
+  }
+
+  .v3-nav-item:focus-visible {
+    outline: 2px solid #f6d98a;
+    outline-offset: 2px;
+  }
+
+  .v3-nav-idx,
+  .admin-v2__nav-idx {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    background: linear-gradient(170deg, #8562ae 0%, #6e4996 60%, #643f8c 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 1px 2px rgba(20, 4, 40, 0.25);
+    color: #f3ebfa;
+    transition:
+      background 0.2s ease,
+      box-shadow 0.2s ease,
+      color 0.2s ease;
+  }
+
+  .v3-nav-item[aria-current='page'],
+  .admin-v2__nav-item[aria-current='page'] {
+    color: #ffffff;
+    border-color: rgba(244, 228, 255, 0.95);
+    background:
+      radial-gradient(
+        130% 150% at 50% 50%,
+        rgba(98, 52, 168, 0) 35%,
+        rgba(178, 128, 240, 0.55) 100%
+      ),
+      linear-gradient(180deg, #9562d6 0%, #7445bc 48%, #6a3db2 100%);
+    box-shadow:
+      0 0 0 1px rgba(206, 166, 255, 0.45),
+      0 0 14px rgba(188, 138, 255, 0.6),
+      0 0 30px rgba(160, 104, 240, 0.32),
+      inset 0 0 12px rgba(222, 190, 255, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  .v3-nav-item[aria-current='page']::after {
+    border-color: #ffffff;
+  }
+
+  .v3-nav-item[aria-current='page'] .v3-nav-idx,
+  .admin-v2__nav-item[aria-current='page'] .admin-v2__nav-idx {
+    background:
+      radial-gradient(
+        90% 70% at 35% 22%,
+        #fff6d6 0%,
+        rgba(255, 240, 190, 0) 60%
+      ),
+      linear-gradient(165deg, #ffe39a 0%, #fbc965 50%, #e9a93a 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.7),
+      0 0 0 1px rgba(255, 226, 150, 0.55),
+      0 0 10px rgba(255, 206, 110, 0.55);
+    color: #5a3205;
+  }
+
+  .v3-nav-item[aria-current='page']::before,
+  .admin-v2__nav-item[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 58px;
+    height: 34px;
+    pointer-events: none;
+    border-bottom-right-radius: 12px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 58 34'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%23F3E8FF' stop-opacity='0'/%3E%3Cstop offset='1' stop-color='%23F3E8FF' stop-opacity='.42'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M58 6C40 8 24 18 14 34H58Z' fill='url(%23g)'/%3E%3Cpath d='M58 20C48 21 38 27 32 34H58Z' fill='%23FFFFFF' fill-opacity='.14'/%3E%3C/svg%3E")
+      right bottom / contain no-repeat;
+  }
+
+  /* ------------------------------------------------- Topbar & Mobile bar */
+
+  .v3-topbar {
+    background:
+      radial-gradient(
+        55% 160% at 50% 50%,
+        rgba(196, 146, 244, 0.45) 0%,
+        rgba(150, 96, 210, 0.2) 45%,
+        transparent 75%
+      ),
+      linear-gradient(
+        90deg,
+        rgba(37, 10, 61, 0.72) 0%,
+        rgba(37, 10, 61, 0.35) 50%,
+        rgba(37, 10, 61, 0.72) 100%
+      ),
+      url('/brand/ui-kit/silk-band.webp') center 30% / cover no-repeat,
+      var(--a-plum-800);
+    border-bottom: 1px solid var(--a-gold-line);
+    box-shadow: 0 4px 16px rgba(10, 2, 20, 0.28);
+    color: var(--a-text-on-plum);
+  }
+
+  @media (min-width: 1024px) {
+    .v3-topbar {
+      background: rgba(45, 13, 73, 0.78);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: none;
+    }
+
+    .dark .v3-topbar {
+      background: rgba(24, 7, 40, 0.84);
+    }
+  }
+
+  /* ------------------------------------------------- Main silk hero backdrop */
+
+  .v3-main,
+  .admin-v2__main {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .v3-main::before,
+  .admin-v2__main::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 340px;
+    z-index: -1;
+    background:
+      linear-gradient(180deg, rgba(74, 26, 110, 0) 45%, var(--a-plum-700) 100%),
+      linear-gradient(
+        90deg,
+        rgba(58, 17, 89, 0.88) 0%,
+        rgba(58, 17, 89, 0.55) 55%,
+        rgba(58, 17, 89, 0.15) 100%
+      ),
+      url('/brand/ui-kit/silk-band.webp') right top / cover no-repeat;
+    pointer-events: none;
+  }
+
+  .dark .v3-main::before {
+    background:
+      linear-gradient(180deg, rgba(36, 11, 56, 0.15) 45%, #1d092e 100%),
+      linear-gradient(
+        90deg,
+        rgba(24, 7, 40, 0.9) 0%,
+        rgba(24, 7, 40, 0.65) 55%,
+        rgba(24, 7, 40, 0.25) 100%
+      ),
+      url('/brand/ui-kit/silk-band.webp') right top / cover no-repeat;
+  }
+
+  /* Panel kem nổi khối trên nền tím */
+  .v3-shell .bg-surface {
+    box-shadow: var(--a-shadow-panel);
+  }
+
+  /* Khối tiêu đề / text trần nằm trực tiếp trên nền tím (ngoài card bg-surface) */
+  .v3-on-plum {
+    --foreground: var(--a-text-on-plum);
+    --muted-foreground: var(--a-text-on-plum-muted);
+    --primary: var(--a-gold-light);
+    --primary-hover: var(--a-gold-soft);
+    --primary-foreground: var(--a-gold-ink);
+    --border: rgba(255, 255, 255, 0.22);
+    color: var(--a-text-on-plum);
+  }
+
+  .v3-on-plum .bg-surface {
+    --foreground: var(--a-text-on-cream);
+    --muted-foreground: var(--a-text-on-cream-muted);
+    --primary: #5d2487;
+    --primary-hover: #4a1a6e;
+    --primary-foreground: #ffffff;
+    --border: #eadfd0;
+    color: var(--a-text-on-cream);
+  }
+
+  .dark .v3-on-plum .bg-surface {
+    --foreground: #f8ecdb;
+    --muted-foreground: #d6c2e6;
+    --primary: #b884f5;
+    --primary-hover: #cfb3e6;
+    --primary-foreground: #180b28;
+    --border: #432763;
+    color: #f8ecdb;
+  }
+
+  /* ------------------------------------------------- V3 Admin/Shared helpers */
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-panel {
+    background: var(--a-cream-50);
+    border: 1px solid var(--a-border-cream);
+    border-radius: var(--a-radius-panel);
+    color: var(--a-text-on-cream);
+    box-shadow: var(--a-shadow-panel);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-notice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 18px;
+    border-radius: 12px;
+    background: var(--a-gold-soft);
+    color: var(--a-gold-ink);
+    font-size: 15px;
+    font-weight: 500;
+    box-shadow: 0 2px 10px rgba(20, 5, 40, 0.15);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 20px;
+    border-radius: var(--a-radius-btn);
+    font-weight: 600;
+    font-size: 15px;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-decoration: none;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition:
+      filter 150ms ease,
+      background 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-btn--primary {
+    background: var(--a-gold);
+    color: var(--a-gold-ink);
+    border-color: var(--a-gold-dark);
+    box-shadow: 0 2px 8px rgba(199, 149, 54, 0.35);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal)
+    .a-btn--primary:hover:not(:disabled) {
+    background: var(--a-gold-light);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-btn--secondary {
+    background: #ffffff;
+    color: var(--a-text-on-cream);
+    border-color: var(--a-border-lav);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-btn--on-plum {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--a-text-on-plum);
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: var(--a-radius-pill);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+    background: var(--a-lav-100);
+    color: var(--a-plum-600);
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-section-title {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-weight: 600;
+    font-size: 20px;
+    color: var(--a-text-on-plum);
+    letter-spacing: -0.01em;
+  }
+
+  :is(.v3-shell, .admin-v2, .admin-v2-portal) .a-section-title::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--a-gold-line);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .v3-nav-item,
+    .v3-nav-item::after,
+    .v3-nav-idx {
+      transition: none;
+    }
+
+    .v3-nav-item:active {
+      transform: none;
+    }
+  }
+}
+
+@media print {
+  .v3-shell {
+    background: #ffffff !important;
+    min-height: 0 !important;
+  }
+
+  .v3-main::before,
+  .admin-v2__main::before {
+    display: none !important;
+  }
+
+  .v3-shell .bg-surface {
+    box-shadow: none !important;
+  }
+
+  .v3-on-plum,
+  .dark .v3-on-plum .bg-surface,
+  .a-section-title {
+    --foreground: #111827;
+    --muted-foreground: #4b5563;
+    --primary: #5d2487;
+    --primary-hover: #4a1a6e;
+    --primary-foreground: #ffffff;
+    --border: #d1d5db;
+    color: #111827 !important;
+  }
+}

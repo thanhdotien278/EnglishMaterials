@@ -104,6 +104,7 @@ describe('role-aware navigation and breadcrumbs', () => {
       'nav.writingGuides',
     );
     expect(getBreadcrumbKey('/teacher/grading/123')).toBe('nav.teacherGrading');
+    expect(getBreadcrumbKey('/admin/accounts')).toBe('nav.adminAccounts');
     expect(getBreadcrumbKey('/courses-faq')).toBe('nav.home');
     expect(getBreadcrumbKey('/admin-settings')).toBe('nav.home');
     expect(getBreadcrumbKey('/unknown-path')).toBe('nav.home');

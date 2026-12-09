@@ -86,7 +86,8 @@ export function ResultDetailClient({
     toast.dismiss('revision-toast');
   }, [detail.submissionId]);
 
-  const isReleased = detail.resultStatus === 'released' && detail.grade !== null;
+  const isReleased =
+    detail.resultStatus === 'released' && detail.grade !== null;
   const nextAttemptNo = detail.latestAttemptNo + 1;
   const courseTitle =
     locale === 'en' ? detail.courseTitleEn : detail.courseTitleVi;
@@ -136,8 +137,8 @@ export function ResultDetailClient({
             >
               <FileEdit className="h-4 w-4" aria-hidden="true" />
               <span>
-                {t('results.revisionOpenButton')} ({t('results.attemptTabPrefix')}{' '}
-                {nextAttemptNo})
+                {t('results.revisionOpenButton')} (
+                {t('results.attemptTabPrefix')} {nextAttemptNo})
               </span>
             </Button>
           )}
@@ -164,22 +165,25 @@ export function ResultDetailClient({
       />
 
       {/* Side-by-side Revision Workspace (print:hidden) */}
-      {isRevisionOpen && detail.canSubmitRevision && isReleased && detail.grade && (
-        <RevisionWorkspace
-          key={detail.submissionId}
-          submissionId={detail.submissionId}
-          nextAttemptNo={nextAttemptNo}
-          maxAttempts={detail.maxAttempts}
-          originalText={detail.essayText}
-          originalTitle={detail.essayTitle}
-          annotations={detail.grade.inlineAnnotations}
-          errorCodes={detail.rubricErrorCodes}
-          overallFeedback={detail.grade.overallFeedback}
-          promptConfig={detail.promptConfig}
-          onClose={() => setIsRevisionOpen(false)}
-          onNotify={handleNotify}
-        />
-      )}
+      {isRevisionOpen &&
+        detail.canSubmitRevision &&
+        isReleased &&
+        detail.grade && (
+          <RevisionWorkspace
+            key={detail.submissionId}
+            submissionId={detail.submissionId}
+            nextAttemptNo={nextAttemptNo}
+            maxAttempts={detail.maxAttempts}
+            originalText={detail.essayText}
+            originalTitle={detail.essayTitle}
+            annotations={detail.grade.inlineAnnotations}
+            errorCodes={detail.rubricErrorCodes}
+            overallFeedback={detail.grade.overallFeedback}
+            promptConfig={detail.promptConfig}
+            onClose={() => setIsRevisionOpen(false)}
+            onNotify={handleNotify}
+          />
+        )}
 
       {/* Report Header Card (also serves as clean Print Header) */}
       <section className="print-avoid-break rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6">
@@ -311,14 +315,19 @@ export function ResultDetailClient({
                       getDeltaBadgeClasses(detail.progression.direction),
                     )}
                   >
-                    <DeltaDirectionIcon direction={detail.progression.direction} />
+                    <DeltaDirectionIcon
+                      direction={detail.progression.direction}
+                    />
                     <span>{detail.progression.formattedTotalDelta}</span>
                   </span>
                   <span className="text-[11px] text-muted-foreground">
                     {t('results.progressionVsPrefix')}{' '}
                     {t('results.attemptTabPrefix')} #
                     {detail.previousReleasedAttempt.attemptNo} (
-                    {formatScoreValue(detail.previousReleasedAttempt.totalScore)})
+                    {formatScoreValue(
+                      detail.previousReleasedAttempt.totalScore,
+                    )}
+                    )
                   </span>
                 </div>
               )}
@@ -355,17 +364,17 @@ export function ResultDetailClient({
           <section
             role="status"
             data-testid="result-pending-notice"
-            className="rounded-2xl border border-accent-gold/35 bg-accent-gold-bg/50 p-5"
+            className="rounded-2xl border border-accent-gold/35 bg-accent-gold-bg p-5 shadow-xs"
           >
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-gold-bg text-accent-gold-text">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface text-accent-gold-text">
                 <Clock className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="space-y-1">
                 <h2 className="text-base font-bold text-foreground">
                   {t('results.detailPendingTitle')}
                 </h2>
-                <p className="text-sm leading-relaxed text-muted-foreground">
+                <p className="text-sm leading-relaxed text-foreground/85">
                   {t('results.detailPendingDesc')}
                 </p>
               </div>
@@ -378,7 +387,10 @@ export function ResultDetailClient({
             </h2>
             <div className="mt-4 rounded-xl border border-border bg-background/70 p-4 sm:p-5">
               {detail.essayTitle && (
-                <h3 lang="en" className="mb-3 text-base font-semibold text-foreground">
+                <h3
+                  lang="en"
+                  className="mb-3 text-base font-semibold text-foreground"
+                >
                   {detail.essayTitle}
                 </h3>
               )}
@@ -407,12 +419,18 @@ export function ResultDetailClient({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
               <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-accent-gold" aria-hidden="true" />
+                <Award
+                  className="h-4 w-4 text-accent-gold"
+                  aria-hidden="true"
+                />
                 <h2 className="text-base font-bold text-foreground sm:text-lg">
                   {t('results.detailRubricSectionTitle')}
                 </h2>
               </div>
-              <span lang="en" className="text-xs font-medium text-muted-foreground">
+              <span
+                lang="en"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 {detail.rubricTitle}
               </span>
             </div>

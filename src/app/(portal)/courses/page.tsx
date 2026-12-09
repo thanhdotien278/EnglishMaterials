@@ -1,9 +1,7 @@
 import { CourseHubClient } from '@/components/courses/course-hub-client';
+import { getAdminPreviewRole, getPreviewSession } from '@/lib/admin-preview';
 import { getServerSession } from '@/lib/auth';
-import {
-  isValidCourseSlug,
-  isValidResourceType,
-} from '@/lib/courses/catalog';
+import { isValidCourseSlug, isValidResourceType } from '@/lib/courses/catalog';
 import { getCourseHubData } from '@/lib/courses/queries';
 
 function pickSingleParam(
@@ -31,6 +29,8 @@ export default async function CoursesPage({
     searchParams,
     getServerSession(),
   ]);
+  const previewRole = await getAdminPreviewRole(session);
+  const effectiveSession = getPreviewSession(session, previewRole);
 
   const rawCourse = pickSingleParam(params.course)?.trim().toLowerCase();
   const rawType = pickSingleParam(params.type)?.trim().toLowerCase();
@@ -39,13 +39,14 @@ export default async function CoursesPage({
   const initialCourse = isValidCourseSlug(rawCourse) ? rawCourse : 'all';
   const initialType = isValidResourceType(rawType) ? rawType : 'all';
 
-  const { courses, resources, viewerRole } = await getCourseHubData(session);
+  const { courses, resources, viewerRole } =
+    await getCourseHubData(effectiveSession);
 
   return (
     <CourseHubClient
       courses={courses}
       resources={resources}
-      isAuthenticated={Boolean(session)}
+      isAuthenticated={Boolean(effectiveSession)}
       viewerRole={viewerRole}
       initialCourse={initialCourse}
       initialQuery={rawQuery}

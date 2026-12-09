@@ -4,9 +4,14 @@ import { hashPassword } from 'better-auth/crypto';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb, getPool } from '@/db';
 import * as schema from '@/db/schema';
-import { account, courses, rubrics, user } from '@/db/schema';
+import { account, courses, lessons, rubrics, user } from '@/db/schema';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
+import {
+  buildLegacyResourceUrl,
+  LEGACY_RESOURCES,
+} from '@/lib/courses/legacy-resources';
 import { CANONICAL_RUBRICS } from '@/lib/grading/rubrics-catalog';
+import { normalizeLessonSlug } from '@/lib/lessons/validation';
 import { seedPracticeAssignments } from '@/lib/writing/practice-service';
 
 export async function seedCourses(
@@ -94,6 +99,69 @@ export async function seedDatabase(
   const coursesCount = await seedCourses(db);
   const rubricsCount = await seedRubrics(db);
   return { coursesCount, rubricsCount };
+}
+
+export const INTERNAL_RESOURCE_URL_BY_ID: Readonly<Record<string, string>> = {
+  'vstep-writing': '/writing/guides/vstep-writing',
+  'academic-writing-handbook': '/writing/guides/academic-writing-handbook',
+  'academic-writing-step-by-step': '/writing/guides/sentences-and-paragraphs',
+  'academic-writing-paragraph-types': '/writing/guides/nine-paragraph-types',
+  'academic-writing-essay-step-by-step': '/writing/guides/essays-step-by-step',
+  'writing-practice-vstep-t1': '/writing/practice/practice-vstep-task1',
+  'writing-practice-sentence': '/writing/practice/practice-sentence',
+  'writing-practice-paragraph': '/writing/practice/practice-paragraph',
+  'writing-practice-essay': '/writing/practice/practice-essay',
+  'writing-practice-life-dh': '/writing/practice/practice-life-pre-hp',
+};
+
+export async function seedLessons(
+  db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
+): Promise<{ seededCount: number }> {
+  const now = new Date();
+  let seededCount = 0;
+
+  await db.transaction(async (tx) => {
+    const courseRows = await tx
+      .select({ id: courses.id, slug: courses.slug })
+      .from(courses);
+    const courseIdBySlug = new Map(courseRows.map((row) => [row.slug, row.id]));
+
+    for (const [index, item] of LEGACY_RESOURCES.entries()) {
+      const url =
+        INTERNAL_RESOURCE_URL_BY_ID[item.id] ??
+        buildLegacyResourceUrl(item.legacySlug);
+
+      const inserted = await tx
+        .insert(lessons)
+        .values({
+          id: item.id,
+          courseId:
+            courseIdBySlug.get(item.courseSlug) ?? `course-${item.courseSlug}`,
+          slug: normalizeLessonSlug(item.legacySlug),
+          type: item.type,
+          title: item.title,
+          description: item.description,
+          unit: item.unit ?? null,
+          url,
+          accessScope: item.isPublic ? 'public' : 'course',
+          allowedCourseSlugs: item.allowedCourseSlugs
+            ? [...item.allowedCourseSlugs]
+            : [],
+          sortOrder: index + 1,
+          isActive: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: lessons.id });
+
+      if (inserted.length > 0) {
+        seededCount += 1;
+      }
+    }
+  });
+
+  return { seededCount };
 }
 
 export const DEMO_USER_PASSWORD = 'DemoPass123!';
@@ -237,8 +305,9 @@ async function runCli() {
   try {
     const { coursesCount, rubricsCount } = await seedDatabase(db);
     const practiceCount = await seedPracticeAssignments(db);
+    const { seededCount: lessonsCount } = await seedLessons(db);
     console.log(
-      `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, and ${practiceCount} timed practice templates (idempotent).`,
+      `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, ${practiceCount} timed practice templates, and ${lessonsCount} new lessons (idempotent).`,
     );
     if (shouldSeedDemoUsers()) {
       const { createdCount, skippedCount } = await seedDemoUsers(db);
@@ -250,7 +319,9 @@ async function runCli() {
     console.error('Failed to seed database:', error);
     process.exitCode = 1;
   } finally {
-    await getPool()?.end().catch(() => {});
+    await getPool()
+      ?.end()
+      .catch(() => {});
   }
 }
 

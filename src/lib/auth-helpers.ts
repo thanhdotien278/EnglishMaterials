@@ -5,7 +5,14 @@ export const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,30}$/;
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
 
-const DISALLOWED_CALLBACK_PREFIXES = ['/login', '/register', '/api'];
+const DISALLOWED_CALLBACK_PREFIXES = [
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/account-inactive',
+  '/api',
+];
 
 export function detectLoginMethod(identifier: string): 'email' | 'username' {
   return identifier.trim().includes('@') ? 'email' : 'username';
@@ -49,6 +56,16 @@ export function sanitizeCallbackUrl(raw: string | null | undefined): string {
   } catch {
     return '/';
   }
+}
+
+const DISALLOWED_SIGNUP_VALUES = new Set(['false', '0', 'off', 'no']);
+
+export function isPublicRegistrationEnabled(): boolean {
+  const raw = process.env.ALLOW_PUBLIC_REGISTRATION?.trim().toLowerCase();
+  if (!raw) {
+    return true;
+  }
+  return !DISALLOWED_SIGNUP_VALUES.has(raw);
 }
 
 export function isAllowedRequestOrigin(request: Request): boolean {
@@ -108,10 +125,7 @@ export const registerSchema = z
 export const profileUpdateSchema = z.object({
   name: z.string().trim().min(2).max(100),
   studentCode: z
-    .union([
-      z.string().trim().max(32, 'STUDENT_CODE_TOO_LONG'),
-      z.null(),
-    ])
+    .union([z.string().trim().max(32, 'STUDENT_CODE_TOO_LONG'), z.null()])
     .optional()
     .transform((val) => {
       if (val === undefined) {
@@ -143,6 +157,24 @@ export const changePasswordSchema = z
     message: 'PASSWORD_UNCHANGED',
   });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+});
+
+export const resetPasswordSchema = z
+  .object({
+    token: z.string().trim().min(1),
+    newPassword: z
+      .string()
+      .min(MIN_PASSWORD_LENGTH)
+      .max(MAX_PASSWORD_LENGTH, 'PASSWORD_TOO_LONG'),
+    confirmPassword: z.string().min(1),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'PASSWORD_MISMATCH',
+  });
+
 const INFRASTRUCTURE_LOGIN_CODES = new Set([
   'SERVICE_UNAVAILABLE',
   'INTERNAL_SERVER_ERROR',
@@ -151,14 +183,22 @@ const INFRASTRUCTURE_LOGIN_CODES = new Set([
 ]);
 
 export function mapAuthErrorToMessageKey(
-  error: { code?: string; message?: string; status?: number } | null | undefined,
-  context: 'login' | 'register' | 'password',
+  error:
+    { code?: string; message?: string; status?: number } | null | undefined,
+  context: 'login' | 'register' | 'password' | 'reset',
 ): MessageKey {
   const code = error?.code?.toUpperCase() ?? '';
   const message = error?.message?.toLowerCase() ?? '';
   const status = error?.status;
 
   if (context === 'login') {
+    if (
+      code === 'ACCOUNT_INACTIVE' ||
+      message.includes('account_inactive') ||
+      status === 403
+    ) {
+      return 'auth.error.accountInactive';
+    }
     if (
       (typeof status === 'number' && (status === 429 || status >= 500)) ||
       INFRASTRUCTURE_LOGIN_CODES.has(code)
@@ -189,6 +229,24 @@ export function mapAuthErrorToMessageKey(
       code === 'USERNAME_TOO_LONG'
     ) {
       return 'auth.error.invalidUsername';
+    }
+    if (code === 'PASSWORD_TOO_SHORT') {
+      return 'auth.error.passwordTooShort';
+    }
+    if (code === 'PASSWORD_TOO_LONG') {
+      return 'auth.error.passwordTooLong';
+    }
+    return 'auth.error.generic';
+  }
+
+  if (context === 'reset') {
+    if (
+      code === 'INVALID_TOKEN' ||
+      code === 'TOKEN_EXPIRED' ||
+      message.includes('invalid token') ||
+      message.includes('expired')
+    ) {
+      return 'auth.reset.invalidToken';
     }
     if (code === 'PASSWORD_TOO_SHORT') {
       return 'auth.error.passwordTooShort';

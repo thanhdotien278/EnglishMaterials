@@ -4,6 +4,7 @@ import {
   WritingGuideReaderClient,
   type GuideNavLink,
 } from '@/components/writing/writing-guide-reader-client';
+import { getAdminPreviewRole, getPreviewSession } from '@/lib/admin-preview';
 import { getServerSession } from '@/lib/auth';
 import { buildLoginRedirectUrl } from '@/lib/rbac-policy';
 import {
@@ -31,11 +32,13 @@ export default async function WritingGuideDetailPage({
   }
 
   const session = await getServerSession();
-  const viewerScope = await getViewerGuideScope(session);
+  const previewRole = await getAdminPreviewRole(session);
+  const effectiveSession = getPreviewSession(session, previewRole);
+  const viewerScope = await getViewerGuideScope(effectiveSession);
   const decision = evaluateWritingGuideAccess(viewerScope, guide);
 
   if (!decision.allowed) {
-    if (decision.reason === 'unauthenticated') {
+    if (decision.reason === 'unauthenticated' && previewRole === null) {
       redirect(buildLoginRedirectUrl(`/writing/guides/${guide.slug}`));
     }
     return (

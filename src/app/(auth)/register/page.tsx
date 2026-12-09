@@ -1,7 +1,11 @@
 import { redirect } from 'next/navigation';
 import { RegisterForm } from '@/components/auth/register-form';
+import { RegistrationClosedView } from '@/components/auth/registration-closed-view';
 import { getServerSession, isGoogleOAuthConfigured } from '@/lib/auth';
-import { sanitizeCallbackUrl } from '@/lib/auth-helpers';
+import {
+  isPublicRegistrationEnabled,
+  sanitizeCallbackUrl,
+} from '@/lib/auth-helpers';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,19 +16,26 @@ interface RegisterPageProps {
   }>;
 }
 
-export default async function RegisterPage({ searchParams }: RegisterPageProps) {
+export default async function RegisterPage({
+  searchParams,
+}: RegisterPageProps) {
   const params = await searchParams;
   const rawCallback = Array.isArray(params.callbackUrl)
     ? params.callbackUrl[0]
     : params.callbackUrl;
-  const rawError = Array.isArray(params.error)
-    ? params.error[0]
-    : params.error;
+  const rawError = Array.isArray(params.error) ? params.error[0] : params.error;
   const callbackUrl = sanitizeCallbackUrl(rawCallback);
 
   const session = await getServerSession();
   if (session) {
+    if (session.user.isActive === false) {
+      redirect('/account-inactive');
+    }
     redirect(callbackUrl);
+  }
+
+  if (!isPublicRegistrationEnabled()) {
+    return <RegistrationClosedView />;
   }
 
   return (

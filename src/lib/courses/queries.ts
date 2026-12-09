@@ -4,6 +4,11 @@ import { courses } from '@/db/schema';
 import type { AppSession } from '@/lib/auth';
 import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
 import { listClassesForUser } from '@/lib/classes/queries';
+import {
+  listLessonsForHub,
+  projectLessonsForViewer,
+  type LessonViewerScope,
+} from '@/lib/lessons/queries';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 import {
   CANONICAL_COURSES,
@@ -15,7 +20,6 @@ import {
 import {
   LEGACY_RESOURCES,
   projectResourcesForViewer,
-  type CourseHubViewerScope,
 } from './legacy-resources';
 
 function mergeWithCanonicalCourses(rows: CourseRecord[]): CourseRecord[] {
@@ -86,11 +90,13 @@ export interface CourseHubData {
 
 /**
  * Resolves the server-side course scope for the current session without trusting client inputs.
+ * Archived classes (`isActive = false`) remain readable for active enrollments and assigned teachers,
+ * matching `getViewerGuideScope` across the portal.
  */
 export async function getCourseHubViewerScope(
   session: AppSession | null,
-): Promise<CourseHubViewerScope> {
-  if (!session) {
+): Promise<LessonViewerScope> {
+  if (!session || session.user.isActive === false) {
     return { role: 'guest' };
   }
 
@@ -99,7 +105,7 @@ export async function getCourseHubViewerScope(
     return { role: 'guest' };
   }
   if (role === 'admin') {
-    return { role: 'admin' };
+    return { role: 'admin', userId: session.user.id };
   }
 
   if (role === 'teacher') {
@@ -107,12 +113,12 @@ export async function getCourseHubViewerScope(
       id: session.user.id,
       role: 'teacher',
     });
+    const assignedClasses = result.status === 'ok' ? result.classes : [];
     return {
       role: 'teacher',
-      accessibleCourseSlugs:
-        result.status === 'ok'
-          ? result.classes.map((item) => item.courseSlug)
-          : [],
+      userId: session.user.id,
+      accessibleCourseSlugs: assignedClasses.map((item) => item.courseSlug),
+      accessibleClassIds: assignedClasses.map((item) => item.id),
     };
   }
 
@@ -121,14 +127,16 @@ export async function getCourseHubViewerScope(
 
   return {
     role: 'student',
+    userId: session.user.id,
     accessibleCourseSlugs: active.map((item) => item.courseSlug),
+    accessibleClassIds: active.map((item) => item.classId),
   };
 }
 
 export async function getCourseHubData(
-  viewer: boolean | AppSession | null | CourseHubViewerScope,
+  viewer: boolean | AppSession | null | LessonViewerScope,
 ): Promise<CourseHubData> {
-  let scope: CourseHubViewerScope;
+  let scope: LessonViewerScope;
   if (typeof viewer === 'boolean') {
     scope = { role: viewer ? 'admin' : 'guest' };
   } else if (viewer === null) {
@@ -139,8 +147,15 @@ export async function getCourseHubData(
     scope = viewer;
   }
 
-  const courseList = await getCourses();
-  const resources = projectResourcesForViewer(LEGACY_RESOURCES, scope);
+  const [courseList, lessonsResult] = await Promise.all([
+    getCourses(),
+    listLessonsForHub(),
+  ]);
+
+  const resources =
+    lessonsResult.status === 'ok'
+      ? projectLessonsForViewer(lessonsResult.lessons, scope)
+      : projectResourcesForViewer(LEGACY_RESOURCES, scope);
 
   return {
     courses: courseList,

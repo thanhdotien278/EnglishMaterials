@@ -95,6 +95,9 @@ export async function requireSession(): Promise<AppSession> {
   if (!session) {
     throw new UnauthorizedError();
   }
+  if (session.user.isActive === false) {
+    throw new ForbiddenError('ACCOUNT_INACTIVE');
+  }
   return session;
 }
 
@@ -279,6 +282,10 @@ export async function requirePageAccess(options: {
 
   if (!session) {
     redirect(buildLoginRedirectUrl(targetCallback));
+  }
+
+  if (session.user.isActive === false) {
+    redirect('/account-inactive');
   }
 
   if (

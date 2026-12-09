@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -30,6 +32,30 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      - name: Format check (Prettier)
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ] && [ -n "${{ github.event.before }}" ]; then
+            BASE_REF="${{ github.event.before }}"
+          else
+            BASE_REF="HEAD~1"
+          fi
+          if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
+            echo "Base ref $BASE_REF unavailable; skipping diff format check."
+            exit 0
+          fi
+          mapfile -d '' CHANGED_FILES < <(git diff -z --name-only --diff-filter=ACMR "$BASE_REF" HEAD -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' '*.css' '*.json' '*.yml' '*.yaml')
+          if (( ${#CHANGED_FILES[@]} > 0 )); then
+            npx prettier --check --ignore-unknown "${CHANGED_FILES[@]}"
+          else
+            echo "No formattable files changed."
+          fi
+
       - name: Typecheck
         run: npx tsc --noEmit
 
@@ -38,3 +64,18 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+  secret-scan:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for leaked secrets (TruffleHog)
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          extra_args: --results=verified,unknown

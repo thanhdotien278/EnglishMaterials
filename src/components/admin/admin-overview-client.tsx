@@ -3,16 +3,24 @@
 import {
   ArrowRight,
   BarChart3,
+  BookMarked,
   BookOpen,
   CheckSquare,
+  Eye,
+  LogOut,
   ShieldCheck,
   User,
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
-import type { ComponentType } from 'react';
+import { useState, type ComponentType } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  ADMIN_PREVIEW_ROLES,
+  type AdminPreviewRole,
+} from '@/lib/admin-preview-shared';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
@@ -30,6 +38,22 @@ interface AdminCard {
 }
 
 const ADMIN_OVERVIEW_CARDS: readonly AdminCard[] = [
+  {
+    id: 'accounts',
+    testId: 'admin-card-accounts',
+    href: '/admin/accounts',
+    titleKey: 'admin.accounts.cardTitle',
+    descKey: 'admin.accounts.cardDesc',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'lessons',
+    testId: 'admin-card-lessons',
+    href: '/admin/lessons',
+    titleKey: 'admin.lessons.cardTitle',
+    descKey: 'admin.lessons.cardDesc',
+    icon: BookMarked,
+  },
   {
     id: 'classes',
     testId: 'admin-card-classes',
@@ -72,8 +96,68 @@ const ADMIN_OVERVIEW_CARDS: readonly AdminCard[] = [
   },
 ];
 
-export function AdminOverviewClient() {
+const PREVIEW_ROLE_LABEL_KEYS: Record<AdminPreviewRole, MessageKey> = {
+  guest: 'admin.preview.roleGuest',
+  student: 'admin.preview.roleStudent',
+  teacher: 'admin.preview.roleTeacher',
+};
+
+interface AdminOverviewClientProps {
+  initialPreviewRole?: AdminPreviewRole | null;
+  onPreviewChanged?: (nextRole: AdminPreviewRole | null) => void;
+}
+
+export function AdminOverviewClient({
+  initialPreviewRole = null,
+  onPreviewChanged,
+}: AdminOverviewClientProps) {
   const { t } = useLanguage();
+  const [activePreviewRole, setActivePreviewRole] =
+    useState<AdminPreviewRole | null>(initialPreviewRole);
+  const [pendingRole, setPendingRole] = useState<
+    AdminPreviewRole | 'exit' | null
+  >(null);
+  const [previewError, setPreviewError] = useState(false);
+
+  async function handleSelectPreviewRole(nextRole: AdminPreviewRole | null) {
+    if (pendingRole !== null) {
+      return;
+    }
+
+    setPendingRole(nextRole ?? 'exit');
+    setPreviewError(false);
+
+    try {
+      const response = await fetch('/api/admin/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: nextRole }),
+      });
+
+      if (!response.ok) {
+        setPreviewError(true);
+        setPendingRole(null);
+        return;
+      }
+
+      setActivePreviewRole(nextRole);
+
+      if (onPreviewChanged) {
+        onPreviewChanged(nextRole);
+        setPendingRole(null);
+        return;
+      }
+
+      if (nextRole) {
+        window.location.assign('/');
+      } else {
+        window.location.reload();
+      }
+    } catch {
+      setPreviewError(true);
+      setPendingRole(null);
+    }
+  }
 
   return (
     <section
@@ -96,6 +180,71 @@ export function AdminOverviewClient() {
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
           {t('workspace.adminOverviewDesc')}
         </p>
+      </div>
+
+      <div
+        data-testid="admin-preview-panel"
+        className="space-y-3 rounded-xl border border-border bg-background p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="gold" className="gap-1">
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              <span>{t('admin.preview.badge')}</span>
+            </Badge>
+            <h2 className="text-base font-semibold text-foreground">
+              {t('admin.preview.title')}
+            </h2>
+          </div>
+
+          {activePreviewRole && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={pendingRole !== null}
+              onClick={() => handleSelectPreviewRole(null)}
+              data-testid="admin-preview-panel-exit"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t('admin.preview.exit')}</span>
+            </Button>
+          )}
+        </div>
+
+        <p className="text-xs leading-relaxed text-muted-foreground sm:text-sm">
+          {t('admin.preview.desc')}
+        </p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {ADMIN_PREVIEW_ROLES.map((roleOption) => {
+            const isSelected = activePreviewRole === roleOption;
+            return (
+              <Button
+                key={roleOption}
+                type="button"
+                size="sm"
+                variant={isSelected ? 'default' : 'outline'}
+                aria-pressed={isSelected}
+                disabled={pendingRole !== null}
+                onClick={() => handleSelectPreviewRole(roleOption)}
+                data-testid={`admin-preview-role-${roleOption}`}
+              >
+                {t(PREVIEW_ROLE_LABEL_KEYS[roleOption])}
+              </Button>
+            );
+          })}
+        </div>
+
+        {previewError && (
+          <p
+            role="alert"
+            data-testid="admin-preview-panel-error"
+            className="text-xs font-medium text-destructive-text"
+          >
+            {t('admin.preview.error')}
+          </p>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

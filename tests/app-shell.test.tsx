@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/components/providers/app-providers';
@@ -35,9 +41,9 @@ function ShellTestHarness() {
   const { t } = useLanguage();
   const [bookmarks, setBookmarks] = useState(0);
   const [note, setNote] = useState('');
-  const [previewState, setPreviewState] = useState<'empty' | 'loading' | 'error'>(
-    'empty',
-  );
+  const [previewState, setPreviewState] = useState<
+    'empty' | 'loading' | 'error'
+  >('empty');
 
   return (
     <div className="space-y-4">
@@ -95,12 +101,16 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     renderShellWithHarness();
 
     expect(document.documentElement.lang).toBe('vi');
-    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Trang chủ');
+    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent(
+      'Trang chủ',
+    );
 
     // Mutate local component state on the page
     fireEvent.click(screen.getByTestId('sandbox-increment'));
     fireEvent.click(screen.getByTestId('sandbox-increment'));
-    const noteInput = screen.getByTestId('sandbox-note-input') as HTMLInputElement;
+    const noteInput = screen.getByTestId(
+      'sandbox-note-input',
+    ) as HTMLInputElement;
     fireEvent.change(noteInput, { target: { value: 'Band 8 essay draft' } });
 
     expect(screen.getByTestId('sandbox-counter')).toHaveTextContent('2');
@@ -114,16 +124,18 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
     // Local state must remain intact and English learning content stays English
     expect(screen.getByTestId('sandbox-counter')).toHaveTextContent('2');
-    expect((screen.getByTestId('sandbox-note-input') as HTMLInputElement).value).toBe(
-      'Band 8 essay draft',
-    );
+    expect(
+      (screen.getByTestId('sandbox-note-input') as HTMLInputElement).value,
+    ).toBe('Band 8 essay draft');
     expect(
       screen.getByText('IELTS Academic Writing Task 2 — Argumentative Essays'),
     ).toBeInTheDocument();
 
     // Switch EN -> VI
     fireEvent.click(screen.getByTestId('language-toggle'));
-    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Trang chủ');
+    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent(
+      'Trang chủ',
+    );
     expect(document.documentElement.lang).toBe('vi');
     expect(screen.getByTestId('sandbox-counter')).toHaveTextContent('2');
   });
@@ -144,7 +156,9 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     await waitFor(() => {
       expect(document.documentElement.lang).toBe('vi');
     });
-    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Trang chủ');
+    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent(
+      'Trang chủ',
+    );
   });
 
   it('toggles light -> dark -> light and persists dark theme across remount', async () => {
@@ -185,8 +199,12 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     mockPathname = '/courses/ielts';
     const { unmount } = renderShellWithHarness('student');
 
-    expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent('Học viên');
-    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent('Kho khóa học');
+    expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent(
+      'Học viên',
+    );
+    expect(screen.getByTestId('topbar-breadcrumb')).toHaveTextContent(
+      'Kho khóa học',
+    );
 
     const desktopSidebar = screen.getByTestId('desktop-sidebar');
     const coursesLink = within(desktopSidebar).getByRole('link', {
@@ -196,13 +214,28 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     unmount();
 
     mockPathname = '/courses-faq';
-    renderShellWithHarness('teacher');
-    expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent('Giảng viên');
+    const { unmount: unmountTeacher } = renderShellWithHarness('teacher');
+    expect(screen.getByTestId('topbar-role-badge')).toHaveTextContent(
+      'Giảng viên',
+    );
     const sidebarTeacher = screen.getByTestId('desktop-sidebar');
     const coursesLinkOnFaq = within(sidebarTeacher).getByRole('link', {
       name: 'Kho khóa học',
     });
     expect(coursesLinkOnFaq).not.toHaveAttribute('aria-current', 'page');
+    unmountTeacher();
+
+    mockPathname = '/admin/lessons';
+    renderShellWithHarness('admin');
+    const sidebarAdmin = screen.getByTestId('desktop-sidebar');
+    const adminLessonsLink = within(sidebarAdmin).getByRole('link', {
+      name: 'Quản lý bài giảng',
+    });
+    const adminOverviewLink = within(sidebarAdmin).getByRole('link', {
+      name: 'Quản trị hệ thống',
+    });
+    expect(adminLessonsLink).toHaveAttribute('aria-current', 'page');
+    expect(adminOverviewLink).not.toHaveAttribute('aria-current', 'page');
   });
 
   it('toggles desktop sidebar collapse and closes mobile drawer via backdrop, Escape, close button, and nav link', () => {
@@ -219,7 +252,9 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'true');
 
     const expandBtn = screen.getByTestId('sidebar-collapse-button');
-    const nav = within(desktopSidebar).getByRole('navigation', { name: 'Primary navigation' });
+    const nav = within(desktopSidebar).getByRole('navigation', {
+      name: 'Primary navigation',
+    });
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     expect(
       expandBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -227,7 +262,10 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
 
     fireEvent.click(expandBtn);
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
-    expect(screen.getByTestId('sidebar-collapse-button')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('sidebar-collapse-button')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
 
     expect(screen.queryByTestId('mobile-drawer')).not.toBeInTheDocument();
 
@@ -263,7 +301,9 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Chưa có dữ liệu');
 
     fireEvent.click(screen.getByTestId('state-preview-error'));
-    expect(screen.getByRole('alert')).toHaveTextContent('Không thể tải dữ liệu');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Không thể tải dữ liệu',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

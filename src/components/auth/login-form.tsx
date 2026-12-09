@@ -20,13 +20,17 @@ import type { MessageKey } from '@/lib/i18n/messages';
 interface LoginFormProps {
   callbackUrl: string;
   googleEnabled: boolean;
+  registrationEnabled?: boolean;
   initialErrorKey?: MessageKey | null;
+  initialNoticeKey?: MessageKey | null;
 }
 
 export function LoginForm({
   callbackUrl,
   googleEnabled,
+  registrationEnabled = true,
   initialErrorKey = null,
+  initialNoticeKey = null,
 }: LoginFormProps) {
   const router = useRouter();
   const { t } = useLanguage();
@@ -108,7 +112,11 @@ export function LoginForm({
       if (response?.error) {
         setErrorKey(
           mapAuthErrorToMessageKey(
-            response.error as { code?: string; message?: string; status?: number },
+            response.error as {
+              code?: string;
+              message?: string;
+              status?: number;
+            },
             'login',
           ),
         );
@@ -129,6 +137,7 @@ export function LoginForm({
   }
 
   const errorMsg = errorKey ? t(errorKey) : null;
+  const noticeMsg = initialNoticeKey ? t(initialNoticeKey) : null;
 
   const registerHref =
     safeCallbackUrl !== '/'
@@ -141,7 +150,9 @@ export function LoginForm({
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
           {t('auth.loginTitle')}
         </h1>
-        <p className="text-sm text-muted-foreground">{t('auth.loginSubtitle')}</p>
+        <p className="text-sm text-muted-foreground">
+          {t('auth.loginSubtitle')}
+        </p>
       </div>
 
       <div className="mt-6 space-y-5">
@@ -171,6 +182,16 @@ export function LoginForm({
           </span>
         </div>
 
+        {noticeMsg && !errorMsg && (
+          <div
+            role="status"
+            data-testid="auth-notice"
+            className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-foreground"
+          >
+            {noticeMsg}
+          </div>
+        )}
+
         {errorMsg && (
           <div
             id="login-form-error"
@@ -178,14 +199,19 @@ export function LoginForm({
             data-testid="auth-error"
             className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive-bg p-3 text-sm text-destructive-text"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden="true"
+            />
             <span>{errorMsg}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
-            <Label htmlFor="login-identifier">{t('auth.identifierLabel')}</Label>
+            <Label htmlFor="login-identifier">
+              {t('auth.identifierLabel')}
+            </Label>
             <Input
               id="login-identifier"
               name="identifier"
@@ -202,7 +228,16 @@ export function LoginForm({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="login-password">{t('auth.passwordLabel')}</Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="login-password">{t('auth.passwordLabel')}</Label>
+              <Link
+                href="/forgot-password"
+                data-testid="forgot-password-link"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                {t('auth.forgotPasswordLink')}
+              </Link>
+            </div>
             <Input
               id="login-password"
               name="password"
@@ -228,15 +263,24 @@ export function LoginForm({
           </Button>
         </form>
 
-        <p className="text-center text-sm text-muted-foreground">
-          {t('auth.noAccountPrompt')}{' '}
-          <Link
-            href={registerHref}
-            className="font-semibold text-primary hover:underline"
+        {registrationEnabled ? (
+          <p className="text-center text-sm text-muted-foreground">
+            {t('auth.noAccountPrompt')}{' '}
+            <Link
+              href={registerHref}
+              className="font-semibold text-primary hover:underline"
+            >
+              {t('auth.goToRegister')}
+            </Link>
+          </p>
+        ) : (
+          <p
+            data-testid="login-internal-notice"
+            className="text-center text-xs text-muted-foreground"
           >
-            {t('auth.goToRegister')}
-          </Link>
-        </p>
+            {t('auth.internalAccountNotice')}
+          </p>
+        )}
       </div>
     </div>
   );
