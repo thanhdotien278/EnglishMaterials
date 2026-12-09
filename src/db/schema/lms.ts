@@ -16,12 +16,22 @@ import { user } from './auth';
 
 export type AssignmentStatus = 'draft' | 'open' | 'closed';
 
+export const LESSON_ACCESS_SCOPES = ['public', 'course', 'restricted'] as const;
+
+export type LessonAccessScope = (typeof LESSON_ACCESS_SCOPES)[number];
+
+export type LessonResourceType =
+  | 'handbook'
+  | 'lesson'
+  | 'review-test'
+  | 'mock-test'
+  | 'guide'
+  | 'practice'
+  | 'speaking'
+  | 'library';
+
 export type SubmissionStatus =
-  | 'draft'
-  | 'submitted'
-  | 'ai_graded'
-  | 'teacher_reviewed'
-  | 'released';
+  'draft' | 'submitted' | 'ai_graded' | 'teacher_reviewed' | 'released';
 
 export type GraderType = 'ai' | 'teacher';
 
@@ -469,5 +479,90 @@ export const aiUsageLogs = pgTable(
       'ai_usage_logs_completion_tokens_check',
       sql`${table.completionTokens} IS NULL OR ${table.completionTokens} >= 0`,
     ),
+  ],
+);
+
+export const lessons = pgTable(
+  'lessons',
+  {
+    id: text('id').primaryKey(),
+    courseId: text('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'restrict' }),
+    slug: text('slug').notNull().unique(),
+    type: text('type').$type<LessonResourceType>().notNull().default('lesson'),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    unit: text('unit'),
+    url: text('url').notNull(),
+    accessScope: text('access_scope')
+      .$type<LessonAccessScope>()
+      .notNull()
+      .default('course'),
+    allowedCourseSlugs: jsonb('allowed_course_slugs')
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    sortOrder: integer('sort_order').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('lessons_course_id_idx').on(table.courseId),
+    index('lessons_sort_order_idx').on(table.sortOrder),
+    index('lessons_access_scope_idx').on(table.accessScope),
+    check(
+      'lessons_type_check',
+      sql`${table.type} IN ('handbook', 'lesson', 'review-test', 'mock-test', 'guide', 'practice', 'speaking', 'library')`,
+    ),
+    check(
+      'lessons_access_scope_check',
+      sql`${table.accessScope} IN ('public', 'course', 'restricted')`,
+    ),
+    check('lessons_title_check', sql`btrim(${table.title}) <> ''`),
+    check('lessons_url_check', sql`btrim(${table.url}) <> ''`),
+  ],
+);
+
+export const lessonClassAccess = pgTable(
+  'lesson_class_access',
+  {
+    lessonId: text('lesson_id')
+      .notNull()
+      .references(() => lessons.id, { onDelete: 'cascade' }),
+    classId: text('class_id')
+      .notNull()
+      .references(() => classes.id, { onDelete: 'cascade' }),
+    grantedAt: timestamp('granted_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.lessonId, table.classId] }),
+    index('lesson_class_access_class_id_idx').on(table.classId),
+  ],
+);
+
+export const lessonUserAccess = pgTable(
+  'lesson_user_access',
+  {
+    lessonId: text('lesson_id')
+      .notNull()
+      .references(() => lessons.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    grantedAt: timestamp('granted_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.lessonId, table.userId] }),
+    index('lesson_user_access_user_id_idx').on(table.userId),
   ],
 );

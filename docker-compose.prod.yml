@@ -10,7 +10,11 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-english_materials}"]
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-english_materials}',
+        ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -26,7 +30,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${APP_PORT:-3500}:3500"
+      - '${APP_PORT:-3500}:3500'
     environment:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-english_materials}}
@@ -39,6 +43,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       NEXT_PUBLIC_LEGACY_BASE_URL: ${NEXT_PUBLIC_LEGACY_BASE_URL:-}
+      STAGING_BASIC_AUTH_USER: ${STAGING_BASIC_AUTH_USER:-}
+      STAGING_BASIC_AUTH_PASSWORD: ${STAGING_BASIC_AUTH_PASSWORD:-}
 
 volumes:
   postgres_data:

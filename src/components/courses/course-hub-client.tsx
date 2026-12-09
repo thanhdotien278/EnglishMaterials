@@ -6,10 +6,11 @@ import {
   Globe,
   Lock,
   Search,
+  Settings2,
   Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,6 +27,7 @@ import {
 } from '@/lib/courses/catalog';
 import { getUnlockedCourseSlugs } from '@/lib/courses/legacy-resources';
 import type { MessageKey } from '@/lib/i18n/messages';
+import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
 
@@ -80,11 +82,25 @@ export function CourseHubClient({
     [resources, effectiveRole],
   );
 
-  useEffect(() => {
+  const [prevInitialFilters, setPrevInitialFilters] = useState({
+    course: initialCourse,
+    type: initialType,
+    query: initialQuery,
+  });
+  if (
+    prevInitialFilters.course !== initialCourse ||
+    prevInitialFilters.type !== initialType ||
+    prevInitialFilters.query !== initialQuery
+  ) {
+    setPrevInitialFilters({
+      course: initialCourse,
+      type: initialType,
+      query: initialQuery,
+    });
     setSelectedCourse(initialCourse);
     setSelectedType(initialType);
     setQuery(initialQuery);
-  }, [initialCourse, initialType, initialQuery]);
+  }
 
   const courseStats = useMemo(() => {
     const matching = filterCourseResources(
@@ -189,19 +205,42 @@ export function CourseHubClient({
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
             <div className="rounded-xl border border-border bg-surface-subtle px-3.5 py-2.5">
-              <div className="font-semibold text-foreground">{courses.length}</div>
-              <div className="text-muted-foreground">{t('home.statsCoursesLabel')}</div>
+              <div className="font-semibold text-foreground">
+                {courses.length}
+              </div>
+              <div className="text-muted-foreground">
+                {t('home.statsCoursesLabel')}
+              </div>
             </div>
             <div className="rounded-xl border border-border bg-surface-subtle px-3.5 py-2.5">
               <div className="font-semibold text-primary">{publicCount}</div>
-              <div className="text-muted-foreground">{t('home.statsPublicLabel')}</div>
+              <div className="text-muted-foreground">
+                {t('home.statsPublicLabel')}
+              </div>
             </div>
             <div className="rounded-xl border border-border bg-surface-subtle px-3.5 py-2.5">
-              <div className="font-semibold text-foreground">{resources.length}</div>
-              <div className="text-muted-foreground">{t('home.statsTotalLabel')}</div>
+              <div className="font-semibold text-foreground">
+                {resources.length}
+              </div>
+              <div className="text-muted-foreground">
+                {t('home.statsTotalLabel')}
+              </div>
             </div>
+            {effectiveRole === 'admin' && (
+              <Link
+                href="/admin/lessons"
+                data-testid="courses-manage-lessons-link"
+                className={cn(
+                  'inline-flex h-9 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/15',
+                  FOCUS_RING_CLASS,
+                )}
+              >
+                <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{t('courses.manageLessonsLink')}</span>
+              </Link>
+            )}
           </div>
         </div>
       </section>
@@ -210,7 +249,7 @@ export function CourseHubClient({
       {!isAuthenticated && (
         <section
           data-testid="courses-guest-banner"
-          className="flex flex-col justify-between gap-4 rounded-xl border border-accent-gold/30 bg-accent-gold-bg/50 p-4 sm:flex-row sm:items-center"
+          className="flex flex-col justify-between gap-4 rounded-xl border border-accent-gold/35 bg-accent-gold-bg p-4 shadow-xs sm:flex-row sm:items-center"
         >
           <div className="space-y-1">
             <p className="text-sm font-semibold text-accent-gold-text">
@@ -235,7 +274,7 @@ export function CourseHubClient({
 
       {/* 6 Course cards selector */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="v3-on-plum flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-foreground sm:text-lg">
             {t('home.programsTitle')}
           </h2>
@@ -323,7 +362,9 @@ export function CourseHubClient({
                         )}
                       </Badge>
                     </div>
-                    <h3 className="text-sm font-bold text-foreground">{title}</h3>
+                    <h3 className="text-sm font-bold text-foreground">
+                      {title}
+                    </h3>
                     <p className="text-xs leading-relaxed text-muted-foreground">
                       {desc}
                     </p>
@@ -334,12 +375,17 @@ export function CourseHubClient({
                       data-testid={`course-count-${course.slug}`}
                       className="inline-flex items-center gap-1.5"
                     >
-                      <BookOpen className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <BookOpen
+                        className="h-3.5 w-3.5 text-primary"
+                        aria-hidden="true"
+                      />
                       {publicOnly || stat.open === stat.total
                         ? `${stat.total} ${t('courses.resourceCountLabel')}`
                         : `${stat.open} ${t('courses.openCountShort')} / ${stat.total} ${t('courses.resourceCountLabel')}`}
                     </span>
-                    <span className="text-primary">{course.slug.toUpperCase()}</span>
+                    <span className="text-primary">
+                      {course.slug.toUpperCase()}
+                    </span>
                   </div>
                 </button>
 
@@ -441,10 +487,12 @@ export function CourseHubClient({
 
       {/* Results list */}
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <div className="v3-on-plum flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span data-testid="courses-results-count">
             {t('courses.resultsSummaryPrefix')}:{' '}
-            <strong className="text-foreground">{filteredResources.length}</strong>{' '}
+            <strong className="text-foreground">
+              {filteredResources.length}
+            </strong>{' '}
             {t('courses.resourceCountLabel')}
           </span>
           {hasActiveFilters && (
@@ -539,21 +587,45 @@ export function CourseHubClient({
                   </div>
 
                   <div className="mt-4 border-t border-border pt-3">
-                    {!resource.locked && resource.externalUrl ? (
-                      <a
-                        href={resource.externalUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`${resource.title} — ${t('courses.openNewTabAria')}`}
-                        data-testid={`resource-open-${resource.id}`}
-                        className={cn(
-                          'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
-                          FOCUS_RING_CLASS,
-                        )}
-                      >
-                        <span>{t('courses.openNewTab')}</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
+                    {!resource.locked ? (
+                      resource.externalUrl &&
+                      isSafeLessonUrl(resource.externalUrl) ? (
+                        isInternalLessonUrl(resource.externalUrl) ? (
+                          <Link
+                            href={resource.externalUrl}
+                            aria-label={`${resource.title} — ${t('courses.openNewTab')}`}
+                            data-testid={`resource-open-${resource.id}`}
+                            className={cn(
+                              'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+                              FOCUS_RING_CLASS,
+                            )}
+                          >
+                            <span>{t('courses.openNewTab')}</span>
+                            <BookOpen
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        ) : (
+                          <a
+                            href={resource.externalUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`${resource.title} — ${t('courses.openNewTabAria')}`}
+                            data-testid={`resource-open-${resource.id}`}
+                            className={cn(
+                              'inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover',
+                              FOCUS_RING_CLASS,
+                            )}
+                          >
+                            <span>{t('courses.openNewTab')}</span>
+                            <ExternalLink
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        )
+                      ) : null
                     ) : resource.lockReason === 'class_required' &&
                       effectiveRole === 'teacher' ? (
                       <Link

@@ -98,6 +98,18 @@ const ADMIN_GROUP: NavGroup = {
       labelKey: 'nav.adminOverview',
       icon: 'shield',
     },
+    {
+      id: 'admin-accounts',
+      href: '/admin/accounts',
+      labelKey: 'nav.adminAccounts',
+      icon: 'users',
+    },
+    {
+      id: 'admin-lessons',
+      href: '/admin/lessons',
+      labelKey: 'nav.adminLessons',
+      icon: 'bookMarked',
+    },
   ],
 };
 
@@ -145,6 +157,8 @@ const ROUTE_BREADCRUMBS: Array<{ prefix: string; labelKey: MessageKey }> = [
   { prefix: '/teacher/classes', labelKey: 'nav.teacherClasses' },
   { prefix: '/teacher/grading', labelKey: 'nav.teacherGrading' },
   { prefix: '/teacher/reports', labelKey: 'nav.teacherReports' },
+  { prefix: '/admin/accounts', labelKey: 'nav.adminAccounts' },
+  { prefix: '/admin/lessons', labelKey: 'nav.adminLessons' },
   { prefix: '/admin', labelKey: 'nav.adminOverview' },
   { prefix: '/profile', labelKey: 'nav.profile' },
 ];
@@ -163,7 +177,9 @@ export const ROLE_LABEL_KEYS: Record<UserRole, MessageKey> = {
   admin: 'nav.group.admin',
 };
 
-export function getBreadcrumbKey(pathname: string | null | undefined): MessageKey {
+export function getBreadcrumbKey(
+  pathname: string | null | undefined,
+): MessageKey {
   if (!pathname || pathname === '/') {
     return 'nav.home';
   }

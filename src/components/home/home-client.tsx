@@ -34,6 +34,7 @@ import {
   LEGACY_RESOURCES,
   projectResourcesForViewer,
 } from '@/lib/courses/legacy-resources';
+import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
@@ -546,7 +547,7 @@ export function HomeClient({
 
       {/* 6 Core Courses Directory */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="v3-on-plum flex flex-wrap items-end justify-between gap-2">
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-foreground sm:text-xl">
               {t('home.programsTitle')}
@@ -672,7 +673,7 @@ export function HomeClient({
 
       {/* Featured Public English Materials */}
       <section className="space-y-4">
-        <div className="space-y-1">
+        <div className="v3-on-plum space-y-1">
           <h2 className="text-lg font-bold text-foreground sm:text-xl">
             {t('home.featuredTitle')}
           </h2>
@@ -713,21 +714,38 @@ export function HomeClient({
                   {item.description}
                 </p>
               </div>
-              {item.externalUrl && (
+              {item.externalUrl && isSafeLessonUrl(item.externalUrl) && (
                 <div className="mt-4 border-t border-border pt-3">
-                  <a
-                    href={item.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`${item.title} — ${t('courses.openNewTabAria')}`}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
-                      FOCUS_RING_CLASS,
-                    )}
-                  >
-                    <span>{t('courses.openNewTab')}</span>
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                  </a>
+                  {isInternalLessonUrl(item.externalUrl) ? (
+                    <Link
+                      href={item.externalUrl}
+                      aria-label={`${item.title} — ${t('courses.openNewTab')}`}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
+                        FOCUS_RING_CLASS,
+                      )}
+                    >
+                      <span>{t('courses.openNewTab')}</span>
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  ) : (
+                    <a
+                      href={item.externalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`${item.title} — ${t('courses.openNewTabAria')}`}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-primary hover:underline',
+                        FOCUS_RING_CLASS,
+                      )}
+                    >
+                      <span>{t('courses.openNewTab')}</span>
+                      <ExternalLink
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                    </a>
+                  )}
                 </div>
               )}
             </article>

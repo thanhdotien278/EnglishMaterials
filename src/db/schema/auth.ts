@@ -28,9 +28,13 @@ export const user = pgTable(
     role: text('role').notNull().default('student'),
     studentCode: text('student_code'),
     preferredLang: text('preferred_lang').notNull().default('vi'),
-    mustChangePassword: boolean('must_change_password').notNull().default(false),
+    mustChangePassword: boolean('must_change_password')
+      .notNull()
+      .default(false),
+    isActive: boolean('is_active').notNull().default(true),
   },
   (table) => [
+    index('user_is_active_idx').on(table.isActive),
     check(
       'user_role_check',
       sql`${table.role} IN ('student', 'teacher', 'admin')`,

@@ -1,16 +1,10 @@
 import { HomeClient } from '@/components/home/home-client';
+import { getAdminPreviewRole, getPreviewSession } from '@/lib/admin-preview';
 import { getServerSession } from '@/lib/auth';
 import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
-import { listClassesForUser } from '@/lib/classes/queries';
 import type { CourseHubResource } from '@/lib/courses/catalog';
-import {
-  getUnlockedCourseSlugs,
-  LEGACY_RESOURCES,
-  projectResourcesForViewer,
-  type CourseHubViewerScope,
-} from '@/lib/courses/legacy-resources';
-import { getCourses } from '@/lib/courses/queries';
-import { normalizeRole } from '@/lib/navigation';
+import { getUnlockedCourseSlugs } from '@/lib/courses/legacy-resources';
+import { getCourseHubData } from '@/lib/courses/queries';
 
 function pickFeaturedPublicResources(
   publicResources: readonly CourseHubResource[],
@@ -45,57 +39,32 @@ function pickFeaturedPublicResources(
 }
 
 export default async function PortalHomePage() {
-  const [session, courses] = await Promise.all([
-    getServerSession(),
-    getCourses(),
+  const session = await getServerSession();
+  const previewRole = await getAdminPreviewRole(session);
+  const effectiveSession = getPreviewSession(session, previewRole);
+  const [hubData, enrolledClasses] = await Promise.all([
+    getCourseHubData(effectiveSession),
+    effectiveSession
+      ? listEnrollmentsForUser(effectiveSession.user.id)
+      : Promise.resolve([]),
   ]);
-  const enrolledClasses = session
-    ? await listEnrollmentsForUser(session.user.id)
-    : [];
 
-  let viewerScope: CourseHubViewerScope = { role: 'guest' };
-  if (session) {
-    const role = normalizeRole(session.user.role);
-    if (role === 'admin') {
-      viewerScope = { role: 'admin' };
-    } else if (role === 'teacher') {
-      const teacherClasses = await listClassesForUser({
-        id: session.user.id,
-        role: 'teacher',
-      });
-      viewerScope = {
-        role: 'teacher',
-        accessibleCourseSlugs:
-          teacherClasses.status === 'ok'
-            ? teacherClasses.classes.map((item) => item.courseSlug)
-            : [],
-      };
-    } else if (role === 'student') {
-      viewerScope = {
-        role: 'student',
-        accessibleCourseSlugs: enrolledClasses
-          .filter((item) => item.status === 'active')
-          .map((item) => item.courseSlug),
-      };
-    }
-  }
-
-  const resources = projectResourcesForViewer(LEGACY_RESOURCES, viewerScope);
-  const unlockedCourseSlugs = getUnlockedCourseSlugs(
-    resources,
-    viewerScope.role,
-  );
+  const { courses, resources, viewerRole } = hubData;
+  const unlockedCourseSlugs = getUnlockedCourseSlugs(resources, viewerRole);
 
   const publicResources = resources.filter((item) => item.isPublic);
-  const featuredPublicResources = pickFeaturedPublicResources(publicResources, 6);
+  const featuredPublicResources = pickFeaturedPublicResources(
+    publicResources,
+    6,
+  );
 
-  const shellUser = session
+  const shellUser = effectiveSession
     ? {
-        id: session.user.id,
-        name: session.user.name,
-        username: session.user.username,
-        role: session.user.role,
-        mustChangePassword: session.user.mustChangePassword,
+        id: effectiveSession.user.id,
+        name: effectiveSession.user.name,
+        username: effectiveSession.user.username,
+        role: effectiveSession.user.role,
+        mustChangePassword: effectiveSession.user.mustChangePassword,
       }
     : null;
 

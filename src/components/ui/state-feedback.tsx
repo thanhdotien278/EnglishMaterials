@@ -52,7 +52,7 @@ export function StateFeedback({
       aria-live={kind === 'error' ? 'assertive' : 'polite'}
       className={cn(
         'flex flex-col items-center justify-center rounded-xl border border-border bg-surface p-6 text-center',
-        kind === 'error' && 'border-destructive/30 bg-destructive-bg/30',
+        kind === 'error' && 'border-destructive/30 bg-destructive-bg',
         className,
       )}
     >
@@ -61,7 +61,9 @@ export function StateFeedback({
           <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-surface-subtle text-primary">
             <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
           </div>
-          <p className="text-sm font-semibold text-foreground">{resolvedTitle}</p>
+          <p className="text-sm font-semibold text-foreground">
+            {resolvedTitle}
+          </p>
           <p className="text-xs text-muted-foreground">{resolvedDesc}</p>
           <div className="space-y-2 pt-1">
             <Skeleton className="h-3 w-full" />
@@ -84,7 +86,9 @@ export function StateFeedback({
               <Inbox className="h-5 w-5" aria-hidden="true" />
             )}
           </div>
-          <p className="text-sm font-semibold text-foreground">{resolvedTitle}</p>
+          <p className="text-sm font-semibold text-foreground">
+            {resolvedTitle}
+          </p>
           <p className="mt-1 max-w-sm text-xs text-muted-foreground">
             {resolvedDesc}
           </p>

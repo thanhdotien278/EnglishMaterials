@@ -28,6 +28,13 @@ vi.mock('better-auth/adapters/drizzle', () => ({
 }));
 
 vi.mock('better-auth/api', () => ({
+  APIError: class MockAPIError extends Error {
+    code?: string;
+    constructor(_status: string, opts?: { code?: string; message?: string }) {
+      super(opts?.message ?? 'APIError');
+      this.code = opts?.code;
+    }
+  },
   createAuthMiddleware: (fn: unknown) => {
     mockCreateAuthMiddleware(fn);
     return fn;
@@ -54,7 +61,10 @@ describe('@/lib/auth server configuration and session helpers', () => {
     vi.clearAllMocks();
     delete (globalThis as Record<string, unknown>).__appAuth;
     delete (globalThis as Record<string, unknown>).__appAuthKey;
-    vi.stubEnv('DATABASE_URL', 'postgresql://postgres:postgres@127.0.0.1:5433/test');
+    vi.stubEnv(
+      'DATABASE_URL',
+      'postgresql://postgres:postgres@127.0.0.1:5433/test',
+    );
     vi.stubEnv('BETTER_AUTH_URL', 'http://localhost:3500');
     vi.stubEnv('BETTER_AUTH_SECRET', 'test-secret-32-chars-minimum-value');
     vi.stubEnv('GOOGLE_CLIENT_ID', '');
@@ -104,7 +114,9 @@ describe('@/lib/auth server configuration and session helpers', () => {
     expect(passedOpts.user?.additionalFields?.role?.input).toBe(false);
     expect(passedOpts.user?.additionalFields?.studentCode?.input).toBe(false);
     expect(passedOpts.user?.additionalFields?.preferredLang?.input).toBe(false);
-    expect(passedOpts.user?.additionalFields?.mustChangePassword?.input).toBe(false);
+    expect(passedOpts.user?.additionalFields?.mustChangePassword?.input).toBe(
+      false,
+    );
 
     // Changing only GOOGLE_CLIENT_SECRET must produce a new singleton instance
     vi.stubEnv('GOOGLE_CLIENT_SECRET', 'sec-2');
@@ -220,5 +232,138 @@ describe('@/lib/auth server configuration and session helpers', () => {
     expect(await getCurrentUserProfileResult(activeSession)).toEqual({
       status: 'error',
     });
+  });
+
+  it('databaseHooks.session.create.before rejects inactive users with ACCOUNT_INACTIVE', async () => {
+    const selectChain = (rows: unknown[]) => ({
+      from: () => ({
+        where: () => ({
+          limit: vi.fn().mockResolvedValue(rows),
+        }),
+      }),
+    });
+
+    const mockSelect = vi
+      .fn()
+      .mockReturnValueOnce(selectChain([{ isActive: false }]))
+      .mockReturnValueOnce(selectChain([{ isActive: true }]));
+
+    mockGetDb.mockReturnValue({ select: mockSelect });
+    mockBetterAuth.mockImplementation((opts) => ({
+      opts,
+      api: { getSession: vi.fn() },
+    }));
+
+    const { getAuth } = await import('@/lib/auth');
+    const instance = getAuth() as unknown as {
+      opts: {
+        databaseHooks: {
+          session: {
+            create: {
+              before: (session: { userId: string }) => Promise<void>;
+            };
+          };
+        };
+      };
+    };
+
+    const beforeHook = instance.opts.databaseHooks.session.create.before;
+    await expect(beforeHook({ userId: 'u-inactive' })).rejects.toMatchObject({
+      code: 'ACCOUNT_INACTIVE',
+    });
+    await expect(beforeHook({ userId: 'u-active' })).resolves.toBeUndefined();
+  });
+
+  it('sets disableSignUp on emailAndPassword and google provider when ALLOW_PUBLIC_REGISTRATION=false', async () => {
+    mockGetDb.mockReturnValue({ select: vi.fn(), update: vi.fn() });
+    mockBetterAuth.mockImplementation((opts) => ({
+      opts,
+      api: { getSession: vi.fn() },
+    }));
+
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'cid-1');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'sec-1');
+    vi.stubEnv('ALLOW_PUBLIC_REGISTRATION', 'false');
+
+    const { getAuth } = await import('@/lib/auth');
+    const instance = getAuth() as unknown as {
+      opts: {
+        emailAndPassword: { disableSignUp?: boolean };
+        socialProviders?: { google?: { disableSignUp?: boolean } };
+      };
+    };
+
+    expect(instance.opts.emailAndPassword.disableSignUp).toBe(true);
+    expect(instance.opts.socialProviders?.google?.disableSignUp).toBe(true);
+  });
+
+  it('configures sendResetPassword (skips inactive users) and onPasswordReset (clears mustChangePassword)', async () => {
+    const mockWhere = vi.fn().mockResolvedValue(undefined);
+    const mockSet = vi.fn(() => ({ where: mockWhere }));
+    const mockUpdate = vi.fn(() => ({ set: mockSet }));
+    mockGetDb.mockReturnValue({ select: vi.fn(), update: mockUpdate });
+    mockBetterAuth.mockImplementation((opts) => ({
+      opts,
+      api: { getSession: vi.fn() },
+    }));
+
+    const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+    const { getAuth } = await import('@/lib/auth');
+    const instance = getAuth() as unknown as {
+      opts: {
+        emailAndPassword: {
+          revokeSessionsOnPasswordReset?: boolean;
+          sendResetPassword: (data: {
+            user: {
+              id: string;
+              email: string;
+              name: string;
+              isActive?: boolean;
+            };
+            url: string;
+            token: string;
+          }) => Promise<void>;
+          onPasswordReset: (data: { user: { id: string } }) => Promise<void>;
+        };
+      };
+    };
+
+    expect(instance.opts.emailAndPassword.revokeSessionsOnPasswordReset).toBe(
+      true,
+    );
+
+    await instance.opts.emailAndPassword.sendResetPassword({
+      user: {
+        id: 'u-locked',
+        email: 'locked@example.com',
+        name: 'Locked',
+        isActive: false,
+      },
+      url: 'http://localhost:3500/reset-password?token=t1',
+      token: 't1',
+    });
+    expect(consoleSpy).not.toHaveBeenCalled();
+
+    await instance.opts.emailAndPassword.sendResetPassword({
+      user: {
+        id: 'u-ok',
+        email: 'ok@example.com',
+        name: 'Active',
+        isActive: true,
+      },
+      url: 'http://localhost:3500/reset-password?token=t2',
+      token: 't2',
+    });
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
+
+    await instance.opts.emailAndPassword.onPasswordReset({
+      user: { id: 'u-ok' },
+    });
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(mockSet).toHaveBeenCalledWith(
+      expect.objectContaining({ mustChangePassword: false }),
+    );
+    consoleSpy.mockRestore();
   });
 });

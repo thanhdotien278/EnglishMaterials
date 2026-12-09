@@ -164,7 +164,10 @@ export function TeacherGradingWorkspaceClient({
         Number.isFinite(prev.max) &&
         roundScore(cur.max, 2) === roundScore(prev.max, 2)
       ) {
-        map.set(cur.key, formatScoreDelta(roundScore(cur.score - prev.score, 2)));
+        map.set(
+          cur.key,
+          formatScoreDelta(roundScore(cur.score - prev.score, 2)),
+        );
       }
     }
     return map;
@@ -177,7 +180,8 @@ export function TeacherGradingWorkspaceClient({
   const instructionsText =
     locale === 'en'
       ? (detail.promptConfig.instructions ?? detail.promptConfig.instructionsVi)
-      : (detail.promptConfig.instructionsVi ?? detail.promptConfig.instructions);
+      : (detail.promptConfig.instructionsVi ??
+        detail.promptConfig.instructions);
 
   function updateCriterionScore(key: string, nextRawValue: string) {
     const parsed = Number(nextRawValue);
@@ -418,7 +422,10 @@ export function TeacherGradingWorkspaceClient({
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={statusMeta.variant} data-testid="workspace-status-badge">
+            <Badge
+              variant={statusMeta.variant}
+              data-testid="workspace-status-badge"
+            >
               {statusMeta.label}
             </Badge>
             {releasedLabel ? (
@@ -500,7 +507,10 @@ export function TeacherGradingWorkspaceClient({
             >
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted-foreground">
-                  <History className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <History
+                    className="h-3.5 w-3.5 text-primary"
+                    aria-hidden="true"
+                  />
                   <span>{t('results.attemptHistoryTitle')}</span>
                 </span>
                 {liveProgression ? (
@@ -525,7 +535,8 @@ export function TeacherGradingWorkspaceClient({
 
               <div className="flex flex-wrap gap-2">
                 {detail.attempts.map((attempt) => {
-                  const isCurrent = attempt.submissionId === detail.submissionId;
+                  const isCurrent =
+                    attempt.submissionId === detail.submissionId;
                   return (
                     <Link
                       key={attempt.submissionId}
@@ -542,7 +553,8 @@ export function TeacherGradingWorkspaceClient({
                       <span>
                         {t('results.attemptTabPrefix')} {attempt.attemptNo}
                       </span>
-                      {attempt.totalScore !== null && attempt.maxScore !== null ? (
+                      {attempt.totalScore !== null &&
+                      attempt.maxScore !== null ? (
                         <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[11px]">
                           {formatScoreValue(attempt.totalScore)}/
                           {formatScoreValue(attempt.maxScore)}
@@ -566,7 +578,7 @@ export function TeacherGradingWorkspaceClient({
               role="region"
               aria-label={t('grading.workspace.telemetryTitle')}
               data-testid="telemetry-warning-card"
-              className="rounded-2xl border-2 border-destructive/40 bg-destructive-bg/40 p-4 text-destructive-text shadow-xs"
+              className="rounded-2xl border-2 border-destructive/40 bg-destructive-bg p-4 text-destructive-text shadow-xs"
             >
               <div className="flex items-start gap-3">
                 <AlertTriangle
@@ -681,7 +693,10 @@ export function TeacherGradingWorkspaceClient({
                   data-testid="ai-pregrade-button"
                   className="gap-1.5"
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <Sparkles
+                    className="h-3.5 w-3.5 text-primary"
+                    aria-hidden="true"
+                  />
                   <span>
                     {aiPregrading
                       ? t('grading.workspace.aiPregrading')
@@ -709,7 +724,10 @@ export function TeacherGradingWorkspaceClient({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground"
               >
                 <span className="inline-flex items-center gap-1.5 font-medium">
-                  <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <Sparkles
+                    className="h-3.5 w-3.5 text-primary"
+                    aria-hidden="true"
+                  />
                   <span>{t('grading.workspace.aiSeedNotice')}</span>
                 </span>
                 <Button
@@ -816,7 +834,9 @@ export function TeacherGradingWorkspaceClient({
                           event.target.value,
                         )
                       }
-                      placeholder={t('grading.workspace.criterionCommentPlaceholder')}
+                      placeholder={t(
+                        'grading.workspace.criterionCommentPlaceholder',
+                      )}
                       className="h-8 text-xs"
                     />
                   </div>
@@ -826,7 +846,10 @@ export function TeacherGradingWorkspaceClient({
 
             {/* Model Rewrite */}
             <div className="space-y-1.5">
-              <Label htmlFor="workspace-model-rewrite" className="text-xs font-bold">
+              <Label
+                htmlFor="workspace-model-rewrite"
+                className="text-xs font-bold"
+              >
                 {t('results.detailModelRewriteTitle')}
               </Label>
               <textarea
@@ -846,7 +869,10 @@ export function TeacherGradingWorkspaceClient({
 
             {/* Overall Feedback */}
             <div className="space-y-1.5">
-              <Label htmlFor="workspace-overall-feedback" className="text-xs font-bold">
+              <Label
+                htmlFor="workspace-overall-feedback"
+                className="text-xs font-bold"
+              >
                 {t('results.detailFeedbackTitle')}
               </Label>
               <textarea
@@ -913,7 +939,10 @@ export function TeacherGradingWorkspaceClient({
                 variant="outline"
                 disabled={savingAction !== null || aiPregrading}
                 onClick={() => {
-                  if (submissionStatus === 'released' && !confirmUnreleaseDraft) {
+                  if (
+                    submissionStatus === 'released' &&
+                    !confirmUnreleaseDraft
+                  ) {
                     setConfirmUnreleaseDraft(true);
                     return;
                   }

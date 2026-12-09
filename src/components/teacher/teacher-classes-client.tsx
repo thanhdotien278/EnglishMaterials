@@ -47,12 +47,7 @@ interface TeacherClassesClientProps {
 type StatusFilter = 'all' | 'active' | 'inactive';
 type ClassBusyAction = 'rotate' | 'toggle' | 'assign' | 'remove';
 type FormFieldName =
-  | 'courseId'
-  | 'code'
-  | 'name'
-  | 'term'
-  | 'aiDailyQuota'
-  | 'joinCode';
+  'courseId' | 'code' | 'name' | 'term' | 'aiDailyQuota' | 'joinCode';
 
 function sortClasses(list: ClassItem[]): ClassItem[] {
   return [...list].sort((a, b) => {
@@ -627,7 +622,7 @@ export function TeacherClassesClient({
       {!canManage && (
         <div
           data-testid="teacher-scope-banner"
-          className="flex items-start gap-3 rounded-xl border border-border bg-surface-subtle/70 p-4 text-xs text-muted-foreground"
+          className="flex items-start gap-3 rounded-xl border border-border bg-surface-subtle p-4 text-xs text-muted-foreground shadow-xs"
         >
           <GraduationCap
             className="mt-0.5 h-4 w-4 shrink-0 text-primary"
@@ -678,7 +673,9 @@ export function TeacherClassesClient({
             noValidate
           >
             <div className="space-y-1.5">
-              <Label htmlFor="class-course-id">{t('classes.fieldCourse')}</Label>
+              <Label htmlFor="class-course-id">
+                {t('classes.fieldCourse')}
+              </Label>
               <select
                 id="class-course-id"
                 name="courseId"
@@ -1013,7 +1010,9 @@ export function TeacherClassesClient({
                         <Badge variant="outline" className="font-mono">
                           {item.code}
                         </Badge>
-                        <Badge variant={item.isActive ? 'success' : 'secondary'}>
+                        <Badge
+                          variant={item.isActive ? 'success' : 'secondary'}
+                        >
                           {item.isActive
                             ? t('classes.statusActive')
                             : t('classes.statusInactive')}
@@ -1208,7 +1207,10 @@ export function TeacherClassesClient({
                     }}
                     data-testid={`import-roster-open-${item.id}`}
                   >
-                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                    <FileSpreadsheet
+                      className="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
                     {t('classes.roster.openButton')}
                   </Button>
                   {canManage && (

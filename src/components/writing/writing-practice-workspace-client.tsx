@@ -785,11 +785,7 @@ export function WritingPracticeWorkspaceClient({
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
-      if (
-        !isReadyEditable ||
-        isTimedOut ||
-        !workspace.assignment.strictMode
-      ) {
+      if (!isReadyEditable || isTimedOut || !workspace.assignment.strictMode) {
         return;
       }
 
@@ -1033,7 +1029,9 @@ export function WritingPracticeWorkspaceClient({
             </Link>
             <div className="flex flex-wrap items-center gap-2">
               {workspace.assignment.classCode ? (
-                <Badge variant="default">{workspace.assignment.classCode}</Badge>
+                <Badge variant="default">
+                  {workspace.assignment.classCode}
+                </Badge>
               ) : (
                 <Badge variant="gold">
                   {t('writing.practice.selfPracticeBadge')}
@@ -1172,9 +1170,12 @@ export function WritingPracticeWorkspaceClient({
         <section
           role="status"
           data-testid="teacher-preview-banner"
-          className="flex items-start gap-2.5 rounded-2xl border border-primary/35 bg-primary/5 p-4 text-xs leading-relaxed text-foreground shadow-xs"
+          className="flex items-start gap-2.5 rounded-2xl border border-primary/35 bg-surface-subtle p-4 text-xs leading-relaxed text-foreground shadow-xs"
         >
-          <Eye className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+          <Eye
+            className="mt-0.5 h-5 w-5 shrink-0 text-primary"
+            aria-hidden="true"
+          />
           <div className="space-y-1">
             <p className="text-sm font-bold">
               {t('writing.practice.teacherPreviewTitle')}
@@ -1232,7 +1233,7 @@ export function WritingPracticeWorkspaceClient({
         <div
           role="status"
           data-testid="auto-submit-banner"
-          className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 text-sm font-semibold text-foreground"
+          className="rounded-xl border border-primary/40 bg-surface-subtle px-4 py-3 text-sm font-semibold text-foreground shadow-xs"
         >
           {t('writing.practice.timeoutSubmitting')}
         </div>
@@ -1387,7 +1388,10 @@ export function WritingPracticeWorkspaceClient({
                 ) : null}
 
                 <div className="space-y-1.5">
-                  <Label htmlFor={`step-notes-${activeStep.id}`} className="text-xs">
+                  <Label
+                    htmlFor={`step-notes-${activeStep.id}`}
+                    className="text-xs"
+                  >
                     {t('writing.practice.stepNotesLabel').replace(
                       '{step}',
                       String(activeStep.order),

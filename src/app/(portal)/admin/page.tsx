@@ -1,5 +1,6 @@
 import { AdminOverviewClient } from '@/components/admin/admin-overview-client';
 import { ForbiddenView } from '@/components/rbac/forbidden-view';
+import { getAdminPreviewRole } from '@/lib/admin-preview';
 import { requirePageAccess } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
@@ -13,5 +14,7 @@ export default async function AdminOverviewPage() {
     return <ForbiddenView />;
   }
 
-  return <AdminOverviewClient />;
+  const previewRole = await getAdminPreviewRole(access.session);
+
+  return <AdminOverviewClient initialPreviewRole={previewRole} />;
 }

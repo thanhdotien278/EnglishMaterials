@@ -1,4 +1,5 @@
 import { WritingGuidesHubClient } from '@/components/writing/writing-guides-hub-client';
+import { getAdminPreviewRole, getPreviewSession } from '@/lib/admin-preview';
 import { getServerSession } from '@/lib/auth';
 import {
   getViewerGuideScope,
@@ -10,13 +11,15 @@ export const dynamic = 'force-dynamic';
 
 export default async function WritingGuidesPage() {
   const session = await getServerSession();
-  const viewerScope = await getViewerGuideScope(session);
+  const previewRole = await getAdminPreviewRole(session);
+  const effectiveSession = getPreviewSession(session, previewRole);
+  const viewerScope = await getViewerGuideScope(effectiveSession);
   const guides = projectGuidesForHub(WRITING_GUIDES, viewerScope);
 
   return (
     <WritingGuidesHubClient
       guides={guides}
-      isAuthenticated={Boolean(session)}
+      isAuthenticated={Boolean(effectiveSession)}
       viewerRole={viewerScope.role}
     />
   );

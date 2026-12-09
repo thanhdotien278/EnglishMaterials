@@ -190,7 +190,7 @@ export function ProfileClient({
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
+      <div className="v3-on-plum space-y-1">
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
           {t('profile.title')}
         </h1>
@@ -203,9 +203,14 @@ export function ProfileClient({
           data-testid="must-change-password-banner"
           className="flex items-start gap-3 rounded-xl border border-accent-gold/40 bg-accent-gold-bg p-4 text-accent-gold-text"
         >
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+          <AlertTriangle
+            className="mt-0.5 h-5 w-5 shrink-0"
+            aria-hidden="true"
+          />
           <div className="space-y-0.5 text-sm">
-            <p className="font-semibold">{t('profile.mustChangeBannerTitle')}</p>
+            <p className="font-semibold">
+              {t('profile.mustChangeBannerTitle')}
+            </p>
             <p>{t('profile.mustChangeBannerDesc')}</p>
           </div>
         </div>
@@ -221,7 +226,10 @@ export function ProfileClient({
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <UserCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                <UserCheck
+                  className="h-4 w-4 text-primary"
+                  aria-hidden="true"
+                />
                 <h2 className="text-lg font-semibold text-foreground">
                   {t('profile.accountInfoTitle')}
                 </h2>
@@ -230,7 +238,9 @@ export function ProfileClient({
                 {t('profile.accountInfoDesc')}
               </p>
             </div>
-            <Badge variant="gold">{t(ROLE_LABEL_KEYS[initialProfile.role])}</Badge>
+            <Badge variant="gold">
+              {t(ROLE_LABEL_KEYS[initialProfile.role])}
+            </Badge>
           </div>
 
           <div className="mt-5 grid gap-3 rounded-xl border border-border bg-surface-subtle/60 p-3.5 text-sm">
@@ -254,7 +264,11 @@ export function ProfileClient({
             </div>
           </div>
 
-          <form onSubmit={handleProfileSubmit} className="mt-5 space-y-4" noValidate>
+          <form
+            onSubmit={handleProfileSubmit}
+            className="mt-5 space-y-4"
+            noValidate
+          >
             {profileError && (
               <div
                 id="profile-form-error"
@@ -284,7 +298,11 @@ export function ProfileClient({
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                aria-invalid={profileErrorKey === 'auth.error.invalidName' ? true : undefined}
+                aria-invalid={
+                  profileErrorKey === 'auth.error.invalidName'
+                    ? true
+                    : undefined
+                }
                 disabled={profileSaving}
                 required
               />
@@ -334,7 +352,9 @@ export function ProfileClient({
               disabled={profileSaving}
               data-testid="profile-save-button"
             >
-              {profileSaving ? t('profile.savingButton') : t('profile.saveButton')}
+              {profileSaving
+                ? t('profile.savingButton')
+                : t('profile.saveButton')}
             </Button>
           </form>
         </section>
@@ -380,7 +400,10 @@ export function ProfileClient({
                   data-testid="password-success"
                   className="flex items-center gap-2 rounded-lg bg-success-bg p-3 text-sm text-success-text"
                 >
-                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <CheckCircle2
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
                   <span>{passwordSuccess}</span>
                 </div>
               )}

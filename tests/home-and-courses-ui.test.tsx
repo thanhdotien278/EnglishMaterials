@@ -44,7 +44,8 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
           featuredPublicResources={featured}
           stats={{
             totalCourses: COURSES.length,
-            publicResourcesCount: guestResources.filter((r) => r.isPublic).length,
+            publicResourcesCount: guestResources.filter((r) => r.isPublic)
+              .length,
             totalResourcesCount: guestResources.length,
           }}
         />
@@ -103,7 +104,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
             mustChangePassword: true,
           }}
           courses={COURSES}
-          featuredPublicResources={authResources.filter((r) => r.isPublic).slice(0, 6)}
+          featuredPublicResources={authResources
+            .filter((r) => r.isPublic)
+            .slice(0, 6)}
           enrolledClasses={[
             {
               id: 'enr-1',
@@ -123,7 +126,8 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
           ]}
           stats={{
             totalCourses: COURSES.length,
-            publicResourcesCount: authResources.filter((r) => r.isPublic).length,
+            publicResourcesCount: authResources.filter((r) => r.isPublic)
+              .length,
             totalResourcesCount: authResources.length,
           }}
         />
@@ -255,6 +259,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     );
 
     expect(screen.getByTestId('courses-guest-banner')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('courses-manage-lessons-link'),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('resource-open-ck1-handbook')).toHaveAttribute(
       'target',
       '_blank',
@@ -272,7 +279,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(
       screen.queryByTestId('resource-card-ck1-u1-lesson'),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId('resource-card-ck1-handbook')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('resource-card-ck1-handbook'),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
       '1 tài nguyên',
     );
@@ -282,7 +291,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
 
     // Toggle public-only off
     fireEvent.click(screen.getByTestId('public-only-toggle'));
-    expect(screen.getByTestId('resource-card-ck1-u1-lesson')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('resource-card-ck1-u1-lesson'),
+    ).toBeInTheDocument();
 
     // Filter by course ck1 and type mock-test; check preserved callbackUrl on locked card
     fireEvent.click(screen.getByTestId('course-card-ck1'));
@@ -367,7 +378,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       </AppProviders>,
     );
 
-    expect(screen.queryByTestId('courses-guest-banner')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('courses-guest-banner'),
+    ).not.toBeInTheDocument();
     expect(screen.getByTestId('course-card-ck1')).toHaveTextContent(
       'Học liệu lớp',
     );
@@ -399,10 +412,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('course-count-speaking')).toHaveTextContent(
       '1 mở / 2 tài nguyên',
     );
-    expect(screen.getByTestId('resource-join-speaking-life-oral')).toHaveAttribute(
-      'href',
-      '/profile#join-class',
-    );
+    expect(
+      screen.getByTestId('resource-join-speaking-life-oral'),
+    ).toHaveAttribute('href', '/profile#join-class');
     expect(screen.getByTestId('resource-card-ch-u1-lesson')).toHaveTextContent(
       'Cần tham gia lớp',
     );
@@ -421,5 +433,172 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       'href',
       `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
     );
+    expect(
+      screen.queryByTestId('courses-manage-lessons-link'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows admin lesson management link only for admin, sets distinct aria-labels, and suppresses unsafe URLs', () => {
+    const baseResources = projectResourcesForViewer(LEGACY_RESOURCES, {
+      role: 'admin',
+      accessibleCourseSlugs: COURSES.map((c) => c.slug),
+    });
+    const internalResource = {
+      ...baseResources[0],
+      id: 'internal-guide-test',
+      title: 'Internal VSTEP Guide',
+      externalUrl: '/writing/guides/vstep-writing',
+      isPublic: true,
+      locked: false,
+    };
+    const safeExternalResource = {
+      ...baseResources[0],
+      id: 'safe-external-test',
+      title: 'Safe External Resource',
+      externalUrl: 'https://docs.example.org/unit-1',
+      isPublic: true,
+      locked: false,
+    };
+    const protocolRelativeResource = {
+      ...baseResources[0],
+      id: 'protocol-relative-test',
+      title: 'Protocol Relative Resource',
+      externalUrl: '//evil.example.com/phish',
+      isPublic: true,
+      locked: false,
+    };
+    const backslashResource = {
+      ...baseResources[0],
+      id: 'backslash-redirect-test',
+      title: 'Backslash Redirect Resource',
+      externalUrl: '/\\evil.com',
+      isPublic: true,
+      locked: false,
+    };
+    const jsSchemeResource = {
+      ...baseResources[0],
+      id: 'js-scheme-test',
+      title: 'Javascript Scheme Resource',
+      externalUrl: 'javascript:alert(1)',
+      isPublic: true,
+      locked: false,
+    };
+
+    const { unmount } = render(
+      <AppProviders>
+        <HomeClient
+          user={{
+            id: 'adm-1',
+            name: 'Admin User',
+            username: 'admin_user',
+            role: 'admin',
+            mustChangePassword: false,
+          }}
+          courses={COURSES}
+          featuredPublicResources={[
+            internalResource,
+            safeExternalResource,
+            protocolRelativeResource,
+            backslashResource,
+            jsSchemeResource,
+          ]}
+          stats={{
+            totalCourses: COURSES.length,
+            publicResourcesCount: 5,
+            totalResourcesCount: 5,
+          }}
+        />
+        <CourseHubClient
+          courses={COURSES}
+          resources={[
+            internalResource,
+            safeExternalResource,
+            protocolRelativeResource,
+            backslashResource,
+            jsSchemeResource,
+          ]}
+          isAuthenticated
+          viewerRole="admin"
+        />
+      </AppProviders>,
+    );
+
+    const manageLink = screen.getByTestId('courses-manage-lessons-link');
+    expect(manageLink).toHaveAttribute('href', '/admin/lessons');
+
+    const homeInternalLink = screen
+      .getByTestId('featured-resource-internal-guide-test')
+      .querySelector('a');
+    expect(homeInternalLink).toHaveAttribute(
+      'href',
+      '/writing/guides/vstep-writing',
+    );
+    expect(homeInternalLink).not.toHaveAttribute('target');
+    expect(homeInternalLink).toHaveAttribute(
+      'aria-label',
+      'Internal VSTEP Guide — Mở tài nguyên',
+    );
+
+    const homeExternalLink = screen
+      .getByTestId('featured-resource-safe-external-test')
+      .querySelector('a');
+    expect(homeExternalLink).toHaveAttribute('target', '_blank');
+    expect(homeExternalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(homeExternalLink).toHaveAttribute(
+      'aria-label',
+      'Safe External Resource — Mở tài nguyên trong tab mới',
+    );
+
+    for (const unsafeId of [
+      'protocol-relative-test',
+      'backslash-redirect-test',
+      'js-scheme-test',
+    ]) {
+      expect(
+        screen.getByTestId(`featured-resource-${unsafeId}`).querySelector('a'),
+      ).toBeNull();
+      expect(
+        screen.queryByTestId(`resource-open-${unsafeId}`),
+      ).not.toBeInTheDocument();
+    }
+
+    const hubInternalLink = screen.getByTestId(
+      'resource-open-internal-guide-test',
+    );
+    expect(hubInternalLink).toHaveAttribute(
+      'href',
+      '/writing/guides/vstep-writing',
+    );
+    expect(hubInternalLink).not.toHaveAttribute('target');
+    expect(hubInternalLink).toHaveAttribute(
+      'aria-label',
+      'Internal VSTEP Guide — Mở tài nguyên',
+    );
+
+    const hubExternalLink = screen.getByTestId(
+      'resource-open-safe-external-test',
+    );
+    expect(hubExternalLink).toHaveAttribute('target', '_blank');
+    expect(hubExternalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(hubExternalLink).toHaveAttribute(
+      'aria-label',
+      'Safe External Resource — Mở tài nguyên trong tab mới',
+    );
+    unmount();
+
+    // Teacher role must NOT see admin-only manage-lessons link
+    render(
+      <AppProviders>
+        <CourseHubClient
+          courses={COURSES}
+          resources={[internalResource]}
+          isAuthenticated
+          viewerRole="teacher"
+        />
+      </AppProviders>,
+    );
+    expect(
+      screen.queryByTestId('courses-manage-lessons-link'),
+    ).not.toBeInTheDocument();
   });
 });

@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  GraduationCap,
   Home,
   PenTool,
   Shield,
@@ -19,9 +18,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { BrandLockup } from '@/components/brand/brand-lockup';
 import { useLanguage } from '@/components/providers/language-provider';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import {
   getNavGroupsForRole,
   matchesRoutePrefix,
@@ -62,19 +60,25 @@ export function AppSidebar({
   const { t } = useLanguage();
   const groups = getNavGroupsForRole(role);
 
+  const activeItemHref = groups
+    .flatMap((group) => group.items)
+    .filter((item) => matchesRoutePrefix(pathname, item.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+
   const renderNavLinks = (isCompact: boolean, onNavigate?: () => void) => (
-    <nav aria-label="Primary navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+    <nav
+      aria-label="Primary navigation"
+      className="v3-nav flex-1 space-y-4 overflow-y-auto px-3 py-3"
+    >
       {groups.map((group) => (
-        <div key={group.id} className="space-y-1">
+        <div key={group.id} className="space-y-1.5">
           {!isCompact && (
-            <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t(group.labelKey)}
-            </p>
+            <p className="v3-nav-group-label">{t(group.labelKey)}</p>
           )}
-          <ul className="space-y-1">
+          <ul className="space-y-1.5">
             {group.items.map((item) => {
               const Icon = ICONS[item.icon];
-              const isActive = matchesRoutePrefix(pathname, item.href);
+              const isActive = item.href === activeItemHref;
 
               return (
                 <li key={item.id}>
@@ -84,15 +88,16 @@ export function AppSidebar({
                     title={isCompact ? t(item.labelKey) : undefined}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                      isActive
-                        ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'text-foreground hover:bg-surface-subtle',
-                      isCompact && 'justify-center px-2',
+                      'v3-nav-item',
+                      isCompact && 'v3-nav-item--compact',
                     )}
                   >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    {!isCompact && <span className="truncate">{t(item.labelKey)}</span>}
+                    <span className="v3-nav-idx" aria-hidden="true">
+                      <Icon className="h-4 w-4 shrink-0" />
+                    </span>
+                    {!isCompact && (
+                      <span className="truncate">{t(item.labelKey)}</span>
+                    )}
                   </Link>
                 </li>
               );
@@ -110,50 +115,59 @@ export function AppSidebar({
         data-testid="desktop-sidebar"
         data-collapsed={collapsed ? 'true' : 'false'}
         className={cn(
-          'hidden print:hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 border-r border-border bg-surface transition-[width] duration-200',
-          collapsed ? 'lg:w-16' : 'lg:w-64',
+          'hidden print:hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:shrink-0 v3-sidebar border-r transition-[width] duration-200',
+          collapsed ? 'lg:w-16' : 'lg:w-[264px]',
         )}
       >
         <div
           className={cn(
-            'flex h-16 shrink-0 items-center border-b border-border px-3',
-            collapsed ? 'justify-center' : 'justify-between',
+            'relative shrink-0',
+            collapsed
+              ? 'flex flex-col items-center gap-2 border-b border-white/10 py-3'
+              : '',
           )}
         >
-          {!collapsed && (
-            <Link
-              href="/"
-              className="flex items-center gap-2.5 min-w-0"
-              aria-label={t('brand.name')}
-            >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-                <GraduationCap className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold tracking-tight text-foreground">
-                  {t('brand.name')}
-                </p>
-                <Badge variant="gold" className="mt-0.5 text-[10px] px-1.5 py-0">
-                  {t('brand.badge')}
-                </Badge>
-              </div>
-            </Link>
+          {collapsed ? (
+            <>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label={t('shell.expandSidebar')}
+                aria-expanded={false}
+                data-testid="sidebar-collapse-button"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#f8ecdb] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-[color:var(--a-gold)]"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center rounded-lg p-1 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-[color:var(--a-gold)] focus-visible:outline-offset-2"
+                aria-label={t('brand.name')}
+              >
+                <BrandLockup
+                  variant="inline"
+                  decorative
+                  imgClassName="h-7 w-auto"
+                />
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link href="/" className="v3-brand" aria-label={t('brand.name')}>
+                <BrandLockup markWidth={142} priority />
+              </Link>
+              <button
+                type="button"
+                onClick={onToggleCollapse}
+                aria-label={t('shell.collapseSidebar')}
+                aria-expanded={true}
+                data-testid="sidebar-collapse-button"
+                className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[rgba(37,10,61,0.35)] text-[#f8ecdb] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-[color:var(--a-gold)]"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </>
           )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onToggleCollapse}
-            aria-label={collapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
-            aria-expanded={!collapsed}
-            data-testid="sidebar-collapse-button"
-          >
-            {collapsed ? (
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            )}
-          </Button>
         </div>
 
         {renderNavLinks(collapsed)}
@@ -170,41 +184,32 @@ export function AppSidebar({
         >
           <div
             data-testid="mobile-drawer-backdrop"
-            className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/55 backdrop-blur-sm"
             onClick={onCloseMobile}
           />
-          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col border-r border-border bg-surface shadow-xl">
-            <div className="flex h-16 items-center justify-between border-b border-border px-4">
+          <aside className="v3-drawer relative z-10 flex w-[290px] max-w-[85vw] flex-col overflow-x-hidden overflow-y-auto border-r p-4 shadow-xl">
+            <div className="relative">
               <Link
                 href="/"
                 onClick={onCloseMobile}
-                className="flex items-center gap-2.5 min-w-0"
+                aria-label={t('brand.name')}
+                className="v3-brand v3-brand--drawer"
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                  <GraduationCap className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold tracking-tight text-foreground">
-                    {t('brand.name')}
-                  </p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {t('brand.subtitle')}
-                  </p>
-                </div>
+                <BrandLockup markWidth={132} />
               </Link>
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="icon"
                 onClick={onCloseMobile}
                 aria-label={t('shell.closeMenu')}
                 data-testid="mobile-drawer-close"
+                className="absolute right-0 top-0 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[rgba(37,10,61,0.45)] text-[#f8ecdb] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-[color:var(--a-gold)] focus-visible:outline-offset-2"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </Button>
+              </button>
             </div>
 
             {renderNavLinks(false, onCloseMobile)}
+            <hr className="v3-gold-rule" />
           </aside>
         </div>
       )}

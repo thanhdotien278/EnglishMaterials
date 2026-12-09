@@ -73,7 +73,7 @@ export function WritingPracticeHubClient({
         className="space-y-4"
         data-testid="class-assignments-section"
       >
-        <div>
+        <div className="v3-on-plum">
           <h2
             id="class-practice-heading"
             className="text-lg font-bold tracking-tight text-foreground sm:text-xl"
@@ -184,15 +184,22 @@ export function WritingPracticeHubClient({
 
                     <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                        <Clock
+                          className="h-3.5 w-3.5 text-primary"
+                          aria-hidden="true"
+                        />
                         <span>
-                          {minutes} {t('writing.practice.minutesUnit')} ({item.stepCount}{' '}
+                          {minutes} {t('writing.practice.minutesUnit')} (
+                          {item.stepCount}{' '}
                           {t('writing.practice.stepsCountUnit')})
                         </span>
                       </span>
                       {item.strictMode ? (
                         <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300">
-                          <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                          <ShieldAlert
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
                           <span>{t('writing.practice.strictModeBadge')}</span>
                         </span>
                       ) : null}
@@ -213,7 +220,10 @@ export function WritingPracticeHubClient({
                         data-testid={`view-latest-result-${item.assignmentId}`}
                         className="inline-flex items-center gap-1 rounded text-xs font-medium text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <FileCheck2
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
                         <span>
                           {isReleased
                             ? t('writing.practice.actionViewResult')
@@ -223,7 +233,10 @@ export function WritingPracticeHubClient({
                     ) : (
                       <span className="text-xs text-muted-foreground">
                         {t('writing.practice.attemptBadge')
-                          .replace('{attempt}', String(Math.max(1, item.latestAttemptNo)))
+                          .replace(
+                            '{attempt}',
+                            String(Math.max(1, item.latestAttemptNo)),
+                          )
                           .replace('{max}', String(item.maxAttempts))}
                       </span>
                     )}
@@ -236,7 +249,10 @@ export function WritingPracticeHubClient({
                       {isStaffViewer ? (
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                       ) : isResultOnlyCta ? (
-                        <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <FileCheck2
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
                       ) : (
                         <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
@@ -256,7 +272,7 @@ export function WritingPracticeHubClient({
         className="space-y-4"
         data-testid="self-practice-modes-section"
       >
-        <div>
+        <div className="v3-on-plum">
           <h2
             id="self-practice-modes-heading"
             className="text-lg font-bold tracking-tight text-foreground sm:text-xl"
@@ -272,7 +288,8 @@ export function WritingPracticeHubClient({
           {data.selfPracticeModes.map((mode) => {
             const minutes = Math.max(1, Math.round(mode.timeLimitSec / 60));
             const title = locale === 'en' ? mode.titleEn : mode.titleVi;
-            const subtitle = locale === 'en' ? mode.subtitleEn : mode.subtitleVi;
+            const subtitle =
+              locale === 'en' ? mode.subtitleEn : mode.subtitleVi;
 
             const isModeLockedWithSubmission =
               !mode.canStartNewAttempt && Boolean(mode.latestSubmissionId);
@@ -300,8 +317,8 @@ export function WritingPracticeHubClient({
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Badge variant="outline">
-                      {mode.stepCount} {t('writing.practice.stepsCountUnit')} · {minutes}{' '}
-                      {t('writing.practice.minutesUnit')}
+                      {mode.stepCount} {t('writing.practice.stepsCountUnit')} ·{' '}
+                      {minutes} {t('writing.practice.minutesUnit')}
                     </Badge>
                     {mode.draftInProgress ? (
                       <Badge variant="gold">
@@ -309,12 +326,15 @@ export function WritingPracticeHubClient({
                       </Badge>
                     ) : mode.submittedCount > 0 ? (
                       <Badge variant="success">
-                        {mode.submittedCount}× {t('writing.practice.statusSubmitted')}
+                        {mode.submittedCount}×{' '}
+                        {t('writing.practice.statusSubmitted')}
                       </Badge>
                     ) : null}
                   </div>
 
-                  <h3 className="text-base font-bold text-foreground">{title}</h3>
+                  <h3 className="text-base font-bold text-foreground">
+                    {title}
+                  </h3>
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     {subtitle}
                   </p>
