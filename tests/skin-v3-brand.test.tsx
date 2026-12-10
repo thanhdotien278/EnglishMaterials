@@ -89,4 +89,26 @@ describe('LH_UI_Kit assets & Skin V3 brand integration', () => {
     );
     expect(screen.getByText('LEVIENLANHUONG.COM')).toBeInTheDocument();
   });
+
+  it('ships valid Next.js app favicon, icon, and apple-icon assets', () => {
+    const faviconPath = path.join(process.cwd(), 'src/app/favicon.ico');
+    const iconPath = path.join(process.cwd(), 'src/app/icon.png');
+    const appleIconPath = path.join(process.cwd(), 'src/app/apple-icon.png');
+
+    const faviconBuf = fs.readFileSync(faviconPath);
+    expect(faviconBuf.length).toBeGreaterThan(0);
+    expect(faviconBuf.subarray(0, 4)).toEqual(Buffer.from([0, 0, 1, 0]));
+
+    const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const iconBuf = fs.readFileSync(iconPath);
+    expect(iconBuf.subarray(0, 8)).toEqual(pngMagic);
+    expect(iconBuf.readUInt32BE(16)).toBe(256);
+    expect(iconBuf.readUInt32BE(20)).toBe(256);
+
+    const appleIconBuf = fs.readFileSync(appleIconPath);
+    expect(appleIconBuf.subarray(0, 8)).toEqual(pngMagic);
+    expect(appleIconBuf.readUInt32BE(16)).toBe(180);
+    expect(appleIconBuf.readUInt32BE(20)).toBe(180);
+  });
 });
