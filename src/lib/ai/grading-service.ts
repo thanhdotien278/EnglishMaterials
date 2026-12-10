@@ -242,11 +242,7 @@ export async function gradeSubmissionWithAi(
   const hasModelOverride =
     requestedProvider !== undefined || requestedModel !== undefined;
 
-  if (
-    hasModelOverride &&
-    actor.role !== 'admin' &&
-    actor.role !== 'teacher'
-  ) {
+  if (hasModelOverride && actor.role !== 'admin' && actor.role !== 'teacher') {
     return fail(403, 'FORBIDDEN');
   }
 

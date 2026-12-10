@@ -140,8 +140,8 @@ export function TeacherGradingWorkspaceClient({
   );
   const canPickAiModel = Boolean(
     aiOptions &&
-      (actorRole === 'admin' ||
-        (actorRole === 'teacher' && availableProviders.length > 0)),
+    (actorRole === 'admin' ||
+      (actorRole === 'teacher' && availableProviders.length > 0)),
   );
   const defaultProvider: AiProviderId = resolveInitialAiProvider(
     aiOptions,

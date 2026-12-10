@@ -1040,10 +1040,12 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       }),
     );
     expect(teacherMismatchedActiveModelRes.status).toBe(403);
-    await expect(teacherMismatchedActiveModelRes.json()).resolves.toMatchObject({
-      error: 'FORBIDDEN',
-      message: { vi: expect.any(String), en: expect.any(String) },
-    });
+    await expect(teacherMismatchedActiveModelRes.json()).resolves.toMatchObject(
+      {
+        error: 'FORBIDDEN',
+        message: { vi: expect.any(String), en: expect.any(String) },
+      },
+    );
     expect(openaiFetch).not.toHaveBeenCalled();
 
     // 6. Teacher can choose a custom model configured by admin in DB for that provider
