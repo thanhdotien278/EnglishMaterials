@@ -17,6 +17,7 @@ import {
 } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const testConnectionSchema = z.object({
   provider: z.enum(AI_PROVIDER_NAMES, { error: 'INVALID_AI_PROVIDER' }),

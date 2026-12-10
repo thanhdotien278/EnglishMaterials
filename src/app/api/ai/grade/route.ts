@@ -11,6 +11,8 @@ import {
 } from '@/lib/rbac';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
 
+export const maxDuration = 60;
+
 function safeRevalidateAiGradePaths(submissionId: string) {
   try {
     revalidatePath('/teacher/grading');

@@ -21,6 +21,7 @@ vi.mock('pg', () => {
 describe('database health check and /api/health', () => {
   const originalDatabaseUrl = process.env.DATABASE_URL;
   const originalNodeEnv = process.env.NODE_ENV;
+  const originalVercel = process.env.VERCEL;
 
   beforeEach(() => {
     vi.resetModules();
@@ -28,6 +29,7 @@ describe('database health check and /api/health', () => {
     endMock.mockReset().mockResolvedValue(undefined);
     onMock.mockReset();
     poolConstructorMock.mockReset();
+    delete process.env.VERCEL;
     delete (globalThis as { __pgPool?: unknown }).__pgPool;
     delete (globalThis as { __pgPoolUrl?: unknown }).__pgPoolUrl;
   });
@@ -37,6 +39,11 @@ describe('database health check and /api/health', () => {
       delete process.env.DATABASE_URL;
     } else {
       process.env.DATABASE_URL = originalDatabaseUrl;
+    }
+    if (originalVercel === undefined) {
+      delete process.env.VERCEL;
+    } else {
+      process.env.VERCEL = originalVercel;
     }
     vi.stubEnv('NODE_ENV', originalNodeEnv ?? 'test');
   });
@@ -131,5 +138,31 @@ describe('database health check and /api/health', () => {
     expect(rawBody).not.toContain('super-secret-pass');
     expect(rawBody).not.toContain('ECONNREFUSED');
     expect(rawBody).not.toContain('Pool.query');
+  });
+
+  it('omits statement_timeout on pooled URLs and tunes pool size/timeouts for Vercel', async () => {
+    process.env.VERCEL = '1';
+    process.env.DATABASE_URL =
+      'postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+
+    const { getPool } = await import('@/db');
+    getPool();
+    expect(poolConstructorMock).toHaveBeenLastCalledWith({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 10000,
+      max: 5,
+    });
+
+    process.env.DATABASE_URL =
+      'postgresql://user:pass@ep-demo.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+    getPool();
+    expect(poolConstructorMock).toHaveBeenLastCalledWith({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 10000,
+      statement_timeout: 15000,
+      max: 5,
+    });
   });
 });

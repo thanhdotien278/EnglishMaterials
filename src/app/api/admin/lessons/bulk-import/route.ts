@@ -9,6 +9,8 @@ import {
   toAuthErrorResponse,
 } from '@/lib/rbac';
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   if (!isAllowedRequestOrigin(request)) {
     return NextResponse.json(

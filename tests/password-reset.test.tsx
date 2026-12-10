@@ -115,6 +115,30 @@ describe('Story 6.3: forgot & reset password flow', () => {
     );
     expect(resendResult.channel).toBe('resend');
     expect(fetchResend).toHaveBeenCalledTimes(1);
+
+    const htmlPayload = JSON.parse(
+      (fetchResend.mock.calls[0]?.[1] as { body: string }).body,
+    ) as { html: string };
+    expect(htmlPayload.html).toContain('HV 01');
+
+    const fetchEscaped = vi
+      .fn()
+      .mockResolvedValue(new Response('{"id":"2"}', { status: 200 }));
+    await deliverPasswordResetEmail(
+      {
+        email: 'hv02@example.com',
+        name: '<script>alert(1)</script>',
+        url: 'https://levienlanhuong.com/reset-password?token=a&b=c',
+        token: 'abc',
+        expiresInSec: 3600,
+      },
+      { fetchImpl: fetchEscaped as unknown as typeof fetch },
+    );
+    const escapedBody = JSON.parse(
+      (fetchEscaped.mock.calls[0]?.[1] as { body: string }).body,
+    ) as { html: string };
+    expect(escapedBody.html).not.toContain('<script>');
+    expect(escapedBody.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
   it('ForgotPasswordForm validates email and renders anti-enumeration success state', async () => {

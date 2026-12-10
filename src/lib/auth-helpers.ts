@@ -63,7 +63,7 @@ const DISALLOWED_SIGNUP_VALUES = new Set(['false', '0', 'off', 'no']);
 export function isPublicRegistrationEnabled(): boolean {
   const raw = process.env.ALLOW_PUBLIC_REGISTRATION?.trim().toLowerCase();
   if (!raw) {
-    return true;
+    return process.env.NODE_ENV !== 'production';
   }
   return !DISALLOWED_SIGNUP_VALUES.has(raw);
 }

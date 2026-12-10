@@ -1,5 +1,5 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 import * as schema from './schema';
 
 const globalForDb = globalThis as unknown as {
@@ -10,6 +10,20 @@ const globalForDb = globalThis as unknown as {
 function getConnectionString(): string | undefined {
   const url = process.env.DATABASE_URL?.trim();
   return url ? url : undefined;
+}
+
+function isPooledConnectionUrl(connectionString: string): boolean {
+  try {
+    const parsed = new URL(connectionString);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host.includes('-pooler.') ||
+      host.includes('pooler.supabase.com') ||
+      parsed.port === '6543'
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -29,13 +43,21 @@ export function getPool(): Pool | null {
     void globalForDb.__pgPool.end().catch(() => {});
   }
 
-  const pool = new Pool({
+  const isVercel = process.env.VERCEL === '1';
+  const isPooled = isPooledConnectionUrl(connectionString);
+
+  const poolConfig: PoolConfig = {
     connectionString,
-    connectionTimeoutMillis: 3000,
+    connectionTimeoutMillis: isPooled || isVercel ? 10000 : 3000,
     idleTimeoutMillis: 10000,
-    statement_timeout: 3000,
-    max: 10,
-  });
+    max: isVercel ? 5 : 10,
+  };
+
+  if (!isPooled) {
+    poolConfig.statement_timeout = isVercel ? 15000 : 3000;
+  }
+
+  const pool = new Pool(poolConfig);
 
   if (typeof pool.on === 'function') {
     pool.on('error', () => {});

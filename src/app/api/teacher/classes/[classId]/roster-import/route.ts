@@ -9,6 +9,8 @@ import {
   toAuthErrorResponse,
 } from '@/lib/rbac';
 
+export const maxDuration = 60;
+
 interface RosterImportRouteContext {
   params: Promise<{ classId: string }>;
 }
