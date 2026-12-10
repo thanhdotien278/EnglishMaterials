@@ -33,6 +33,7 @@ import {
   AiProviderError,
   createAiGradingProvider,
   isAiProviderError,
+  RECOMMENDED_AI_MODELS,
   type AiGradingProvider,
   type CreateAiGradingProviderOptions,
 } from '@/lib/ai/provider';
@@ -238,9 +239,13 @@ export async function gradeSubmissionWithAi(
     model: requestedModel,
   } = parsedInput.data;
 
+  const hasModelOverride =
+    requestedProvider !== undefined || requestedModel !== undefined;
+
   if (
-    (requestedProvider !== undefined || requestedModel !== undefined) &&
-    actor.role !== 'admin'
+    hasModelOverride &&
+    actor.role !== 'admin' &&
+    actor.role !== 'teacher'
   ) {
     return fail(403, 'FORBIDDEN');
   }
@@ -402,6 +407,22 @@ export async function gradeSubmissionWithAi(
         }
         const effectiveProvider = requestedProvider ?? runtimeAi.activeProvider;
         const providerCfg = runtimeAi.providers[effectiveProvider];
+
+        if (actor.role === 'teacher' && hasModelOverride) {
+          if (providerCfg.keySource === 'none') {
+            return fail(403, 'FORBIDDEN');
+          }
+          if (
+            requestedModel !== undefined &&
+            requestedModel !== providerCfg.model &&
+            !(
+              RECOMMENDED_AI_MODELS[effectiveProvider] as readonly string[]
+            ).includes(requestedModel)
+          ) {
+            return fail(403, 'FORBIDDEN');
+          }
+        }
+
         const useDirectDefaults =
           !runtimeAi.hasDbOverrides &&
           requestedProvider === undefined &&

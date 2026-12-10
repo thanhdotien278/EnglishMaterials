@@ -2,7 +2,7 @@ export const AI_PROVIDER_LIST = ['gemini', 'openai', 'anthropic'] as const;
 
 export type AiProviderId = (typeof AI_PROVIDER_LIST)[number];
 
-export const DEFAULT_AI_PROVIDER: AiProviderId = 'gemini';
+export const DEFAULT_AI_PROVIDER: AiProviderId = 'openai';
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o';
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6';

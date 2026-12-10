@@ -1069,8 +1069,8 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
         gemini: {
           provider: 'gemini' as const,
           model: 'gemini-2.5-flash',
-          configured: false,
-          keySource: 'none' as const,
+          configured: true,
+          keySource: 'db' as const,
           recommendedModels: ['gemini-2.5-flash', 'gemini-2.5-pro'],
         },
         openai: {
@@ -1090,7 +1090,20 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       },
     };
 
-    // 1. Teacher sees active model badge & 10-point conversion, but NOT admin picker
+    // 1. Teacher sees only configured providers (openai + gemini, not unconfigured anthropic) and sends selection
+    const teacherFetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        submissionId: detail25.submissionId,
+        submissionStatus: 'ai_graded',
+        provider: 'gemini',
+        model: 'gemini-2.5-pro',
+        quota: { unlimited: true, used: 0, quota: null, remaining: null },
+        grade: detail25.aiGrade,
+      }),
+    });
+    vi.stubGlobal('fetch', teacherFetchMock);
+
     const { unmount } = render(
       <AppProviders>
         <TeacherGradingWorkspaceClient
@@ -1106,12 +1119,113 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     expect(screen.getByTestId('workspace-scaled-ten-score')).toHaveTextContent(
       '8 / 10',
     );
+    const teacherProviderSelect = screen.getByTestId(
+      'workspace-ai-provider-select',
+    ) as HTMLSelectElement;
+    const teacherProviderValues = Array.from(teacherProviderSelect.options).map(
+      (opt) => opt.value,
+    );
+    expect(teacherProviderValues).toEqual(['gemini', 'openai']);
+    fireEvent.change(teacherProviderSelect, { target: { value: 'gemini' } });
+    fireEvent.change(screen.getByTestId('workspace-ai-model-select'), {
+      target: { value: 'gemini-2.5-pro' },
+    });
+    fireEvent.click(screen.getByTestId('ai-pregrade-button'));
+
+    await waitFor(() => {
+      expect(teacherFetchMock).toHaveBeenCalledWith(
+        '/api/ai/grade',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            submissionId: detail25.submissionId,
+            provider: 'gemini',
+            model: 'gemini-2.5-pro',
+          }),
+        }),
+      );
+    });
+    unmount();
+
+    // 1b. When activeProvider is unconfigured, teacher picker defaults to the first configured provider
+    const fallbackConfiguredOptions = {
+      activeProvider: 'openai' as const,
+      providers: {
+        gemini: {
+          ...aiOptions.providers.gemini,
+          configured: false,
+          keySource: 'none' as const,
+        },
+        openai: {
+          ...aiOptions.providers.openai,
+          configured: false,
+          keySource: 'none' as const,
+        },
+        anthropic: {
+          ...aiOptions.providers.anthropic,
+          configured: true,
+          keySource: 'db' as const,
+        },
+      },
+    };
+    const { unmount: unmountFallback } = render(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient
+          detail={detail25}
+          aiOptions={fallbackConfiguredOptions}
+          actorRole="teacher"
+        />
+      </AppProviders>,
+    );
+    expect(
+      (screen.getByTestId('workspace-ai-provider-select') as HTMLSelectElement)
+        .value,
+    ).toBe('anthropic');
+    expect(
+      (screen.getByTestId('workspace-ai-model-select') as HTMLSelectElement)
+        .value,
+    ).toBe('claude-sonnet-4-6');
+    unmountFallback();
+
+    // 1c. When no providers have API keys configured, teacher sees no picker
+    const unconfiguredOptions = {
+      activeProvider: 'openai' as const,
+      providers: {
+        gemini: {
+          ...aiOptions.providers.gemini,
+          configured: false,
+          keySource: 'none' as const,
+        },
+        openai: {
+          ...aiOptions.providers.openai,
+          configured: false,
+          keySource: 'none' as const,
+        },
+        anthropic: {
+          ...aiOptions.providers.anthropic,
+          configured: false,
+          keySource: 'none' as const,
+        },
+      },
+    };
+    const { unmount: unmountNone } = render(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient
+          detail={detail25}
+          aiOptions={unconfiguredOptions}
+          actorRole="teacher"
+        />
+      </AppProviders>,
+    );
     expect(
       screen.queryByTestId('workspace-ai-provider-select'),
     ).not.toBeInTheDocument();
-    unmount();
+    expect(
+      screen.queryByTestId('workspace-ai-model-select'),
+    ).not.toBeInTheDocument();
+    unmountNone();
 
-    // 2. Admin sees provider & model picker and sends override on AI Pre-grade
+    // 2. Admin sees all providers & model picker and sends override on AI Pre-grade
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -1141,6 +1255,11 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     const modelSelect = screen.getByTestId(
       'workspace-ai-model-select',
     ) as HTMLSelectElement;
+    expect(Array.from(providerSelect.options).map((o) => o.value)).toEqual([
+      'gemini',
+      'openai',
+      'anthropic',
+    ]);
     fireEvent.change(providerSelect, { target: { value: 'anthropic' } });
     expect(modelSelect.value).toBe('claude-sonnet-4-6');
 

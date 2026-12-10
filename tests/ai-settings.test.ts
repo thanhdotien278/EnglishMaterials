@@ -200,6 +200,9 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
   });
 
   it('resolves runtime AI config preferring DB overrides over env fallbacks', () => {
+    vi.stubEnv('AI_PROVIDER', '');
+    expect(resolveAiRuntimeConfigFromRows([]).activeProvider).toBe('openai');
+
     vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-1111');
     vi.stubEnv('OPENAI_MODEL', 'gpt-4o');
