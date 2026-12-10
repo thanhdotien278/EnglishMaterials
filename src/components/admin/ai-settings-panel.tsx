@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   AI_PROVIDER_LIST,
+  DEFAULT_AI_PROVIDER,
   RECOMMENDED_AI_MODELS,
   type AiProviderId,
 } from '@/lib/ai/models';
@@ -128,9 +129,13 @@ export function AiSettingsPanel({
   const byKey = new Map(settings.map((item) => [item.key, item]));
   const activeProviderSetting = byKey.get('ai.active_provider');
   const activeProviderDraft = String(
-    drafts['ai.active_provider'] ?? activeProviderSetting?.value ?? 'gemini',
+    drafts['ai.active_provider'] ??
+      activeProviderSetting?.value ??
+      DEFAULT_AI_PROVIDER,
   );
-  const savedActiveProvider = String(activeProviderSetting?.value ?? 'gemini');
+  const savedActiveProvider = String(
+    activeProviderSetting?.value ?? DEFAULT_AI_PROVIDER,
+  );
   const isAnySaving = savingKey !== null;
 
   async function handleTestConnection(provider: AiProviderId) {

@@ -43,7 +43,11 @@ import {
   type TeacherSubmissionDetail,
 } from '@/lib/grading/workspace';
 import type { AiGradeSuccessData } from '@/lib/ai/grading';
-import { AI_PROVIDER_LIST, type AiProviderId } from '@/lib/ai/models';
+import {
+  AI_PROVIDER_LIST,
+  DEFAULT_AI_PROVIDER,
+  type AiProviderId,
+} from '@/lib/ai/models';
 import type { PublicAiGradingOptions } from '@/lib/ai/runtime-config';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { formatScoreDelta } from '@/lib/results/revisions';
@@ -60,6 +64,34 @@ const PROVIDER_SHORT_LABEL: Record<AiProviderId, string> = {
   openai: 'ChatGPT',
   anthropic: 'Claude',
 };
+
+function getAvailableAiProviders(
+  aiOptions: PublicAiGradingOptions | undefined,
+  actorRole: 'teacher' | 'admin' | undefined,
+): AiProviderId[] {
+  if (!aiOptions) {
+    return [];
+  }
+  if (actorRole === 'admin') {
+    return [...AI_PROVIDER_LIST];
+  }
+  return AI_PROVIDER_LIST.filter(
+    (prov) => aiOptions.providers[prov].configured,
+  );
+}
+
+function resolveInitialAiProvider(
+  aiOptions: PublicAiGradingOptions | undefined,
+  availableProviders: readonly AiProviderId[],
+): AiProviderId {
+  if (aiOptions && availableProviders.includes(aiOptions.activeProvider)) {
+    return aiOptions.activeProvider;
+  }
+  if (availableProviders.length > 0) {
+    return availableProviders[0];
+  }
+  return aiOptions?.activeProvider ?? DEFAULT_AI_PROVIDER;
+}
 
 function getWorkspaceStatusBadge(
   status: SubmissionStatus,
@@ -102,7 +134,19 @@ export function TeacherGradingWorkspaceClient({
   const usingAiSeed = aiPrefillActive && Boolean(aiGrade);
   const [confirmUnreleaseDraft, setConfirmUnreleaseDraft] = useState(false);
 
-  const defaultProvider: AiProviderId = aiOptions?.activeProvider ?? 'gemini';
+  const availableProviders = useMemo(
+    () => getAvailableAiProviders(aiOptions, actorRole),
+    [aiOptions, actorRole],
+  );
+  const canPickAiModel = Boolean(
+    aiOptions &&
+    (actorRole === 'admin' ||
+      (actorRole === 'teacher' && availableProviders.length > 0)),
+  );
+  const defaultProvider: AiProviderId = resolveInitialAiProvider(
+    aiOptions,
+    availableProviders,
+  );
   const [prevAiOptions, setPrevAiOptions] = useState(aiOptions);
   const [selectedAiProvider, setSelectedAiProvider] =
     useState<AiProviderId>(defaultProvider);
@@ -117,8 +161,20 @@ export function TeacherGradingWorkspaceClient({
   if (aiOptions !== prevAiOptions) {
     setPrevAiOptions(aiOptions);
     if (aiOptions) {
-      setSelectedAiProvider(aiOptions.activeProvider);
-      setSelectedAiModel(aiOptions.providers[aiOptions.activeProvider].model);
+      const nextProvider = availableProviders.includes(selectedAiProvider)
+        ? selectedAiProvider
+        : resolveInitialAiProvider(aiOptions, availableProviders);
+      const nextProviderOption = aiOptions.providers[nextProvider];
+      const validModels = [
+        nextProviderOption.model,
+        ...nextProviderOption.recommendedModels,
+      ];
+      if (nextProvider !== selectedAiProvider) {
+        setSelectedAiProvider(nextProvider);
+        setSelectedAiModel(nextProviderOption.model);
+      } else if (!validModels.includes(selectedAiModel)) {
+        setSelectedAiModel(nextProviderOption.model);
+      }
     }
   }
 
@@ -271,7 +327,7 @@ export function TeacherGradingWorkspaceClient({
         model?: string;
       } = { submissionId: detail.submissionId };
 
-      if (actorRole === 'admin' && aiOptions) {
+      if (canPickAiModel) {
         requestBody.provider = selectedAiProvider;
         if (selectedAiModel.trim()) {
           requestBody.model = selectedAiModel.trim();
@@ -789,12 +845,13 @@ export function TeacherGradingWorkspaceClient({
                   />
                   <span>{t('grading.workspace.aiActiveModelLabel')}:</span>
                   <code className="rounded bg-surface px-1.5 py-0.5 font-semibold text-primary">
-                    {PROVIDER_SHORT_LABEL[aiOptions.activeProvider]} ·{' '}
-                    {aiOptions.providers[aiOptions.activeProvider].model}
+                    {canPickAiModel
+                      ? `${PROVIDER_SHORT_LABEL[selectedAiProvider]} · ${selectedAiModel || aiOptions.providers[selectedAiProvider].model}`
+                      : `${PROVIDER_SHORT_LABEL[aiOptions.activeProvider]} · ${aiOptions.providers[aiOptions.activeProvider].model}`}
                   </code>
                 </span>
 
-                {actorRole === 'admin' ? (
+                {canPickAiModel && aiOptions ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <select
                       aria-label={t('grading.workspace.aiPickerProviderLabel')}
@@ -808,7 +865,7 @@ export function TeacherGradingWorkspaceClient({
                       }}
                       className="h-7 rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground"
                     >
-                      {AI_PROVIDER_LIST.map((prov) => (
+                      {availableProviders.map((prov) => (
                         <option key={prov} value={prov}>
                           {PROVIDER_SHORT_LABEL[prov]}
                           {aiOptions.providers[prov].configured ? '' : ' (!)'}

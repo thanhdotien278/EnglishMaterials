@@ -903,7 +903,7 @@ const vi = {
   'grading.workspace.aiPregrading': 'Đang tiền chấm AI...',
   'grading.workspace.aiActiveModelLabel': 'Model AI đang dùng',
   'grading.workspace.aiPickerProviderLabel': 'Nhà cung cấp AI',
-  'grading.workspace.aiPickerModelLabel': 'Model chấm thử (Admin)',
+  'grading.workspace.aiPickerModelLabel': 'Model chấm bài',
   'grading.workspace.aiRunMetaLabel': 'Chấm bởi',
   'grading.workspace.scaledTenLabel': 'Quy đổi thang 10',
   'grading.workspace.toastAiPregraded':
@@ -2484,7 +2484,7 @@ const en: Record<MessageKey, string> = {
   'grading.workspace.aiPregrading': 'Running AI pre-grade...',
   'grading.workspace.aiActiveModelLabel': 'Active AI model',
   'grading.workspace.aiPickerProviderLabel': 'AI Provider',
-  'grading.workspace.aiPickerModelLabel': 'Test model (Admin)',
+  'grading.workspace.aiPickerModelLabel': 'Grading model',
   'grading.workspace.aiRunMetaLabel': 'Graded with',
   'grading.workspace.scaledTenLabel': '10-point equivalent',
   'grading.workspace.toastAiPregraded':

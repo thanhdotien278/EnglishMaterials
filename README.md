@@ -217,7 +217,7 @@ All configuration keys are documented in [`.env.example`](.env.example):
 | `BETTER_AUTH_URL` | Base URL for Better Auth callbacks | `http://localhost:3500` |
 | `GOOGLE_CLIENT_ID` | Google OAuth client ID (optional) | `""` |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret (optional) | `""` |
-| `AI_PROVIDER` | AI grading adapter (`gemini`, `openai`, `anthropic`) | `gemini` |
+| `AI_PROVIDER` | AI grading adapter (`gemini`, `openai`, `anthropic`) | `openai` |
 | `GEMINI_API_KEY` | Gemini API key (optional, Phase 2) | `""` |
 | `OPENAI_API_KEY` | OpenAI API key (optional, Phase 2) | `""` |
 | `ANTHROPIC_API_KEY` | Anthropic API key (optional, Phase 2) | `""` |

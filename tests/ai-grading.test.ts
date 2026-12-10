@@ -325,7 +325,7 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     ).toMatchObject({ allowed: true, unlimited: true });
   });
 
-  it('supports Gemini (default), OpenAI, and Anthropic via fetch headers without leaking API keys', async () => {
+  it('supports OpenAI (default), Gemini, and Anthropic via fetch headers without leaking API keys', async () => {
     expect(DEFAULT_GEMINI_MODEL).toBe('gemini-2.5-flash');
     expect(DEFAULT_OPENAI_MODEL).toBe('gpt-4o');
     expect(DEFAULT_ANTHROPIC_MODEL).toBe('claude-sonnet-4-6');
@@ -342,6 +342,28 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     expect(isValidAiModelName('')).toBe(false);
 
     vi.stubEnv('AI_PROVIDER', '');
+    vi.stubEnv('OPENAI_API_KEY', 'secret-openai-default-key');
+    const defaultOpenaiFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"ok":"default-openai"}' } }],
+            usage: {
+              prompt_tokens: 90,
+              completion_tokens: 30,
+              total_tokens: 125,
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    const defaultProvider = createAiGradingProvider({
+      fetchImpl: defaultOpenaiFetch,
+    });
+    expect(defaultProvider).toBeInstanceOf(OpenAIProvider);
+    expect(defaultProvider.model).toBe('gpt-4o');
+
+    vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini-key');
     const geminiFetch = vi.fn(
       async () =>

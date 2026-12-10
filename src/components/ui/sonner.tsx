@@ -19,6 +19,7 @@ function Toaster({
   className,
   position = 'bottom-right',
   closeButton = true,
+  richColors = true,
   toastOptions,
   style,
   ...props
@@ -30,6 +31,7 @@ function Toaster({
       theme={theme as ToasterProps['theme']}
       position={position}
       closeButton={closeButton}
+      richColors={richColors}
       className={cn('toaster group print:hidden', className)}
       icons={{
         success: <CircleCheckIcon className="size-4" aria-hidden="true" />,

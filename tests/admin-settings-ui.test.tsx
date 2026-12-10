@@ -452,9 +452,12 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       screen.getByTestId('ai-provider-card-anthropic'),
     ).toBeInTheDocument();
 
-    // OpenAI shows .env source badge
+    // OpenAI shows .env source badge and default active badge
     expect(screen.getByTestId('ai-provider-card-openai')).toHaveTextContent(
       'Đang dùng .env',
+    );
+    expect(screen.getByTestId('ai-provider-card-openai')).toHaveTextContent(
+      'Đang chọn mặc định',
     );
 
     // Save Anthropic API key -> sends PATCH and updates preview mask without keeping raw key in input
@@ -533,18 +536,18 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       screen.getByTestId('setting-save-ai.gemini_model'),
     ).not.toBeDisabled();
 
-    fireEvent.click(screen.getByTestId('ai-active-provider-option-openai'));
+    fireEvent.click(screen.getByTestId('ai-active-provider-option-anthropic'));
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
         setting: {
           ...afterSaveKey.find((s) => s.key === 'ai.active_provider'),
-          value: 'openai',
+          value: 'anthropic',
           isOverridden: true,
         },
         settings: afterSaveKey.map((s) =>
           s.key === 'ai.active_provider'
-            ? { ...s, value: 'openai', isOverridden: true }
+            ? { ...s, value: 'anthropic', isOverridden: true }
             : s,
         ),
       }),
@@ -554,7 +557,10 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       expect(mockFetch).toHaveBeenLastCalledWith('/api/admin/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: 'ai.active_provider', value: 'openai' }),
+        body: JSON.stringify({
+          key: 'ai.active_provider',
+          value: 'anthropic',
+        }),
       });
     });
 

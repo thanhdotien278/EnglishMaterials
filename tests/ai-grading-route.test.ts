@@ -940,7 +940,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     });
     expect(openaiFetch).not.toHaveBeenCalled();
 
-    // 3. Non-admin (student & teacher) rejected with 403 FORBIDDEN when sending provider/model
+    // 3. Student is always rejected with 403 FORBIDDEN when sending provider/model
     mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
     const studentOverrideRes = await POST(
       new Request('http://localhost:3500/api/ai/grade', {
@@ -959,23 +959,125 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       message: { vi: expect.any(String), en: expect.any(String) },
     });
 
+    // 4. Teacher can choose a provider with configured API key & recommended model
+    openaiFetch.mockClear();
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    const teacherMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(teacherMock.db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
-    const teacherOverrideRes = await POST(
+    const teacherOkRes = await POST(
       new Request('http://localhost:3500/api/ai/grade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           submissionId: 'sub-1',
-          model: 'gpt-4o',
+          provider: 'openai',
+          model: 'gpt-4o-mini',
         }),
       }),
     );
-    expect(teacherOverrideRes.status).toBe(403);
-    await expect(teacherOverrideRes.json()).resolves.toMatchObject({
+    expect(teacherOkRes.status).toBe(200);
+    await expect(teacherOkRes.json()).resolves.toMatchObject({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+    });
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+
+    // 5. Teacher cannot choose a provider without a configured API key or an unlisted model
+    openaiFetch.mockClear();
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherUnconfiguredProviderRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          provider: 'anthropic',
+        }),
+      }),
+    );
+    expect(teacherUnconfiguredProviderRes.status).toBe(403);
+    await expect(teacherUnconfiguredProviderRes.json()).resolves.toMatchObject({
       error: 'FORBIDDEN',
       message: { vi: expect.any(String), en: expect.any(String) },
     });
+
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherUnlistedModelRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          provider: 'openai',
+          model: 'custom-unlisted-model',
+        }),
+      }),
+    );
+    expect(teacherUnlistedModelRes.status).toBe(403);
+    await expect(teacherUnlistedModelRes.json()).resolves.toMatchObject({
+      error: 'FORBIDDEN',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+
+    // Sending model without provider when activeProvider is gemini -> 403 FORBIDDEN
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherMismatchedActiveModelRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          model: 'gpt-4o-mini',
+        }),
+      }),
+    );
+    expect(teacherMismatchedActiveModelRes.status).toBe(403);
+    await expect(teacherMismatchedActiveModelRes.json()).resolves.toMatchObject(
+      {
+        error: 'FORBIDDEN',
+        message: { vi: expect.any(String), en: expect.any(String) },
+      },
+    );
     expect(openaiFetch).not.toHaveBeenCalled();
+
+    // 6. Teacher can choose a custom model configured by admin in DB for that provider
+    const { resolveAiRuntimeConfigFromRows: resolveCustomRuntime } =
+      await import('@/lib/ai/runtime-config');
+    const { encryptSecret: encryptCustomKey } =
+      await import('@/lib/settings/secret-crypto');
+    const customRuntimeCfg = resolveCustomRuntime([
+      { key: 'ai.active_provider', value: { v: 'gemini' } },
+      { key: 'ai.openai_model', value: { v: 'gpt-4.1-custom-admin' } },
+      {
+        key: 'ai.openai_api_key',
+        value: { v: encryptCustomKey('sk-openai-custom-12345') },
+      },
+    ]);
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    const teacherCustomModelRes = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      {
+        submissionId: 'sub-1',
+        provider: 'openai',
+        model: 'gpt-4.1-custom-admin',
+      },
+      { getAiConfig: async () => customRuntimeCfg },
+    );
+    expect(teacherCustomModelRes.ok).toBe(true);
+    if (teacherCustomModelRes.ok) {
+      expect(teacherCustomModelRes.data.provider).toBe('openai');
+      expect(teacherCustomModelRes.data.model).toBe('gpt-4.1-custom-admin');
+    }
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
   });
 
   it('uses runtime AI config from system_settings when no explicit provider/model override is passed', async () => {
