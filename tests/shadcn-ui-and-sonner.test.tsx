@@ -103,6 +103,14 @@ describe('Sonner Toaster inside AppProviders', () => {
       );
     });
     expect(screen.getByTestId('unit-toast')).toHaveClass('print:hidden');
+    expect(screen.getByTestId('unit-toast')).toHaveAttribute(
+      'data-rich-colors',
+      'true',
+    );
+    expect(screen.getByTestId('unit-toast')).toHaveAttribute(
+      'data-type',
+      'success',
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'Trigger Error' }));
     await waitFor(() => {
@@ -110,6 +118,14 @@ describe('Sonner Toaster inside AppProviders', () => {
         'Có lỗi xảy ra',
       );
     });
+    expect(screen.getByTestId('unit-toast-err')).toHaveAttribute(
+      'data-rich-colors',
+      'true',
+    );
+    expect(screen.getByTestId('unit-toast-err')).toHaveAttribute(
+      'data-type',
+      'error',
+    );
 
     const closeButtons = screen.getAllByRole('button', {
       name: 'Đóng thông báo',
