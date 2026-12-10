@@ -43,9 +43,9 @@ describe('Canonical rubrics catalog', () => {
       'rubric-paragraph-analytic-5',
     );
     expect(getCanonicalRubricByCode('paragraph_analytic_5')?.maxScore).toBe(25);
-    expect(getCanonicalRubricByCode('paragraph_analytic_5')?.criteria).toHaveLength(
-      5,
-    );
+    expect(
+      getCanonicalRubricByCode('paragraph_analytic_5')?.criteria,
+    ).toHaveLength(5);
 
     const requiredErrorCodes = [
       'GR',
@@ -124,9 +124,9 @@ describe('Rubric scoring and criteria_scores validation', () => {
     expect(() => roundScore(1.5, Number.NaN)).toThrow(RangeError);
     expect(() => roundScore(1.5, 11)).toThrow(RangeError);
     expect(() => roundScore(1e307, 2)).toThrow(RangeError);
-    expect(() => calculateTotalScore([{ score: Number.POSITIVE_INFINITY }])).toThrow(
-      RangeError,
-    );
+    expect(() =>
+      calculateTotalScore([{ score: Number.POSITIVE_INFINITY }]),
+    ).toThrow(RangeError);
   });
 
   it('validates complete criteria_scores, orders canonically, and computes exact totalScore', () => {
@@ -190,9 +190,9 @@ describe('Rubric scoring and criteria_scores validation', () => {
     ]);
     expect(badSchemaItems.ok).toBe(false);
     if (!badSchemaItems.ok) {
-      expect(badSchemaItems.errors.every((e) => e.code === 'SCHEMA_INVALID')).toBe(
-        true,
-      );
+      expect(
+        badSchemaItems.errors.every((e) => e.code === 'SCHEMA_INVALID'),
+      ).toBe(true);
       const paths = badSchemaItems.errors.map((e) => e.path);
       expect(paths).toContain('criteriaScores.0.key');
       expect(paths).toContain('criteriaScores.0.label');
@@ -468,7 +468,9 @@ describe('Inline annotations and unified grade payload validation', () => {
         'inlineAnnotations.0.end',
       ]);
       expect(
-        floatOffsets.errors.every((e) => e.message === 'OFFSET_MUST_BE_INTEGER'),
+        floatOffsets.errors.every(
+          (e) => e.message === 'OFFSET_MUST_BE_INTEGER',
+        ),
       ).toBe(true);
     }
 

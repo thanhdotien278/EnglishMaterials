@@ -769,7 +769,8 @@ export function TeacherGradingWorkspaceClient({
                       className="text-[11px] font-semibold text-muted-foreground"
                     >
                       {t('grading.workspace.scaledTenLabel')}:{' '}
-                      {formatScoreValue(roundScore(liveTotalScore * 0.4, 2))} / 10
+                      {formatScoreValue(roundScore(liveTotalScore * 0.4, 2))} /
+                      10
                     </p>
                   ) : null}
                 </div>
@@ -803,9 +804,7 @@ export function TeacherGradingWorkspaceClient({
                       onChange={(event) => {
                         const nextProv = event.target.value as AiProviderId;
                         setSelectedAiProvider(nextProv);
-                        setSelectedAiModel(
-                          aiOptions.providers[nextProv].model,
-                        );
+                        setSelectedAiModel(aiOptions.providers[nextProv].model);
                       }}
                       className="h-7 rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground"
                     >

@@ -151,8 +151,7 @@ export function isLessonOpenPathname(rawPathname: string): boolean {
     return true;
   }
   return (
-    normalized === '/courses/open' ||
-    normalized.startsWith('/courses/open/')
+    normalized === '/courses/open' || normalized.startsWith('/courses/open/')
   );
 }
 

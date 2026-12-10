@@ -85,7 +85,9 @@ function getKeyStatusBadge(
     };
   }
   if (keySetting?.hasSecret) {
-    const preview = keySetting.secretPreview ? ` (${keySetting.secretPreview})` : '';
+    const preview = keySetting.secretPreview
+      ? ` (${keySetting.secretPreview})`
+      : '';
     return {
       variant: 'success',
       text: `${t('admin.settings.ai.sourceDb')}${preview}`,
@@ -244,7 +246,9 @@ export function AiSettingsPanel({
               </p>
             </div>
             <Badge
-              variant={activeProviderSetting.isOverridden ? 'gold' : 'secondary'}
+              variant={
+                activeProviderSetting.isOverridden ? 'gold' : 'secondary'
+              }
             >
               {t(
                 activeProviderSetting.isOverridden
@@ -326,7 +330,9 @@ export function AiSettingsPanel({
             <Button
               type="button"
               size="sm"
-              disabled={isAnySaving || activeProviderDraft === savedActiveProvider}
+              disabled={
+                isAnySaving || activeProviderDraft === savedActiveProvider
+              }
               onClick={() => onSaveSetting(activeProviderSetting)}
               data-testid="setting-save-ai.active_provider"
             >
@@ -411,7 +417,9 @@ export function AiSettingsPanel({
                         {t('admin.settings.ai.modelLabel')}
                       </Label>
                       <Badge
-                        variant={modelSetting.isOverridden ? 'gold' : 'secondary'}
+                        variant={
+                          modelSetting.isOverridden ? 'gold' : 'secondary'
+                        }
                         className="text-[10px]"
                       >
                         {t(
@@ -464,7 +472,9 @@ export function AiSettingsPanel({
                         maxLength={modelDef.maxLength}
                         value={modelDraft}
                         disabled={isAnySaving}
-                        placeholder={t('admin.settings.ai.customModelPlaceholder')}
+                        placeholder={t(
+                          'admin.settings.ai.customModelPlaceholder',
+                        )}
                         onChange={(event) =>
                           onUpdateDraft(meta.modelKey, event.target.value)
                         }
@@ -498,7 +508,10 @@ export function AiSettingsPanel({
                           }}
                           data-testid={`setting-reset-${meta.modelKey}`}
                         >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <RotateCcw
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
                           <span>{t('admin.settings.resetButton')}</span>
                         </Button>
                       ) : null}
@@ -532,7 +545,10 @@ export function AiSettingsPanel({
                       htmlFor={`setting-input-${meta.apiKeyKey}`}
                       className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
                     >
-                      <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                      <KeyRound
+                        className="h-3.5 w-3.5 text-primary"
+                        aria-hidden="true"
+                      />
                       <span>{t('admin.settings.ai.apiKeyLabel')}</span>
                     </Label>
                     <div className="flex items-center gap-1.5">
@@ -596,7 +612,10 @@ export function AiSettingsPanel({
                           onClick={() => onResetSetting(meta.apiKeyKey)}
                           data-testid={`setting-reset-${meta.apiKeyKey}`}
                         >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <RotateCcw
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
                           <span>{t('admin.settings.ai.clearDbKey')}</span>
                         </Button>
                       ) : null}
@@ -630,7 +649,10 @@ export function AiSettingsPanel({
                   data-testid={`ai-test-btn-${provider}`}
                   className="w-full gap-1.5"
                 >
-                  <PlugZap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <PlugZap
+                    className="h-3.5 w-3.5 text-primary"
+                    aria-hidden="true"
+                  />
                   <span>
                     {testState.status === 'testing'
                       ? t('admin.settings.ai.testingConnection')
@@ -644,9 +666,13 @@ export function AiSettingsPanel({
                     data-testid={`ai-test-result-${provider}`}
                     className="flex items-start gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-50/70 px-2.5 py-2 text-xs font-medium text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"
                   >
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>
-                      {testState.message} ({testState.model} · {testState.latencyMs}ms)
+                      {testState.message} ({testState.model} ·{' '}
+                      {testState.latencyMs}ms)
                     </span>
                   </p>
                 ) : null}
@@ -657,7 +683,10 @@ export function AiSettingsPanel({
                     data-testid={`ai-test-result-${provider}`}
                     className="flex items-start gap-1.5 rounded-lg border border-destructive/40 bg-destructive-bg/60 px-2.5 py-2 text-xs font-medium text-destructive-text"
                   >
-                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <XCircle
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>{testState.message}</span>
                   </p>
                 ) : null}

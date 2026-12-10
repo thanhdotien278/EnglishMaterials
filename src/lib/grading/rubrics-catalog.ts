@@ -5,11 +5,7 @@ import type {
 } from '@/lib/grading/rubric';
 
 export type RubricCode =
-  | 'sentence'
-  | 'paragraph'
-  | 'paragraph_analytic_5'
-  | 'vstep_task1'
-  | 'essay';
+  'sentence' | 'paragraph' | 'paragraph_analytic_5' | 'vstep_task1' | 'essay';
 
 export const RUBRIC_CODES: readonly RubricCode[] = [
   'sentence',
@@ -186,7 +182,8 @@ export const PARAGRAPH_ANALYTIC_ERROR_CODES: readonly RubricErrorCode[] = [
     code: 'SVA',
     label: 'Subject-Verb Agreement',
     labelVi: 'Hòa hợp chủ–vị (SVA)',
-    description: 'Verb form does not agree with the grammatical number of the subject.',
+    description:
+      'Verb form does not agree with the grammatical number of the subject.',
     descriptionVi: 'Động từ chia chưa khớp số ít/nhiều với chủ ngữ.',
     color: 'red',
   },
@@ -211,7 +208,8 @@ export const PARAGRAPH_ANALYTIC_ERROR_CODES: readonly RubricErrorCode[] = [
     label: 'Wrong Word / Collocation',
     labelVi: 'Dùng sai từ / Collocation (WW)',
     description: 'Inaccurate lexical choice or unnatural collocation.',
-    descriptionVi: 'Chọn từ chưa đúng nghĩa ngữ cảnh hoặc kết hợp từ chưa tự nhiên.',
+    descriptionVi:
+      'Chọn từ chưa đúng nghĩa ngữ cảnh hoặc kết hợp từ chưa tự nhiên.',
     color: 'amber',
   },
 ];
@@ -225,7 +223,10 @@ function buildAiSystemPrompt(
     .map((c) => `- "${c.key}" (${c.label}, max: ${c.max})`)
     .join('\n');
   const criteriaExample = criteria
-    .map((c) => `{"key":"${c.key}","label":"${c.label}","score":0,"max":${c.max},"comment":"..."}`)
+    .map(
+      (c) =>
+        `{"key":"${c.key}","label":"${c.label}","score":0,"max":${c.max},"comment":"..."}`,
+    )
     .join(',');
   const errorCodeList = errorCodes.map((ec) => ec.code).join(', ');
 
@@ -243,7 +244,10 @@ function buildAiSystemPrompt(
   ].join('\n\n');
 }
 
-const RAW_CANONICAL_RUBRICS: readonly (Omit<RubricDefinition, 'aiSystemPrompt'> & {
+const RAW_CANONICAL_RUBRICS: readonly (Omit<
+  RubricDefinition,
+  'aiSystemPrompt'
+> & {
   promptIntro: readonly string[];
 })[] = [
   {

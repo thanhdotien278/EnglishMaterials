@@ -29,7 +29,10 @@ export default async function TeacherGradingDetailPage({
     normalizeRole(access.session.user.role) === 'admin' ? 'admin' : 'teacher';
 
   const [result, aiOptions] = await Promise.all([
-    getTeacherSubmissionDetail({ id: access.session.user.id, role }, submissionId),
+    getTeacherSubmissionDetail(
+      { id: access.session.user.id, role },
+      submissionId,
+    ),
     getPublicAiGradingOptions(),
   ]);
 

@@ -3,10 +3,7 @@ import { z } from 'zod';
 import { AI_PROVIDER_NAMES } from '@/db/schema/lms';
 import { getAiGradingErrorMessages } from '@/lib/ai/grading';
 import { isValidAiModelName } from '@/lib/ai/models';
-import {
-  isAiProviderError,
-  testAiProviderConnection,
-} from '@/lib/ai/provider';
+import { isAiProviderError, testAiProviderConnection } from '@/lib/ai/provider';
 import { getRuntimeAiConfig } from '@/lib/ai/runtime-config';
 import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import {
@@ -61,7 +58,8 @@ export async function POST(request: Request) {
       {
         error: 'VALIDATION_ERROR',
         issues: parsed.error.issues.map((issue) => ({
-          path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'body',
+          path:
+            issue.path.length > 0 ? issue.path.map(String).join('.') : 'body',
           message: issue.message,
         })),
       },

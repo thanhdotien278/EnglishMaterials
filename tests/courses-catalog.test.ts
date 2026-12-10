@@ -367,19 +367,16 @@ describe('getCourses and getCourseHubData database queries', () => {
   });
 
   it('derives unlocked course slugs from enrolled slugs consistently with RELATED_COURSE_SLUGS', () => {
-    expect(deriveUnlockedCourseSlugsFromEnrolled([' CK1 ', 'unknown', ''])).toEqual([
-      'ck1',
-      'writing',
-      'speaking',
-    ]);
+    expect(
+      deriveUnlockedCourseSlugsFromEnrolled([' CK1 ', 'unknown', '']),
+    ).toEqual(['ck1', 'writing', 'speaking']);
     expect(deriveUnlockedCourseSlugsFromEnrolled(['ielts'])).toEqual([
       'ielts',
       'writing',
     ]);
-    expect(deriveUnlockedCourseSlugsFromEnrolled(['writing', 'speaking'])).toEqual([
-      'writing',
-      'speaking',
-    ]);
+    expect(
+      deriveUnlockedCourseSlugsFromEnrolled(['writing', 'speaking']),
+    ).toEqual(['writing', 'speaking']);
     expect(deriveUnlockedCourseSlugsFromEnrolled([])).toEqual([]);
   });
 });

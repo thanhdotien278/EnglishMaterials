@@ -4,11 +4,7 @@ import { getAiGradingErrorMessages } from '@/lib/ai/grading';
 import { gradeSubmissionWithAi } from '@/lib/ai/grading-service';
 import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import { normalizeRole } from '@/lib/navigation';
-import {
-  isAuthError,
-  NO_STORE_HEADERS,
-  requireSession,
-} from '@/lib/rbac';
+import { isAuthError, NO_STORE_HEADERS, requireSession } from '@/lib/rbac';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
 
 export const maxDuration = 60;
@@ -107,5 +103,8 @@ export async function POST(request: Request) {
 
   safeRevalidateAiGradePaths(result.data.submissionId);
 
-  return NextResponse.json(result.data, { status: 200, headers: NO_STORE_HEADERS });
+  return NextResponse.json(result.data, {
+    status: 200,
+    headers: NO_STORE_HEADERS,
+  });
 }

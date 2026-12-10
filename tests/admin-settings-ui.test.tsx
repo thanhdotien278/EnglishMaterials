@@ -378,9 +378,7 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
     fireEvent.change(displayNameInput, {
       target: { value: '  EnglishMaterials  ' },
     });
-    expect(
-      screen.getByTestId('setting-save-site.display_name'),
-    ).toBeDisabled();
+    expect(screen.getByTestId('setting-save-site.display_name')).toBeDisabled();
 
     // Dirty draft on announcement must survive initialSettings reference update
     fireEvent.change(announcementInput, {
@@ -450,7 +448,9 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
     expect(screen.getByTestId('ai-settings-panel')).toBeInTheDocument();
     expect(screen.getByTestId('ai-provider-card-gemini')).toBeInTheDocument();
     expect(screen.getByTestId('ai-provider-card-openai')).toBeInTheDocument();
-    expect(screen.getByTestId('ai-provider-card-anthropic')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('ai-provider-card-anthropic'),
+    ).toBeInTheDocument();
 
     // OpenAI shows .env source badge
     expect(screen.getByTestId('ai-provider-card-openai')).toHaveTextContent(
@@ -526,8 +526,12 @@ describe('AdminSettingsPage, AdminSettingsClient, and AppShell runtime settings'
       'setting-input-ai.gemini_model',
     ) as HTMLInputElement;
     expect(customModelInput).toBeInTheDocument();
-    fireEvent.change(customModelInput, { target: { value: 'gemini-custom-x' } });
-    expect(screen.getByTestId('setting-save-ai.gemini_model')).not.toBeDisabled();
+    fireEvent.change(customModelInput, {
+      target: { value: 'gemini-custom-x' },
+    });
+    expect(
+      screen.getByTestId('setting-save-ai.gemini_model'),
+    ).not.toBeDisabled();
 
     fireEvent.click(screen.getByTestId('ai-active-provider-option-openai'));
     mockFetch.mockResolvedValueOnce({

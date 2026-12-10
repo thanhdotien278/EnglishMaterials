@@ -15,12 +15,10 @@ function compileSql(expr: unknown): { sql: string; params: unknown[] } {
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockGetDb = vi.fn();
-const mockIsStudentEnrolled = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
-const mockIsTeacherAssigned = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
+const mockIsStudentEnrolled =
+  vi.fn<(userId: string, classId: string) => Promise<boolean>>();
+const mockIsTeacherAssigned =
+  vi.fn<(userId: string, classId: string) => Promise<boolean>>();
 const mockRevalidatePath = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
@@ -502,20 +500,21 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
   it('saves unreleased AI grade & sets ai_graded in teacher-review mode, and instant-releases in self-practice mode', async () => {
     vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            { content: { parts: [{ text: makeValidAiResponseJson() }] } },
-          ],
-          usageMetadata: {
-            promptTokenCount: 200,
-            candidatesTokenCount: 80,
-            totalTokenCount: 310,
-          },
-        }),
-        { status: 200 },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: makeValidAiResponseJson() }] } },
+            ],
+            usageMetadata: {
+              promptTokenCount: 200,
+              candidatesTokenCount: 80,
+              totalTokenCount: 310,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -744,13 +743,14 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     mockGetDb.mockReturnValueOnce(invalidMock.db);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
-          }),
-          { status: 200 },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
+            }),
+            { status: 200 },
+          ),
       ),
     );
     const invalidRes = await gradeSubmissionWithAi(
@@ -870,18 +870,19 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
     vi.stubEnv('OPENAI_API_KEY', 'secret-openai');
 
-    const openaiFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: makeValidAiResponseJson() } }],
-          usage: {
-            prompt_tokens: 120,
-            completion_tokens: 60,
-            total_tokens: 180,
-          },
-        }),
-        { status: 200 },
-      ),
+    const openaiFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: makeValidAiResponseJson() } }],
+            usage: {
+              prompt_tokens: 120,
+              completion_tokens: 60,
+              total_tokens: 180,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', openaiFetch);
 
@@ -982,20 +983,20 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     mockGetDb.mockReturnValueOnce(dbMock.db);
     mockIsTeacherAssigned.mockResolvedValueOnce(true);
 
-    const anthropicFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          content: [{ type: 'text', text: makeValidAiResponseJson() }],
-          usage: { input_tokens: 90, output_tokens: 30 },
-        }),
-        { status: 200 },
-      ),
+    const anthropicFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: makeValidAiResponseJson() }],
+            usage: { input_tokens: 90, output_tokens: 30 },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', anthropicFetch);
 
-    const { resolveAiRuntimeConfigFromRows } = await import(
-      '@/lib/ai/runtime-config'
-    );
+    const { resolveAiRuntimeConfigFromRows } =
+      await import('@/lib/ai/runtime-config');
     const { encryptSecret } = await import('@/lib/settings/secret-crypto');
 
     const runtimeCfg = resolveAiRuntimeConfigFromRows([
@@ -1031,9 +1032,8 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     });
 
     // Also verify end-to-end DB query path in getRuntimeAiConfig() (without deps.getAiConfig)
-    const { encryptSecret: encryptForDb } = await import(
-      '@/lib/settings/secret-crypto'
-    );
+    const { encryptSecret: encryptForDb } =
+      await import('@/lib/settings/secret-crypto');
     const realDbMock = makeMockDb();
     let selectCall = 0;
     const origSelect = realDbMock.db.select;
@@ -1054,14 +1054,19 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     mockGetDb.mockReturnValue(realDbMock.db);
     mockIsTeacherAssigned.mockResolvedValueOnce(true);
 
-    const openaiIntegrationFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: makeValidAiResponseJson() } }],
-          usage: { prompt_tokens: 40, completion_tokens: 20, total_tokens: 60 },
-        }),
-        { status: 200 },
-      ),
+    const openaiIntegrationFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: makeValidAiResponseJson() } }],
+            usage: {
+              prompt_tokens: 40,
+              completion_tokens: 20,
+              total_tokens: 60,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', openaiIntegrationFetch);
 

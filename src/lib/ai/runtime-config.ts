@@ -123,7 +123,9 @@ export function resolveAiRuntimeConfigFromRows(
 
   let hasDbOverrides = hasDbActiveProviderOverride;
 
-  const resolveProvider = (provider: AiProviderName): ResolvedProviderConfig => {
+  const resolveProvider = (
+    provider: AiProviderName,
+  ): ResolvedProviderConfig => {
     const modelKey = `ai.${provider}_model`;
     const secretKey = `ai.${provider}_api_key`;
 
@@ -207,9 +209,7 @@ export async function getRuntimeAiConfig(): Promise<ResolvedAiRuntimeConfig> {
       })
       .from(systemSettings);
 
-    return resolveAiRuntimeConfigFromRows(
-      Array.isArray(rows) ? rows : [],
-    );
+    return resolveAiRuntimeConfigFromRows(Array.isArray(rows) ? rows : []);
   } catch (error) {
     console.error(
       '[ai-runtime-config] Failed to load system_settings; falling back to env:',

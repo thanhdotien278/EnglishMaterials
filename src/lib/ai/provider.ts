@@ -23,9 +23,7 @@ export const DEFAULT_AI_TIMEOUT_MS = 30_000;
 export const MAX_AI_TIMEOUT_MS = 2_147_483_647;
 
 export type AiProviderErrorCode =
-  | 'AI_PROVIDER_UNCONFIGURED'
-  | 'AI_PROVIDER_TIMEOUT'
-  | 'AI_PROVIDER_ERROR';
+  'AI_PROVIDER_UNCONFIGURED' | 'AI_PROVIDER_TIMEOUT' | 'AI_PROVIDER_ERROR';
 
 export class AiProviderError extends Error {
   readonly code: AiProviderErrorCode;
@@ -348,8 +346,7 @@ export class GeminiProvider implements AiGradingProvider {
     const rawText = Array.isArray(parts)
       ? parts
           .filter(
-            (part) =>
-              part?.thought !== true && typeof part?.text === 'string',
+            (part) => part?.thought !== true && typeof part?.text === 'string',
           )
           .map((part) => part.text as string)
           .join('')

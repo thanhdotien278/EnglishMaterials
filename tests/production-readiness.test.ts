@@ -83,7 +83,7 @@ function createMockBootstrapDb() {
       currentInput = { email: email.trim().toLowerCase(), username };
       selectCall = 0;
     },
-    transaction: async <T,>(
+    transaction: async <T>(
       callback: (txArg: typeof tx) => Promise<T>,
     ): Promise<T> => {
       const wrappedTx = {

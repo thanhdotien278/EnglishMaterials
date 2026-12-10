@@ -267,11 +267,16 @@ describe('AdminLessonsPage and AdminLessonsClient UI workflows', () => {
     fireEvent.change(screen.getByTestId('lesson-form-sort-order'), {
       target: { value: '2' },
     });
-    for (const loopUrl of ['/courses/open/les-loop', '/courses/%6fpen/les-loop']) {
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
       fireEvent.change(screen.getByTestId('lesson-form-url'), {
         target: { value: loopUrl },
       });
-      fireEvent.submit(screen.getByTestId('lesson-form-submit').closest('form')!);
+      fireEvent.submit(
+        screen.getByTestId('lesson-form-submit').closest('form')!,
+      );
       expect(screen.getByTestId('lesson-form-error')).toBeInTheDocument();
       expect(mockFetch).not.toHaveBeenCalled();
     }

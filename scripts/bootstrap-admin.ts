@@ -168,7 +168,9 @@ async function runCli() {
 
   const db = getDb();
   if (!db) {
-    console.error('DATABASE_URL is not configured; cannot run admin:bootstrap.');
+    console.error(
+      'DATABASE_URL is not configured; cannot run admin:bootstrap.',
+    );
     process.exitCode = 1;
     return;
   }

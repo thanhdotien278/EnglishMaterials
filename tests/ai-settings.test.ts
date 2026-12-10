@@ -78,16 +78,20 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
   });
 
   it('validates AI provider/model/key settings and excludes secrets from RuntimeSystemSettings', () => {
-    expect(validateSettingUpdate('ai.active_provider', 'openai')).toMatchObject({
-      ok: true,
-      value: 'openai',
-    });
+    expect(validateSettingUpdate('ai.active_provider', 'openai')).toMatchObject(
+      {
+        ok: true,
+        value: 'openai',
+      },
+    );
     expect(validateSettingUpdate('ai.active_provider', 'grok')).toEqual({
       ok: false,
       code: 'INVALID_SETTING_VALUE',
     });
 
-    expect(validateSettingUpdate('ai.openai_model', 'gpt-4o-mini')).toMatchObject({
+    expect(
+      validateSettingUpdate('ai.openai_model', 'gpt-4o-mini'),
+    ).toMatchObject({
       ok: true,
       value: 'gpt-4o-mini',
     });
@@ -95,9 +99,7 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
       ok: false,
       code: 'INVALID_AI_MODEL',
     });
-    expect(
-      validateSettingUpdate('ai.anthropic_api_key', 'short'),
-    ).toEqual({
+    expect(validateSettingUpdate('ai.anthropic_api_key', 'short')).toEqual({
       ok: false,
       code: 'VALUE_TOO_SHORT',
     });
@@ -120,7 +122,10 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
 
   it('never leaks plaintext or ciphertext API keys in listSystemSettingsForAdmin and encrypts on upsert', async () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-env-openai-9999');
-    const storedRows = new Map<string, { key: string; value: unknown; updatedAt: Date }>();
+    const storedRows = new Map<
+      string,
+      { key: string; value: unknown; updatedAt: Date }
+    >();
 
     const db = {
       select: () => ({
@@ -150,9 +155,8 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
     };
     mockGetDb.mockReturnValue(db);
 
-    const { listSystemSettingsForAdmin, upsertSystemSetting } = await import(
-      '@/lib/settings/queries'
-    );
+    const { listSystemSettingsForAdmin, upsertSystemSetting } =
+      await import('@/lib/settings/queries');
 
     const secretInput = 'sk-ant-live-secret-5678';
     const upsertRes = await upsertSystemSetting(
@@ -182,7 +186,9 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
         envFallbackConfigured: false,
       });
 
-      const openaiKey = listed.settings.find((s) => s.key === 'ai.openai_api_key');
+      const openaiKey = listed.settings.find(
+        (s) => s.key === 'ai.openai_api_key',
+      );
       expect(openaiKey).toMatchObject({
         value: '',
         isOverridden: false,
@@ -283,14 +289,19 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
 
     // Live mock success -> 200 without leaking key
     vi.stubEnv('OPENAI_API_KEY', 'sk-test-secret-do-not-leak');
-    const mockVendorFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: '{"ok":true}' } }],
-          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-        }),
-        { status: 200 },
-      ),
+    const mockVendorFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"ok":true}' } }],
+            usage: {
+              prompt_tokens: 10,
+              completion_tokens: 5,
+              total_tokens: 15,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', mockVendorFetch);
 
@@ -314,12 +325,10 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
   });
 
   it('covers getRuntimeAiConfig DB query/error fallback, getPublicAiGradingOptions, env model parity in listSystemSettingsForAdmin, and production fail-closed crypto', async () => {
-    const { getRuntimeAiConfig, getPublicAiGradingOptions } = await import(
-      '@/lib/ai/runtime-config'
-    );
-    const { listSystemSettingsForAdmin } = await import(
-      '@/lib/settings/queries'
-    );
+    const { getRuntimeAiConfig, getPublicAiGradingOptions } =
+      await import('@/lib/ai/runtime-config');
+    const { listSystemSettingsForAdmin } =
+      await import('@/lib/settings/queries');
     const {
       coerceStoredSettingValue,
       getSettingDefinition,
@@ -329,9 +338,9 @@ describe('Epic 7: AI settings secret crypto, validation, runtime resolution, and
 
     // 1. coerceStoredSettingValue never returns raw enc:v1 ciphertext
     const secretDef = getSettingDefinition('ai.openai_api_key')!;
-    expect(coerceStoredSettingValue(secretDef, { v: 'enc:v1:abc:def:ghi' })).toBe(
-      '',
-    );
+    expect(
+      coerceStoredSettingValue(secretDef, { v: 'enc:v1:abc:def:ghi' }),
+    ).toBe('');
     expect(
       validateSettingUpdate('ai.openai_api_key', 'sk-with space-1234'),
     ).toEqual({

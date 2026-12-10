@@ -216,7 +216,10 @@ describe('Auth and Profile UI flows', () => {
   });
 
   it('validates RegisterForm fields, handles blank username & server errors, and supports Google button', async () => {
-    mockSignUpEmail.mockResolvedValueOnce({ data: { user: { id: '2' } }, error: null });
+    mockSignUpEmail.mockResolvedValueOnce({
+      data: { user: { id: '2' } },
+      error: null,
+    });
 
     const { unmount } = render(
       <AppProviders>
@@ -356,16 +359,16 @@ describe('Auth and Profile UI flows', () => {
         ),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: false, code: 'INVALID_PASSWORD' }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ ok: false, code: 'INVALID_PASSWORD' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, mustChangePassword: false }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ ok: true, mustChangePassword: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       );
 
     const { unmount } = render(
@@ -374,7 +377,9 @@ describe('Auth and Profile UI flows', () => {
       </AppProviders>,
     );
 
-    expect(screen.getByTestId('must-change-password-banner')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('must-change-password-banner'),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Họ và tên'), {
       target: { value: 'Tran Hoang Updated' },
@@ -417,7 +422,9 @@ describe('Auth and Profile UI flows', () => {
         'Current password is incorrect.',
       );
     });
-    expect(screen.getByTestId('must-change-password-banner')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('must-change-password-banner'),
+    ).toBeInTheDocument();
 
     // Correct current password clears banner
     fireEvent.change(screen.getByLabelText('Current password'), {
@@ -458,7 +465,9 @@ describe('Auth and Profile UI flows', () => {
       </AppProviders>,
     );
     expect(screen.getByTestId('oauth-only-notice')).toBeInTheDocument();
-    expect(screen.queryByTestId('password-save-button')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('password-save-button'),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId('must-change-password-banner'),
     ).not.toBeInTheDocument();

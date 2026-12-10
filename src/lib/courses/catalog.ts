@@ -1,12 +1,7 @@
 import { normalizeRole, type UserRole } from '@/lib/navigation';
 
 export type CourseSlug =
-  | 'ck1'
-  | 'ch'
-  | 'life-pre'
-  | 'ielts'
-  | 'writing'
-  | 'speaking';
+  'ck1' | 'ch' | 'life-pre' | 'ielts' | 'writing' | 'speaking';
 
 export type ResourceType =
   | 'handbook'

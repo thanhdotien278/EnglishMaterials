@@ -74,7 +74,9 @@ describe('Auth catch-all route and Server Component page guards', () => {
     const { GET, POST } = await import('@/app/api/auth/[...all]/route');
 
     mockGetAuth.mockReturnValueOnce(null);
-    const get503 = await GET(new Request('http://localhost:3500/api/auth/session'));
+    const get503 = await GET(
+      new Request('http://localhost:3500/api/auth/session'),
+    );
     expect(get503.status).toBe(503);
     expect(get503.headers.get('cache-control')).toBe('no-store');
 
@@ -90,13 +92,20 @@ describe('Auth catch-all route and Server Component page guards', () => {
     expect(post503.headers.get('cache-control')).toBe('no-store');
 
     mockGetAuth.mockReturnValue({ handler: vi.fn() });
-    mockNextJsGet.mockResolvedValueOnce(new Response('ok-get', { status: 200 }));
-    mockNextJsPost.mockResolvedValueOnce(new Response('ok-post', { status: 200 }));
+    mockNextJsGet.mockResolvedValueOnce(
+      new Response('ok-get', { status: 200 }),
+    );
+    mockNextJsPost.mockResolvedValueOnce(
+      new Response('ok-post', { status: 200 }),
+    );
 
     const reqGet = new Request('http://localhost:3500/api/auth/get-session');
-    const reqPost = new Request('http://localhost:3500/api/auth/sign-in/email', {
-      method: 'POST',
-    });
+    const reqPost = new Request(
+      'http://localhost:3500/api/auth/sign-in/email',
+      {
+        method: 'POST',
+      },
+    );
 
     expect((await GET(reqGet)).status).toBe(200);
     expect((await POST(reqPost)).status).toBe(200);
@@ -105,10 +114,10 @@ describe('Auth catch-all route and Server Component page guards', () => {
   });
 
   it('ProfilePage redirects when unauthenticated, shows error state on DB error, and renders ProfileClient when ok', async () => {
-    const { AppProviders } = await import('@/components/providers/app-providers');
-    const { default: ProfilePage } = await import(
-      '@/app/(portal)/profile/page'
-    );
+    const { AppProviders } =
+      await import('@/components/providers/app-providers');
+    const { default: ProfilePage } =
+      await import('@/app/(portal)/profile/page');
 
     const sessionObj = {
       user: {
@@ -136,7 +145,9 @@ describe('Auth catch-all route and Server Component page guards', () => {
     mockGetCurrentUserProfileResult.mockResolvedValueOnce({ status: 'error' });
     const errElement = await ProfilePage();
     const { unmount } = render(<AppProviders>{errElement}</AppProviders>);
-    expect(screen.getByRole('alert')).toHaveTextContent('Không thể tải dữ liệu');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Không thể tải dữ liệu',
+    );
     unmount();
 
     mockGetCurrentUserProfileResult.mockResolvedValueOnce({
@@ -152,24 +163,28 @@ describe('Auth catch-all route and Server Component page guards', () => {
   });
 
   it('LoginPage and RegisterPage sanitize callbackUrl, redirect authenticated users, and pass OAuth error/flag props', async () => {
-    const { AppProviders } = await import('@/components/providers/app-providers');
+    const { AppProviders } =
+      await import('@/components/providers/app-providers');
     const { default: LoginPage } = await import('@/app/(auth)/login/page');
-    const { default: RegisterPage } = await import(
-      '@/app/(auth)/register/page'
-    );
+    const { default: RegisterPage } =
+      await import('@/app/(auth)/register/page');
 
     mockGetServerSession.mockResolvedValue({ user: { id: 'u1' } });
     mockIsGoogleOAuthConfigured.mockReturnValue(true);
 
     await expect(
       LoginPage({
-        searchParams: Promise.resolve({ callbackUrl: ['//evil.com', '/courses'] }),
+        searchParams: Promise.resolve({
+          callbackUrl: ['//evil.com', '/courses'],
+        }),
       }),
     ).rejects.toThrow('NEXT_REDIRECT:/');
 
     await expect(
       RegisterPage({
-        searchParams: Promise.resolve({ callbackUrl: '/login?callbackUrl=%2Flogin' }),
+        searchParams: Promise.resolve({
+          callbackUrl: '/login?callbackUrl=%2Flogin',
+        }),
       }),
     ).rejects.toThrow('NEXT_REDIRECT:/');
 
@@ -202,10 +217,9 @@ describe('Auth catch-all route and Server Component page guards', () => {
   });
 
   it('PortalLayout passes session user and preferredLang into AppShell', async () => {
-    const { AppProviders } = await import('@/components/providers/app-providers');
-    const { default: PortalLayout } = await import(
-      '@/app/(portal)/layout'
-    );
+    const { AppProviders } =
+      await import('@/components/providers/app-providers');
+    const { default: PortalLayout } = await import('@/app/(portal)/layout');
 
     mockGetServerSession.mockResolvedValueOnce({
       user: {

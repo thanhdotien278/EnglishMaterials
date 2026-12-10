@@ -42,10 +42,7 @@ import {
 } from '@/lib/ai/runtime-config';
 import { isStudentEnrolledInClassInDb } from '@/lib/classes/enrollments';
 import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
-import {
-  roundScore,
-  type GradingValidationIssue,
-} from '@/lib/grading/rubric';
+import { roundScore, type GradingValidationIssue } from '@/lib/grading/rubric';
 import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
 import {
   extractSubmissionEssayText,
@@ -71,7 +68,9 @@ export type GradeSubmissionWithAiResult =
 
 export interface GradeSubmissionWithAiDeps {
   provider?: AiGradingProvider;
-  createProvider?: (options?: CreateAiGradingProviderOptions) => AiGradingProvider;
+  createProvider?: (
+    options?: CreateAiGradingProviderOptions,
+  ) => AiGradingProvider;
   getAiConfig?: () => Promise<ResolvedAiRuntimeConfig>;
   now?: () => Date;
   isStudentEnrolled?: (userId: string, classId: string) => Promise<boolean>;
@@ -182,10 +181,7 @@ function fail(
   };
 }
 
-type DbExecutor = Pick<
-  NonNullable<ReturnType<typeof getDb>>,
-  'select'
->;
+type DbExecutor = Pick<NonNullable<ReturnType<typeof getDb>>, 'select'>;
 
 async function countUsageInWindow(
   executor: DbExecutor,
@@ -229,7 +225,8 @@ export async function gradeSubmissionWithAi(
     return fail(400, 'VALIDATION_ERROR', {
       issues: parsedInput.error.issues.map((issue) => ({
         code: 'SCHEMA_INVALID',
-        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'input',
+        path:
+          issue.path.length > 0 ? issue.path.map(String).join('.') : 'input',
         message: issue.message,
       })),
     });
@@ -334,7 +331,9 @@ export async function gradeSubmissionWithAi(
       return fail(400, 'SUBMISSION_DRAFT');
     }
 
-    const { essayText, essayTitle } = extractSubmissionEssayText(target.content);
+    const { essayText, essayTitle } = extractSubmissionEssayText(
+      target.content,
+    );
     if (!essayText.trim()) {
       return fail(400, 'SUBMISSION_EMPTY');
     }

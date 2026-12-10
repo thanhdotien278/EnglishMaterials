@@ -256,7 +256,10 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     expect(parsedInvalid.rows[5]?.errors).toContain('INVALID_URL');
     expect(parsedInvalid.rows[6]?.errors).toContain('INVALID_URL');
 
-    for (const loopUrl of ['/courses/open/les-loop', '/courses/%6fpen/les-loop']) {
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
       const createParsed = createLessonSchema.safeParse({
         courseId: 'course-ck1',
         slug: 'loop-lesson',
@@ -814,7 +817,10 @@ describe('Admin Lessons API routes RBAC, validation, and mutations', () => {
       issues: [{ path: 'url', message: 'INVALID_URL' }],
     });
 
-    for (const loopUrl of ['/courses/open/les-loop', '/courses/%6fpen/les-loop']) {
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
       const loopCreateRes = await POST(
         new Request('http://localhost:3500/api/admin/lessons', {
           method: 'POST',

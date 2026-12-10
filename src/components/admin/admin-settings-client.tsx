@@ -97,9 +97,7 @@ export function AdminSettingsClient({
         const prevSaved = previousByKey.get(item.key);
         if (currentDraft === undefined || currentDraft === prevSaved) {
           next[item.key] =
-            item.kind === 'boolean'
-              ? Boolean(item.value)
-              : String(item.value);
+            item.kind === 'boolean' ? Boolean(item.value) : String(item.value);
         }
       }
       return next;

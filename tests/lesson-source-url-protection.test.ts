@@ -128,10 +128,10 @@ describe('Lesson source_url protection', () => {
       projectClientLessonUrl('les-2', '/writing/guides/vstep-writing'),
     ).toBe('/writing/guides/vstep-writing');
     expect(projectClientLessonUrl('les-3', 'javascript:alert(1)')).toBeNull();
-    expect(projectClientLessonUrl('', 'https://secret.example.com/a')).toBeNull();
     expect(
-      projectClientLessonUrl('les-4', '/courses/open/les-4'),
+      projectClientLessonUrl('', 'https://secret.example.com/a'),
     ).toBeNull();
+    expect(projectClientLessonUrl('les-4', '/courses/open/les-4')).toBeNull();
     expect(isAllowedLessonTargetUrl('/courses/open/les-4')).toBe(false);
     expect(isAllowedLessonTargetUrl('/COURSES/OPEN/les-4')).toBe(false);
     expect(isAllowedLessonTargetUrl('/courses/./open/les-4')).toBe(false);
@@ -320,7 +320,9 @@ describe('Lesson source_url protection', () => {
 
     // 9. db_unavailable falls back to LEGACY_RESOURCES (with internal route map & RBAC) and 404 for unknown IDs
     mockGetServerSession.mockResolvedValueOnce(null);
-    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'db_unavailable',
+    });
     const legacyInternalRes = await GET(
       new Request('http://localhost/courses/open/vstep-writing'),
       { params: Promise.resolve({ lessonId: 'vstep-writing' }) },
@@ -331,7 +333,9 @@ describe('Lesson source_url protection', () => {
     );
 
     mockGetServerSession.mockResolvedValueOnce(null);
-    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'db_unavailable',
+    });
     mockGetCourseHubViewerScope.mockResolvedValueOnce({ role: 'guest' });
     const legacyPrivateGuestRes = await GET(
       new Request('http://localhost/courses/open/ck1-u1-lesson'),
@@ -340,7 +344,9 @@ describe('Lesson source_url protection', () => {
     expect(legacyPrivateGuestRes.status).toBe(401);
 
     mockGetServerSession.mockResolvedValueOnce(null);
-    mockGetLessonForOpenById.mockResolvedValueOnce({ status: 'db_unavailable' });
+    mockGetLessonForOpenById.mockResolvedValueOnce({
+      status: 'db_unavailable',
+    });
     const legacyUnknownRes = await GET(
       new Request('http://localhost/courses/open/unknown-id'),
       { params: Promise.resolve({ lessonId: 'unknown-id' }) },

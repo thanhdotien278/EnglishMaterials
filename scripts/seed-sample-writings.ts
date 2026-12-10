@@ -261,7 +261,8 @@ export async function seedSampleWritings(
         id: 'sub-sample-strong-b2',
         assignmentId: SAMPLE_ASSIGNMENT_5C_ID,
         studentId: 'demo-student',
-        title: 'Benefits of Learning English for Vietnamese University Students',
+        title:
+          'Benefits of Learning English for Vietnamese University Students',
         text: SAMPLE_ESSAY_STRONG_B2,
         durationSec: 1120,
       },

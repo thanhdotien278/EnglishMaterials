@@ -1499,7 +1499,8 @@ const vi = {
     'Thời hạn chấm bài mặc định (giờ)',
   'admin.settings.key.defaultReviewSlaHours.desc':
     'Số giờ mục tiêu cho mỗi lượt phản hồi bài viết (1–720).',
-  'admin.settings.key.aiActiveProvider.label': 'Nhà cung cấp AI chấm bài mặc định',
+  'admin.settings.key.aiActiveProvider.label':
+    'Nhà cung cấp AI chấm bài mặc định',
   'admin.settings.key.aiActiveProvider.desc':
     'Chọn nhà cung cấp AI chính (Gemini, ChatGPT hoặc Claude) dùng khi giảng viên hoặc học viên bấm Tiền chấm AI.',
   'admin.settings.key.aiGeminiModel.label': 'Model Google Gemini',
@@ -2146,7 +2147,8 @@ const en: Record<MessageKey, string> = {
   'results.resultsCountUnit': 'submissions',
   'results.module.sentence': 'Sentence Upgrade',
   'results.module.paragraph': 'Academic Paragraph',
-  'results.module.paragraph_analytic_5': 'Paragraph · 5-Criterion Rubric (0–25)',
+  'results.module.paragraph_analytic_5':
+    'Paragraph · 5-Criterion Rubric (0–25)',
   'results.module.vstep_task1': 'VSTEP Writing Task 1',
   'results.module.essay': 'Academic Essay',
   'results.module.life_pre_hp': 'Life Pre-Int Paragraph (HP1–HP4)',
@@ -3110,7 +3112,8 @@ const en: Record<MessageKey, string> = {
   'admin.settings.ai.modelLabel': 'Grading model',
   'admin.settings.ai.recommendedGroup': 'Recommended models',
   'admin.settings.ai.customModelOption': 'Custom model...',
-  'admin.settings.ai.customModelPlaceholder': 'Enter model ID (e.g., gpt-4o-mini)',
+  'admin.settings.ai.customModelPlaceholder':
+    'Enter model ID (e.g., gpt-4o-mini)',
   'admin.settings.ai.apiKeyLabel': 'API Key',
   'admin.settings.ai.apiKeyPlaceholder': 'Enter new API key (min 8 chars)',
   'admin.settings.ai.saveApiKey': 'Save API key',

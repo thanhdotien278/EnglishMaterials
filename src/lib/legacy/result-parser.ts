@@ -527,8 +527,11 @@ function parseHtmlSafe(html: string): {
     attrs: {},
     children: [],
   };
-  const jsonScripts: { id: string; raw: string; attrs: Record<string, string> }[] =
-    [];
+  const jsonScripts: {
+    id: string;
+    raw: string;
+    attrs: Record<string, string>;
+  }[] = [];
   const stack: HtmlElementNode[] = [root];
 
   const len = html.length;
@@ -626,7 +629,11 @@ function parseHtmlSafe(html: string): {
 
     // Opening tag <tag ...>
     let j = lt + 1;
-    if (j >= len || !isTagNameChar(html[j]) || (html[j] >= '0' && html[j] <= '9')) {
+    if (
+      j >= len ||
+      !isTagNameChar(html[j]) ||
+      (html[j] >= '0' && html[j] <= '9')
+    ) {
       // Stray '<' treated as literal text
       stack[stack.length - 1].children.push({ kind: 'text', value: '<' });
       i = lt + 1;
@@ -706,7 +713,9 @@ function parseHtmlSafe(html: string): {
       if (!attrName.startsWith('on')) {
         const decodedVal = decodeHtmlEntities(attrValue);
         if (
-          (attrName === 'href' || attrName === 'src' || attrName === 'action') &&
+          (attrName === 'href' ||
+            attrName === 'src' ||
+            attrName === 'action') &&
           /^\s*javascript:/i.test(decodedVal)
         ) {
           continue;
@@ -730,9 +739,13 @@ function parseHtmlSafe(html: string): {
         continue;
       }
       const closeStart = findClosingRawTag(i, tag);
-      const rawInner = closeStart === -1 ? html.slice(i) : html.slice(i, closeStart);
+      const rawInner =
+        closeStart === -1 ? html.slice(i) : html.slice(i, closeStart);
 
-      const scriptMime = (attrs.type ?? '').split(';', 1)[0].trim().toLowerCase();
+      const scriptMime = (attrs.type ?? '')
+        .split(';', 1)[0]
+        .trim()
+        .toLowerCase();
       if (tag === 'script' && scriptMime === 'application/json') {
         jsonScripts.push({
           id: attrs.id ?? '',
@@ -759,7 +772,11 @@ function parseHtmlSafe(html: string): {
     };
     stack[stack.length - 1].children.push(node);
 
-    if (!selfClosing && !VOID_ELEMENTS.has(tag) && stack.length < MAX_DOM_DEPTH) {
+    if (
+      !selfClosing &&
+      !VOID_ELEMENTS.has(tag) &&
+      stack.length < MAX_DOM_DEPTH
+    ) {
       stack.push(node);
     }
   }
@@ -779,7 +796,10 @@ function hasClass(node: HtmlElementNode, className: string): boolean {
   return getClasses(node).has(className);
 }
 
-function hasAnyClass(node: HtmlElementNode, classNames: readonly string[]): boolean {
+function hasAnyClass(
+  node: HtmlElementNode,
+  classNames: readonly string[],
+): boolean {
   const classes = getClasses(node);
   return classNames.some((name) => classes.has(name));
 }
@@ -806,7 +826,11 @@ function findFirstElement(
   root: HtmlElementNode,
   predicate: (el: HtmlElementNode) => boolean,
 ): HtmlElementNode | null {
-  const stack: HtmlElementNode[] = [...root.children.filter((c): c is HtmlElementNode => c.kind === 'element').reverse()];
+  const stack: HtmlElementNode[] = [
+    ...root.children
+      .filter((c): c is HtmlElementNode => c.kind === 'element')
+      .reverse(),
+  ];
   while (stack.length > 0) {
     const current = stack.pop()!;
     if (predicate(current)) {
@@ -1130,7 +1154,10 @@ export function deriveLegacyUsername(
     combined = `stu_${combined || '001'}`;
   }
   if (combined.length > 30) {
-    const hash = createHash('sha256').update(combined).digest('hex').slice(0, 6);
+    const hash = createHash('sha256')
+      .update(combined)
+      .digest('hex')
+      .slice(0, 6);
     combined = `${combined.slice(0, 23).replace(/_+$/, '')}_${hash}`;
   }
   return combined;
@@ -1163,7 +1190,10 @@ function normalizeErrorCode(raw: string): string {
   return ERROR_CODE_ALIASES[key] ?? key;
 }
 
-function resolveCriterionKey(rubric: RubricDefinition, rawKeyOrLabel: string): string | null {
+function resolveCriterionKey(
+  rubric: RubricDefinition,
+  rawKeyOrLabel: string,
+): string | null {
   const normalized = removeDiacritics(rawKeyOrLabel)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
@@ -1248,7 +1278,9 @@ function parseScoreFraction(
   return { score: null, max: null };
 }
 
-function detectRubricCodeFromHints(hints: readonly string[]): RubricCode | null {
+function detectRubricCodeFromHints(
+  hints: readonly string[],
+): RubricCode | null {
   const joined = removeDiacritics(hints.join(' ')).toLowerCase();
   if (!joined.trim()) {
     return null;
@@ -1667,7 +1699,8 @@ function parseJsonBatchStudents(
       }
     }
 
-    const criteriaRaw = record.criteriaScores ?? record.criteria_scores ?? record.scores;
+    const criteriaRaw =
+      record.criteriaScores ?? record.criteria_scores ?? record.scores;
     const mappedCriteria: CriterionScore[] = [];
 
     if (Array.isArray(criteriaRaw)) {
@@ -1677,7 +1710,9 @@ function parseJsonBatchStudents(
         const keyCandidate =
           readStringField(cr.key) || readStringField(cr.label);
         const resolvedKey = resolveCriterionKey(rubric, keyCandidate);
-        const rubricCriterion = rubric.criteria.find((rc) => rc.key === resolvedKey);
+        const rubricCriterion = rubric.criteria.find(
+          (rc) => rc.key === resolvedKey,
+        );
         const scoreVal =
           typeof cr.score === 'number'
             ? cr.score
@@ -1687,7 +1722,7 @@ function parseJsonBatchStudents(
             ? cr.max
             : typeof cr.max === 'string'
               ? parseLocaleNumber(cr.max)
-              : rubricCriterion?.max ?? null;
+              : (rubricCriterion?.max ?? null);
 
         mappedCriteria.push({
           key: resolvedKey ?? sanitizeInlineField(keyCandidate),
@@ -1701,9 +1736,13 @@ function parseJsonBatchStudents(
         });
       }
     } else if (criteriaRaw && typeof criteriaRaw === 'object') {
-      for (const [k, v] of Object.entries(criteriaRaw as Record<string, unknown>)) {
+      for (const [k, v] of Object.entries(
+        criteriaRaw as Record<string, unknown>,
+      )) {
         const resolvedKey = resolveCriterionKey(rubric, k);
-        const rubricCriterion = rubric.criteria.find((rc) => rc.key === resolvedKey);
+        const rubricCriterion = rubric.criteria.find(
+          (rc) => rc.key === resolvedKey,
+        );
         const scoreVal =
           typeof v === 'number' ? v : parseLocaleNumber(readStringField(v));
         mappedCriteria.push({
@@ -1734,7 +1773,8 @@ function parseJsonBatchStudents(
     };
 
     const modelRewrite = sanitizePlainTextPreservingNewlines(
-      readStringField(record.modelRewrite) || readStringField(record.model_rewrite),
+      readStringField(record.modelRewrite) ||
+        readStringField(record.model_rewrite),
     );
     const overallFeedback = sanitizePlainTextPreservingNewlines(
       readStringField(record.overallFeedback) ||
@@ -1777,7 +1817,10 @@ function extractHtmlStudentContent(card: HtmlElementNode): {
       hasClass(el, 'sentence-stage'),
   );
   const stageNodes = allStageNodes.filter(
-    (node) => !allStageNodes.some((other) => other !== node && containsNode(other, node)),
+    (node) =>
+      !allStageNodes.some(
+        (other) => other !== node && containsNode(other, node),
+      ),
   );
 
   for (const stageNode of stageNodes) {
@@ -1788,7 +1831,8 @@ function extractHtmlStudentContent(card: HtmlElementNode): {
         '',
     );
     if (stageKey && !FORBIDDEN_RECORD_KEYS.has(stageKey)) {
-      const stageText = extractTextAndAnnotationsFromNode(stageNode).text.trim();
+      const stageText =
+        extractTextAndAnnotationsFromNode(stageNode).text.trim();
       if (stageText) {
         sections[stageKey] = stageText;
       }
@@ -1873,7 +1917,9 @@ function extractHtmlCriteriaScores(
       );
 
     const resolvedKey = resolveCriterionKey(rubric, rawKey);
-    const rubricCriterion = rubric.criteria.find((rc) => rc.key === resolvedKey);
+    const rubricCriterion = rubric.criteria.find(
+      (rc) => rc.key === resolvedKey,
+    );
 
     let score: number | null = null;
     let max: number | null = null;
@@ -1891,7 +1937,10 @@ function extractHtmlCriteriaScores(
       );
       const parsed = scoreText
         ? parseScoreFraction(scoreText, false)
-        : parseScoreFraction(extractTextAndAnnotationsFromNode(node).text, true);
+        : parseScoreFraction(
+            extractTextAndAnnotationsFromNode(node).text,
+            true,
+          );
       score = parsed.score;
       if (max === null && parsed.max !== null) {
         max = parsed.max;
@@ -1950,7 +1999,8 @@ function parseHtmlCardStudents(
 
   // Filter out nested containers if an outer element matched and inner elements also matched
   const topLevelCards = cards.filter(
-    (card) => !cards.some((other) => other !== card && containsNode(other, card)),
+    (card) =>
+      !cards.some((other) => other !== card && containsNode(other, card)),
   );
 
   const entries: ParsedLegacyStudentEntry[] = [];
@@ -2109,7 +2159,10 @@ function parseHtmlCardStudents(
   return entries;
 }
 
-function containsNode(ancestor: HtmlElementNode, target: HtmlElementNode): boolean {
+function containsNode(
+  ancestor: HtmlElementNode,
+  target: HtmlElementNode,
+): boolean {
   for (const child of ancestor.children) {
     if (child.kind !== 'element') continue;
     if (child === target || containsNode(child, target)) {
@@ -2192,7 +2245,8 @@ export function parseLegacyResultHtml(
       errors.push({
         code: 'INVALID_EMBEDDED_JSON',
         path: 'script.application/json',
-        message: 'Embedded <script type="application/json"> payload is not valid JSON.',
+        message:
+          'Embedded <script type="application/json"> payload is not valid JSON.',
       });
       return { ok: false, errors };
     }
@@ -2260,7 +2314,9 @@ export function parseLegacyResultHtml(
     detectClassCodeFromHints([title, fileStem, legacyRef]) ||
     '';
 
-  const classCode = rawClassCode ? normalizeLegacyClassCode(sanitizeInlineField(rawClassCode)) : '';
+  const classCode = rawClassCode
+    ? normalizeLegacyClassCode(sanitizeInlineField(rawClassCode))
+    : '';
   if (!classCode || !CLASS_CODE_REGEX.test(classCode)) {
     errors.push({
       code: 'INVALID_CLASS_CODE',
@@ -2332,7 +2388,12 @@ export function parseLegacyResultHtml(
     });
   }
 
-  if (errors.length > 0 || !rubric || !rubricCode || !isValidCourseSlug(normalizedCourseSlug)) {
+  if (
+    errors.length > 0 ||
+    !rubric ||
+    !rubricCode ||
+    !isValidCourseSlug(normalizedCourseSlug)
+  ) {
     return { ok: false, errors };
   }
 
@@ -2370,7 +2431,10 @@ export function parseLegacyResultHtml(
     sanitizeInlineField(meta['class-name'] ?? '') ||
     defaultClassNameForCode(classCode);
 
-  const timeEl = findFirstElement(root, (el) => el.tag === 'time' && Boolean(el.attrs.datetime));
+  const timeEl = findFirstElement(
+    root,
+    (el) => el.tag === 'time' && Boolean(el.attrs.datetime),
+  );
   const rawBatchDate =
     options.batchDate ||
     (typeof jsonPayload?.batchDate === 'string'

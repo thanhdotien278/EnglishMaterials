@@ -10,8 +10,15 @@ import { TeacherGradingClient } from '@/components/teacher/teacher-grading-clien
 import { TeacherGradingWorkspaceClient } from '@/components/teacher/teacher-grading-workspace-client';
 import type { AppSession } from '@/lib/auth';
 import type { ClassItem } from '@/lib/classes/queries';
-import type { GradingQueueItem, TeacherAssignmentItem, TeacherRubricOption } from '@/lib/grading/queue';
-import { getCanonicalRubricByCode, STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
+import type {
+  GradingQueueItem,
+  TeacherAssignmentItem,
+  TeacherRubricOption,
+} from '@/lib/grading/queue';
+import {
+  getCanonicalRubricByCode,
+  STANDARD_ERROR_CODES,
+} from '@/lib/grading/rubrics-catalog';
 import type { TeacherSubmissionDetail } from '@/lib/grading/workspace';
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
@@ -68,7 +75,10 @@ vi.mock('@/lib/grading/workspace-service', async () => {
 
 const PARAGRAPH_RUBRIC = getCanonicalRubricByCode('paragraph')!;
 
-function makeSession(role: 'student' | 'teacher' | 'admin', id = `${role}-1`): AppSession {
+function makeSession(
+  role: 'student' | 'teacher' | 'admin',
+  id = `${role}-1`,
+): AppSession {
   return {
     user: {
       id,
@@ -285,7 +295,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
 
     // Cross-segment selection ending inside <sup data-ignore-offset="true"> resolves exact UTF-16 offset
     const highlightWrapper = screen.getByTestId('annotator-highlight-ann-1');
-    const supBadge = highlightWrapper.querySelector('[data-ignore-offset="true"]')!;
+    const supBadge = highlightWrapper.querySelector(
+      '[data-ignore-offset="true"]',
+    )!;
     const crossRange = document.createRange();
     crossRange.setStart(firstSpan.firstChild!, 9); // "learning help"
     crossRange.setEnd(supBadge.firstChild!, 1);
@@ -318,7 +330,8 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
               comment: '',
             })),
             inlineAnnotations: [],
-            modelRewrite: 'Continuous learning helps students grow steadily every day.',
+            modelRewrite:
+              'Continuous learning helps students grow steadily every day.',
             overallFeedback: 'Clear improvement over Attempt 1.',
             isReleased: false,
             releasedAt: null,
@@ -344,7 +357,8 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
               comment: '',
             })),
             inlineAnnotations: [],
-            modelRewrite: 'Continuous learning helps students grow steadily every day.',
+            modelRewrite:
+              'Continuous learning helps students grow steadily every day.',
             overallFeedback: 'Clear improvement over Attempt 1.',
             isReleased: true,
             releasedAt: '2026-12-02T09:00:00.000Z',
@@ -393,7 +407,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     expect(screen.getByTestId('grading-split-left')).toBeInTheDocument();
     expect(screen.getByTestId('grading-split-right')).toBeInTheDocument();
     expect(screen.getByTestId('ai-prefill-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent('4 / 10');
+    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+      '4 / 10',
+    );
     expect(screen.getByTestId('telemetry-warning-card')).toBeInTheDocument();
     expect(screen.getByTestId('telemetry-tab-switches')).toHaveTextContent('4');
     expect(screen.getByTestId('telemetry-paste-events')).toHaveTextContent('2');
@@ -410,10 +426,16 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
         target: { value: c.key === firstCriterionKey ? '2' : '0' },
       });
     }
-    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent('2 / 10');
+    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+      '2 / 10',
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: /khôi phục gợi ý ai/i }));
-    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent('4 / 10');
+    fireEvent.click(
+      screen.getByRole('button', { name: /khôi phục gợi ý ai/i }),
+    );
+    expect(screen.getByTestId('workspace-live-total')).toHaveTextContent(
+      '4 / 10',
+    );
 
     for (const c of PARAGRAPH_RUBRIC.criteria) {
       fireEvent.change(screen.getByTestId(`criterion-score-input-${c.key}`), {
@@ -462,7 +484,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
 
     // Language toggle switches labels cleanly to English
     fireEvent.click(screen.getByRole('button', { name: /chuyển ngôn ngữ/i }));
-    expect(screen.getByTestId('save-draft-button')).toHaveTextContent('Save Draft');
+    expect(screen.getByTestId('save-draft-button')).toHaveTextContent(
+      'Save Draft',
+    );
     expect(screen.getByTestId('release-grade-button')).toHaveTextContent(
       'Update Released Grade',
     );
@@ -488,15 +512,21 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     expect(screen.getByText(/không có quyền/i)).toBeInTheDocument();
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
-    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({ status: 'forbidden' });
+    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({
+      status: 'forbidden',
+    });
     const unassignedPage = await TeacherGradingDetailPage({
       params: Promise.resolve({ submissionId: 'sub-2' }),
     });
     render(<AppProviders>{unassignedPage}</AppProviders>);
-    expect(screen.getAllByText(/không có quyền/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText(/không có quyền/i).length,
+    ).toBeGreaterThanOrEqual(1);
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
-    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({ status: 'not_found' });
+    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({
+      status: 'not_found',
+    });
     const notFoundPage = await TeacherGradingDetailPage({
       params: Promise.resolve({ submissionId: 'sub-missing' }),
     });
@@ -504,7 +534,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     expect(screen.getByTestId('teacher-grading-not-found')).toBeInTheDocument();
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
-    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({ status: 'db_error' });
+    mockGetTeacherSubmissionDetail.mockResolvedValueOnce({
+      status: 'db_error',
+    });
     const dbErrPage = await TeacherGradingDetailPage({
       params: Promise.resolve({ submissionId: 'sub-2' }),
     });
@@ -563,7 +595,12 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       },
     ];
     const rubrics: TeacherRubricOption[] = [
-      { id: 'rubric-p', code: 'paragraph', title: 'Paragraph Rubric', maxScore: 10 },
+      {
+        id: 'rubric-p',
+        code: 'paragraph',
+        title: 'Paragraph Rubric',
+        maxScore: 10,
+      },
     ];
     const assignments: TeacherAssignmentItem[] = [
       {
@@ -753,7 +790,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     expect(screen.getByTestId('workspace-overall-feedback')).toHaveValue(
       'AI overall feedback summary.',
     );
-    expect(screen.getByTestId('annotation-list-item-ann-1')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('annotation-list-item-ann-1'),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('annotator-highlight-ann-1')).toHaveTextContent(
       'help',
     );

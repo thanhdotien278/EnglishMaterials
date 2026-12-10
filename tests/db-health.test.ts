@@ -49,7 +49,8 @@ describe('database health check and /api/health', () => {
   });
 
   it('constructs Pool with trimmed DATABASE_URL, timeouts, error listener, and returns 200 with Cache-Control: no-store', async () => {
-    process.env.DATABASE_URL = '  postgresql://postgres:secret@127.0.0.1:5433/db  ';
+    process.env.DATABASE_URL =
+      '  postgresql://postgres:secret@127.0.0.1:5433/db  ';
     queryMock.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
 
     const { checkDatabaseConnection, getDb } = await import('@/db');
@@ -80,7 +81,8 @@ describe('database health check and /api/health', () => {
 
   it('caches singleton pool in production and ends previous pool when DATABASE_URL changes', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    process.env.DATABASE_URL = 'postgresql://postgres:secret@127.0.0.1:5433/db1';
+    process.env.DATABASE_URL =
+      'postgresql://postgres:secret@127.0.0.1:5433/db1';
 
     const { getPool } = await import('@/db');
     const first = getPool();
@@ -88,7 +90,8 @@ describe('database health check and /api/health', () => {
     expect(first).toBe(second);
     expect(poolConstructorMock).toHaveBeenCalledTimes(1);
 
-    process.env.DATABASE_URL = 'postgresql://postgres:secret@127.0.0.1:5433/db2';
+    process.env.DATABASE_URL =
+      'postgresql://postgres:secret@127.0.0.1:5433/db2';
     const third = getPool();
     expect(third).not.toBe(first);
     expect(endMock).toHaveBeenCalledTimes(1);
@@ -119,10 +122,13 @@ describe('database health check and /api/health', () => {
   });
 
   it('returns 503 with Cache-Control: no-store without leaking connection string or stack trace on DB failure', async () => {
-    const secretUrl = 'postgresql://postgres:super-secret-pass@127.0.0.1:5433/db';
+    const secretUrl =
+      'postgresql://postgres:super-secret-pass@127.0.0.1:5433/db';
     process.env.DATABASE_URL = secretUrl;
     queryMock.mockRejectedValueOnce(
-      new Error(`ECONNREFUSED for ${secretUrl}\n    at Pool.query (pg/lib/pool.js:123)`),
+      new Error(
+        `ECONNREFUSED for ${secretUrl}\n    at Pool.query (pg/lib/pool.js:123)`,
+      ),
     );
 
     const { GET } = await import('@/app/api/health/route');

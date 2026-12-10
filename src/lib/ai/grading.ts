@@ -83,9 +83,7 @@ function stripMarkdownJsonFence(rawText: string): string {
   if (trimmed.startsWith('{')) {
     return trimmed;
   }
-  const anchoredFenceMatch = trimmed.match(
-    /^```(?:json)?\s*([\s\S]*)\s*```$/i,
-  );
+  const anchoredFenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*)\s*```$/i);
   if (anchoredFenceMatch) {
     return anchoredFenceMatch[1].trim();
   }
@@ -119,10 +117,7 @@ function hasLoneSurrogateText(value: string): boolean {
   return false;
 }
 
-function realignAnnotationList(
-  list: unknown,
-  essayText: string,
-): unknown {
+function realignAnnotationList(list: unknown, essayText: string): unknown {
   if (!Array.isArray(list)) {
     return list;
   }
@@ -267,7 +262,9 @@ function normalizeInlineAnnotationErrorCodes(
     normalized.inlineAnnotations = normalizeList(normalized.inlineAnnotations);
   }
   if (Object.hasOwn(normalized, 'inline_annotations')) {
-    normalized.inline_annotations = normalizeList(normalized.inline_annotations);
+    normalized.inline_annotations = normalizeList(
+      normalized.inline_annotations,
+    );
   }
   return normalized;
 }
@@ -340,7 +337,8 @@ export function parseAiGradeOutput(
       code: 'AI_INVALID_OUTPUT',
       issues: zodParsed.error.issues.map((issue) => ({
         code: 'SCHEMA_INVALID',
-        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'grade',
+        path:
+          issue.path.length > 0 ? issue.path.map(String).join('.') : 'grade',
         message: issue.message,
       })),
     };
@@ -436,7 +434,9 @@ export function buildAiGradingMessages(input: BuildAiGradingMessagesInput): {
     );
   }
   if (input.essayTitle) {
-    lines.push(`Student Essay Title (do NOT index offsets on this title): ${input.essayTitle}`);
+    lines.push(
+      `Student Essay Title (do NOT index offsets on this title): ${input.essayTitle}`,
+    );
   }
 
   const trimmedEssay = input.essayText.trim();
@@ -571,7 +571,9 @@ export function evaluateDailyQuota(
     remaining,
     retryAfterSec: allowed ? 0 : window.retryAfterSec,
     dateKey: window.dateKey,
-    ...(allowed ? {} : { messages: getAiQuotaExceededMessages(normalizedQuota) }),
+    ...(allowed
+      ? {}
+      : { messages: getAiQuotaExceededMessages(normalizedQuota) }),
   };
 }
 
