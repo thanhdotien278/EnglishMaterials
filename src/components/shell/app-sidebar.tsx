@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Home,
   PenTool,
+  Settings,
   Shield,
   User,
   Users,
@@ -38,6 +39,7 @@ const ICONS: Record<NavIconName, LucideIcon> = {
   checkSquare: CheckSquare,
   barChart: BarChart3,
   shield: Shield,
+  settings: Settings,
   user: User,
 };
 

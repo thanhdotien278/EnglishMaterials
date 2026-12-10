@@ -182,8 +182,44 @@ describe('Auth and Profile UI flows', () => {
     );
   });
 
+  it('uses window.location.assign for /courses/open/<id> callbackUrl in LoginForm', async () => {
+    window.localStorage.clear();
+    const assignMock = vi.fn();
+    vi.stubGlobal('location', {
+      ...window.location,
+      assign: assignMock,
+    });
+    mockPush.mockClear();
+    mockSignInUsername.mockResolvedValueOnce({
+      data: { user: { id: '1', mustChangePassword: false } },
+      error: null,
+    });
+
+    render(
+      <AppProviders>
+        <LoginForm callbackUrl="/courses/open/les-1" googleEnabled={false} />
+      </AppProviders>,
+    );
+    fireEvent.change(screen.getByLabelText('Email hoặc Tên đăng nhập'), {
+      target: { value: 'student1' },
+    });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), {
+      target: { value: 'Password123' },
+    });
+    fireEvent.click(screen.getByTestId('login-submit-button'));
+
+    await waitFor(() => {
+      expect(assignMock).toHaveBeenCalledWith('/courses/open/les-1');
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('validates RegisterForm fields, handles blank username & server errors, and supports Google button', async () => {
-    mockSignUpEmail.mockResolvedValueOnce({ data: { user: { id: '2' } }, error: null });
+    mockSignUpEmail.mockResolvedValueOnce({
+      data: { user: { id: '2' } },
+      error: null,
+    });
 
     const { unmount } = render(
       <AppProviders>
@@ -323,16 +359,16 @@ describe('Auth and Profile UI flows', () => {
         ),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: false, code: 'INVALID_PASSWORD' }),
-          { status: 400, headers: { 'Content-Type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ ok: false, code: 'INVALID_PASSWORD' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       )
       .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ ok: true, mustChangePassword: false }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ ok: true, mustChangePassword: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
       );
 
     const { unmount } = render(
@@ -341,7 +377,9 @@ describe('Auth and Profile UI flows', () => {
       </AppProviders>,
     );
 
-    expect(screen.getByTestId('must-change-password-banner')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('must-change-password-banner'),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Họ và tên'), {
       target: { value: 'Tran Hoang Updated' },
@@ -384,7 +422,9 @@ describe('Auth and Profile UI flows', () => {
         'Current password is incorrect.',
       );
     });
-    expect(screen.getByTestId('must-change-password-banner')).toBeInTheDocument();
+    expect(
+      screen.getByTestId('must-change-password-banner'),
+    ).toBeInTheDocument();
 
     // Correct current password clears banner
     fireEvent.change(screen.getByLabelText('Current password'), {
@@ -425,7 +465,9 @@ describe('Auth and Profile UI flows', () => {
       </AppProviders>,
     );
     expect(screen.getByTestId('oauth-only-notice')).toBeInTheDocument();
-    expect(screen.queryByTestId('password-save-button')).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId('password-save-button'),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId('must-change-password-banner'),
     ).not.toBeInTheDocument();

@@ -9,6 +9,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
+    env: {
+      NEXT_PUBLIC_LEGACY_BASE_URL: '',
+    },
   },
   resolve: {
     alias: {

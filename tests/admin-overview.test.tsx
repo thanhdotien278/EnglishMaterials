@@ -66,9 +66,8 @@ describe('AdminOverviewPage (/admin)', () => {
   });
 
   it('redirects unauthenticated guests to /login?callbackUrl=%2Fadmin', async () => {
-    const { default: AdminOverviewPage } = await import(
-      '@/app/(portal)/admin/page'
-    );
+    const { default: AdminOverviewPage } =
+      await import('@/app/(portal)/admin/page');
     mockGetServerSession.mockResolvedValueOnce(null);
 
     await expect(AdminOverviewPage()).rejects.toThrow(
@@ -77,9 +76,8 @@ describe('AdminOverviewPage (/admin)', () => {
   });
 
   it('renders 403 ForbiddenView for student and teacher users', async () => {
-    const { default: AdminOverviewPage } = await import(
-      '@/app/(portal)/admin/page'
-    );
+    const { default: AdminOverviewPage } =
+      await import('@/app/(portal)/admin/page');
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
     const studentView = await AdminOverviewPage();
@@ -98,15 +96,22 @@ describe('AdminOverviewPage (/admin)', () => {
   });
 
   it('renders bilingual navigation cards for admin users', async () => {
-    const { default: AdminOverviewPage } = await import(
-      '@/app/(portal)/admin/page'
-    );
+    const { default: AdminOverviewPage } =
+      await import('@/app/(portal)/admin/page');
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
     const viView = await AdminOverviewPage();
     const { unmount } = render(<AppProviders>{viView}</AppProviders>);
 
     expect(screen.getByTestId('admin-overview')).toBeInTheDocument();
+    expect(screen.getByTestId('admin-card-lessons')).toHaveAttribute(
+      'href',
+      '/admin/lessons',
+    );
+    expect(screen.getByTestId('admin-card-settings')).toHaveAttribute(
+      'href',
+      '/admin/settings',
+    );
     expect(screen.getByTestId('admin-card-classes')).toHaveAttribute(
       'href',
       '/teacher/classes',
@@ -132,6 +137,7 @@ describe('AdminOverviewPage (/admin)', () => {
       screen.getByRole('heading', { name: 'Quản trị hệ thống' }),
     ).toBeInTheDocument();
     expect(screen.getByText('Quản lý lớp học')).toBeInTheDocument();
+    expect(screen.getByText('Cài đặt hệ thống')).toBeInTheDocument();
     expect(screen.getByText('Hàng đợi chấm bài')).toBeInTheDocument();
     expect(screen.getByText('Báo cáo & Lỗi phổ biến')).toBeInTheDocument();
     expect(screen.getByText('Kho khóa học (Course Hub)')).toBeInTheDocument();
@@ -149,6 +155,7 @@ describe('AdminOverviewPage (/admin)', () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByText('Class Management')).toBeInTheDocument();
+    expect(screen.getByText('System Settings')).toBeInTheDocument();
     expect(screen.getByText('Grading Queue')).toBeInTheDocument();
     expect(
       screen.getByText('Class Reports & Common Mistakes'),

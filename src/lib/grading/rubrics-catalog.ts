@@ -4,11 +4,13 @@ import type {
   RubricErrorCode,
 } from '@/lib/grading/rubric';
 
-export type RubricCode = 'sentence' | 'paragraph' | 'vstep_task1' | 'essay';
+export type RubricCode =
+  'sentence' | 'paragraph' | 'paragraph_analytic_5' | 'vstep_task1' | 'essay';
 
 export const RUBRIC_CODES: readonly RubricCode[] = [
   'sentence',
   'paragraph',
+  'paragraph_analytic_5',
   'vstep_task1',
   'essay',
 ];
@@ -94,6 +96,124 @@ export const STANDARD_ERROR_CODES: readonly RubricErrorCode[] = [
   },
 ];
 
+export const PARAGRAPH_ANALYTIC_ERROR_CODES: readonly RubricErrorCode[] = [
+  ...STANDARD_ERROR_CODES,
+  {
+    code: 'TS',
+    label: 'Topic Sentence',
+    labelVi: 'Câu chủ đề (TS)',
+    description:
+      'Missing topic sentence, overly broad statement, or lack of controlling idea.',
+    descriptionVi:
+      'Thiếu câu chủ đề, câu quá rộng, chỉ nêu sự kiện hoặc thiếu ý kiểm soát.',
+    color: 'emerald',
+  },
+  {
+    code: 'UN',
+    label: 'Unity (Off-point Sentence)',
+    labelVi: 'Lạc ý kiểm soát (UN)',
+    description:
+      'Sentence relates to the general topic but does not support the controlling idea.',
+    descriptionVi:
+      'Câu có liên quan chủ đề nhưng không phục vụ ý kiểm soát của đoạn văn.',
+    color: 'sky',
+  },
+  {
+    code: 'DEV',
+    label: 'Idea Development',
+    labelVi: 'Thiếu phát triển ý (DEV)',
+    description:
+      'Point is merely listed without sufficient explanation, reason, or specific example.',
+    descriptionVi:
+      'Ý nêu ra còn sơ sài, thiếu giải thích, lý do hoặc ví dụ cụ thể (PEEL).',
+    color: 'sky',
+  },
+  {
+    code: 'CONC',
+    label: 'Concluding Sentence',
+    labelVi: 'Câu kết đoạn (CONC)',
+    description:
+      'Missing concluding sentence, weak closure, or introduces a brand-new point.',
+    descriptionVi:
+      'Thiếu câu kết đoạn, kết thúc đột ngột hoặc đưa thêm ý mới vào cuối đoạn.',
+    color: 'emerald',
+  },
+  {
+    code: 'REF',
+    label: 'Unclear Reference',
+    labelVi: 'Quy chiếu mơ hồ (REF)',
+    description:
+      'Pronoun or demonstrative (it, this, they) lacks a clear antecedent.',
+    descriptionVi:
+      'Đại từ hoặc từ chỉ định (it, this, they) không rõ thay thế cho đối tượng nào.',
+    color: 'violet',
+  },
+  {
+    code: 'FRAG',
+    label: 'Sentence Fragment',
+    labelVi: 'Câu cụt (FRAG)',
+    description:
+      'Incomplete sentence or dependent clause punctuated as an independent sentence.',
+    descriptionVi:
+      'Câu thiếu chủ/vị ngữ chính hoặc mệnh đề phụ đứng tách riêng như một câu.',
+    color: 'red',
+  },
+  {
+    code: 'RO',
+    label: 'Run-on Sentence',
+    labelVi: 'Câu dính (RO)',
+    description:
+      'Two independent clauses joined without punctuation or a coordinating conjunction.',
+    descriptionVi:
+      'Hai mệnh đề độc lập viết liền nhau không có dấu câu hay từ nối hợp lệ.',
+    color: 'red',
+  },
+  {
+    code: 'CS',
+    label: 'Comma Splice',
+    labelVi: 'Lỗi phẩy nối câu (CS)',
+    description:
+      'Two independent clauses joined only by a comma (including ", however,").',
+    descriptionVi:
+      'Hai mệnh đề độc lập chỉ nối bằng dấu phẩy (kể cả ", however,").',
+    color: 'orange',
+  },
+  {
+    code: 'SVA',
+    label: 'Subject-Verb Agreement',
+    labelVi: 'Hòa hợp chủ–vị (SVA)',
+    description:
+      'Verb form does not agree with the grammatical number of the subject.',
+    descriptionVi: 'Động từ chia chưa khớp số ít/nhiều với chủ ngữ.',
+    color: 'red',
+  },
+  {
+    code: 'VT',
+    label: 'Verb Tense',
+    labelVi: 'Lỗi thì động từ (VT)',
+    description: 'Inappropriate or inconsistent verb tense for the context.',
+    descriptionVi: 'Dùng sai thì động từ hoặc chuyển thì thiếu nhất quán.',
+    color: 'red',
+  },
+  {
+    code: 'WF',
+    label: 'Word Form',
+    labelVi: 'Sai từ loại (WF)',
+    description: 'Wrong grammatical word class (noun/verb/adjective/adverb).',
+    descriptionVi: 'Dùng sai từ loại (danh từ, động từ, tính từ, trạng từ).',
+    color: 'amber',
+  },
+  {
+    code: 'WW',
+    label: 'Wrong Word / Collocation',
+    labelVi: 'Dùng sai từ / Collocation (WW)',
+    description: 'Inaccurate lexical choice or unnatural collocation.',
+    descriptionVi:
+      'Chọn từ chưa đúng nghĩa ngữ cảnh hoặc kết hợp từ chưa tự nhiên.',
+    color: 'amber',
+  },
+];
+
 function buildAiSystemPrompt(
   introLines: readonly string[],
   criteria: readonly RubricCriterion[],
@@ -103,7 +223,10 @@ function buildAiSystemPrompt(
     .map((c) => `- "${c.key}" (${c.label}, max: ${c.max})`)
     .join('\n');
   const criteriaExample = criteria
-    .map((c) => `{"key":"${c.key}","label":"${c.label}","score":0,"max":${c.max},"comment":"..."}`)
+    .map(
+      (c) =>
+        `{"key":"${c.key}","label":"${c.label}","score":0,"max":${c.max},"comment":"..."}`,
+    )
     .join(',');
   const errorCodeList = errorCodes.map((ec) => ec.code).join(', ');
 
@@ -121,7 +244,10 @@ function buildAiSystemPrompt(
   ].join('\n\n');
 }
 
-const RAW_CANONICAL_RUBRICS: readonly (Omit<RubricDefinition, 'aiSystemPrompt'> & {
+const RAW_CANONICAL_RUBRICS: readonly (Omit<
+  RubricDefinition,
+  'aiSystemPrompt'
+> & {
   promptIntro: readonly string[];
 })[] = [
   {
@@ -228,6 +354,70 @@ const RAW_CANONICAL_RUBRICS: readonly (Omit<RubricDefinition, 'aiSystemPrompt'> 
     promptIntro: [
       'You are an academic English writing instructor evaluating an Academic Paragraph submission on a 10-point rubric (4 criteria x 2.5 points).',
       'Check topic sentence clarity, paragraph unity, idea development, cohesive devices, academic vocabulary, and grammatical control.',
+    ],
+  },
+  {
+    id: 'rubric-paragraph-analytic-5',
+    code: 'paragraph_analytic_5',
+    title: 'Rubric Đoạn văn 5 tiêu chí (0–25 · B1–B2)',
+    maxScore: 25,
+    criteria: [
+      {
+        key: 'task_fulfilment',
+        label: 'Task Fulfilment & Relevance',
+        labelVi: 'Hoàn thành nhiệm vụ & Liên quan đề',
+        max: 5,
+        description:
+          'Addresses all prompt requirements with relevant focus and appropriate register (5 = fully addresses; 0 = blank/off-topic).',
+        descriptionVi:
+          'Trả lời đúng, đủ yêu cầu đề bài, giữ trọng tâm xuyên suốt và văn phong phù hợp (thang 0–5).',
+      },
+      {
+        key: 'paragraph_structure',
+        label: 'Paragraph Structure & Development',
+        labelVi: 'Cấu trúc đoạn & Phát triển ý',
+        max: 5,
+        description:
+          'Clear topic sentence/controlling idea, PEEL supporting development with explanations/examples, unity, and effective closure.',
+        descriptionVi:
+          'Có câu chủ đề rõ ràng, 2–3 ý hỗ trợ theo mô hình PEEL (giải thích + ví dụ), đảm bảo thống nhất (unity) và câu kết.',
+      },
+      {
+        key: 'organisation_cohesion',
+        label: 'Organisation, Coherence & Cohesion',
+        labelVi: 'Tổ chức, Mạch lạc & Liên kết',
+        max: 5,
+        description:
+          'Logical progression from sentence to sentence, varied non-mechanical cohesive devices, and clear pronoun referencing.',
+        descriptionVi:
+          'Sắp xếp ý logic, chuyển ý tự nhiên, dùng từ nối đa dạng đúng chức năng và quy chiếu đại từ rõ ràng.',
+      },
+      {
+        key: 'lexical_resource',
+        label: 'Lexical Resource',
+        labelVi: 'Vốn từ & Diễn đạt',
+        max: 5,
+        description:
+          'Sufficient/wide vocabulary range, accurate word choice and collocations, minimal repetition, and controlled spelling/word formation.',
+        descriptionVi:
+          'Vốn từ phù hợp trình độ B1–B2, dùng từ và collocation chính xác, tránh lặp từ và kiểm soát tốt chính tả/từ loại.',
+      },
+      {
+        key: 'grammatical_accuracy',
+        label: 'Grammatical Range & Accuracy',
+        labelVi: 'Độ đa dạng & Chính xác ngữ pháp',
+        max: 5,
+        description:
+          'Mix of simple, compound, and complex sentences with error-free control; errors weighed by communicative impact alongside punctuation/capitalisation.',
+        descriptionVi:
+          'Kết hợp câu đơn và câu phức hiệu quả; cân nhắc mức ảnh hưởng của lỗi ngữ pháp, dấu câu và viết hoa.',
+      },
+    ],
+    errorCodes: [...PARAGRAPH_ANALYTIC_ERROR_CODES],
+    promptIntro: [
+      'You are an academic English writing instructor evaluating a Vietnamese B1–B2 learner paragraph on the 5-criterion analytic paragraph rubric (5 criteria × 0–5, total 25 points, scaled to 10 by × 0.4; reference: levienlanhuongk84.github.io/rubric-cham-chua-writing-paragraph/).',
+      'Apply strict gatekeeping rules before scoring: (1) Blank/non-English/memorized text = 0 across all criteria; (2) <= 20 words = max 1/5 per criterion; (3) Completely off-topic = task_fulfilment 1–2/5 and cap all other criteria <= task_fulfilment, starting overall_feedback with "OFF-TOPIC:"; (4) Under minimum word count (default 120 words unless specified in prompt) = cap ONLY task_fulfilment (short <=10%: max 3, 11–30%: max 2.5, 31–50%: max 2, >50%: max 1.5), while scoring other criteria independently; (5) Do NOT penalize for exceeding target word count unless repetitive/off-topic.',
+      'Scoring rules: Evaluate each criterion independently from level 5 downward and award the highest band fully met. Cite verbatim text evidence in criterion comments (write criterion comments and overall_feedback concisely in Vietnamese using Strengths -> Main Issues -> Next Steps, explicitly noting "Giảng viên cần duyệt trước khi công bố"). Highlight specific errors via inline_annotations with exact verbatim quotes and the most specific errorCode from the rubric.',
     ],
   },
   {

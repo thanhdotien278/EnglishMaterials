@@ -84,6 +84,10 @@ describe('role-aware navigation and breadcrumbs', () => {
       'admin',
       'account',
     ]);
+    const adminGroup = adminGroups.find((g) => g.id === 'admin');
+    expect(adminGroup?.items.map((item) => item.href)).toContain(
+      '/admin/settings',
+    );
   });
 
   it('falls back unknown roles to guest', () => {
@@ -105,6 +109,7 @@ describe('role-aware navigation and breadcrumbs', () => {
     );
     expect(getBreadcrumbKey('/teacher/grading/123')).toBe('nav.teacherGrading');
     expect(getBreadcrumbKey('/admin/accounts')).toBe('nav.adminAccounts');
+    expect(getBreadcrumbKey('/admin/settings')).toBe('nav.adminSettings');
     expect(getBreadcrumbKey('/courses-faq')).toBe('nav.home');
     expect(getBreadcrumbKey('/admin-settings')).toBe('nav.home');
     expect(getBreadcrumbKey('/unknown-path')).toBe('nav.home');

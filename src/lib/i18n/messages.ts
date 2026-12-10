@@ -25,6 +25,7 @@ const vi = {
   'nav.adminOverview': 'Quản trị hệ thống',
   'nav.adminAccounts': 'Quản lý tài khoản',
   'nav.adminLessons': 'Quản lý bài giảng',
+  'nav.adminSettings': 'Cài đặt hệ thống',
   'nav.profile': 'Hồ sơ cá nhân',
 
   'shell.skipToContent': 'Chuyển tới nội dung chính',
@@ -42,6 +43,12 @@ const vi = {
   'shell.themeToLight': 'Chuyển sang giao diện sáng',
   'shell.themeLight': 'Sáng',
   'shell.themeDark': 'Tối',
+  'shell.maintenance.badge': 'Đang bảo trì',
+  'shell.maintenance.adminNotice':
+    'Chế độ bảo trì đang bật cho học viên và giảng viên.',
+  'shell.maintenance.manageLink': 'Quản lý trong Cài đặt',
+  'shell.maintenance.supportPrefix': 'Hỗ trợ:',
+  'shell.announcement.badge': 'Thông báo hệ thống',
 
   'auth.backHome': 'Về trang chủ',
   'auth.loginTitle': 'Đăng nhập tài khoản',
@@ -564,6 +571,7 @@ const vi = {
   'results.resultsCountUnit': 'bài nộp',
   'results.module.sentence': 'Nâng cấp câu (Sentence Upgrade)',
   'results.module.paragraph': 'Đoạn văn (Paragraph)',
+  'results.module.paragraph_analytic_5': 'Đoạn văn · Rubric 5 tiêu chí (0–25)',
   'results.module.vstep_task1': 'VSTEP Writing Task 1',
   'results.module.essay': 'Bài luận (Essay)',
   'results.module.life_pre_hp': 'Đoạn văn Life Pre-Int (HP1–HP4)',
@@ -893,6 +901,11 @@ const vi = {
     'Điểm tiêu chí hoặc chú thích lỗi không hợp lệ. Vui lòng kiểm tra lại.',
   'grading.workspace.aiPregrade': 'Tiền chấm AI',
   'grading.workspace.aiPregrading': 'Đang tiền chấm AI...',
+  'grading.workspace.aiActiveModelLabel': 'Model AI đang dùng',
+  'grading.workspace.aiPickerProviderLabel': 'Nhà cung cấp AI',
+  'grading.workspace.aiPickerModelLabel': 'Model chấm thử (Admin)',
+  'grading.workspace.aiRunMetaLabel': 'Chấm bởi',
+  'grading.workspace.scaledTenLabel': 'Quy đổi thang 10',
   'grading.workspace.toastAiPregraded':
     'Đã tiền chấm AI xong — vui lòng rà soát điểm, lỗi inline và nhận xét.',
   'grading.workspace.aiPregradeError':
@@ -1439,6 +1452,118 @@ const vi = {
     'Cơ sở dữ liệu hiện không khả dụng.',
   'admin.lessons.error.generic': 'Không thể xử lý yêu cầu. Vui lòng thử lại.',
 
+  'admin.settings.badge': 'Cấu hình vận hành',
+  'admin.settings.title': 'Cài đặt hệ thống',
+  'admin.settings.subtitle':
+    'Chỉnh sửa thông tin hiển thị, thông báo bảo trì và chính sách vận hành trực tiếp trong cơ sở dữ liệu mà không cần deploy lại.',
+  'admin.settings.cardTitle': 'Cài đặt hệ thống',
+  'admin.settings.cardDesc':
+    'Chỉnh tên hiển thị, email hỗ trợ, thông báo bảo trì và định mức hệ thống ngay lập tức.',
+  'admin.settings.tabs.all': 'Tất cả',
+  'admin.settings.tabs.site': 'Thông tin trang',
+  'admin.settings.tabs.maintenance': 'Bảo trì',
+  'admin.settings.tabs.policy': 'Chính sách',
+  'admin.settings.tabs.ai': 'AI & Chấm bài',
+  'admin.settings.status.default': 'Mặc định',
+  'admin.settings.status.custom': 'Đang tùy chỉnh',
+  'admin.settings.defaultLabel': 'Giá trị mặc định',
+  'admin.settings.updatedAt': 'Cập nhật lúc',
+  'admin.settings.updatedBy': 'bởi',
+  'admin.settings.booleanOn': 'Đang bật',
+  'admin.settings.booleanOff': 'Đang tắt',
+  'admin.settings.saveButton': 'Lưu cấu hình',
+  'admin.settings.savingButton': 'Đang lưu...',
+  'admin.settings.resetButton': 'Khôi phục mặc định',
+  'admin.settings.savedSuccess': 'Đã lưu cấu hình hệ thống.',
+  'admin.settings.resetSuccess': 'Đã khôi phục giá trị mặc định.',
+  'admin.settings.key.siteDisplayName.label': 'Tên hiển thị hệ thống',
+  'admin.settings.key.siteDisplayName.desc':
+    'Tên thương hiệu hiển thị trên thanh tiêu đề cổng học tập.',
+  'admin.settings.key.siteSupportEmail.label': 'Email hỗ trợ học viên',
+  'admin.settings.key.siteSupportEmail.desc':
+    'Địa chỉ email liên hệ hiển thị trong thông báo bảo trì và hỗ trợ.',
+  'admin.settings.key.siteAnnouncement.label': 'Thông báo toàn hệ thống',
+  'admin.settings.key.siteAnnouncement.desc':
+    'Biểu ngữ thông báo ngắn hiển thị ở đầu cổng học tập khi không bật bảo trì (để trống để ẩn).',
+  'admin.settings.key.maintenanceEnabled.label': 'Bật chế độ bảo trì',
+  'admin.settings.key.maintenanceEnabled.desc':
+    'Hiển thị biểu ngữ bảo trì cho học viên và giảng viên; quản trị viên vẫn thao tác bình thường.',
+  'admin.settings.key.maintenanceMessage.label': 'Nội dung thông báo bảo trì',
+  'admin.settings.key.maintenanceMessage.desc':
+    'Thông điệp giải thích hiển thị khi chế độ bảo trì đang bật.',
+  'admin.settings.key.defaultAiDailyQuota.label':
+    'Hạn mức AI mặc định mỗi ngày',
+  'admin.settings.key.defaultAiDailyQuota.desc':
+    'Số lượt chấm bài AI mỗi ngày mặc định tham chiếu khi tạo lớp học mới (0–100).',
+  'admin.settings.key.defaultReviewSlaHours.label':
+    'Thời hạn chấm bài mặc định (giờ)',
+  'admin.settings.key.defaultReviewSlaHours.desc':
+    'Số giờ mục tiêu cho mỗi lượt phản hồi bài viết (1–720).',
+  'admin.settings.key.aiActiveProvider.label':
+    'Nhà cung cấp AI chấm bài mặc định',
+  'admin.settings.key.aiActiveProvider.desc':
+    'Chọn nhà cung cấp AI chính (Gemini, ChatGPT hoặc Claude) dùng khi giảng viên hoặc học viên bấm Tiền chấm AI.',
+  'admin.settings.key.aiGeminiModel.label': 'Model Google Gemini',
+  'admin.settings.key.aiGeminiModel.desc':
+    'Tên model Gemini dùng để chấm bài viết (ví dụ: gemini-2.5-flash, gemini-2.5-pro).',
+  'admin.settings.key.aiOpenaiModel.label': 'Model OpenAI ChatGPT',
+  'admin.settings.key.aiOpenaiModel.desc':
+    'Tên model OpenAI dùng để chấm bài viết (ví dụ: gpt-4o, gpt-4o-mini, gpt-4.1).',
+  'admin.settings.key.aiAnthropicModel.label': 'Model Anthropic Claude',
+  'admin.settings.key.aiAnthropicModel.desc':
+    'Tên model Claude dùng để chấm bài viết (ví dụ: claude-sonnet-4-6, claude-opus-4-6).',
+  'admin.settings.key.aiGeminiApiKey.label': 'API Key Google Gemini',
+  'admin.settings.key.aiGeminiApiKey.desc':
+    'Khóa API Gemini (lưu mã hóa AES-256-GCM trong DB, không bao giờ gửi về trình duyệt).',
+  'admin.settings.key.aiOpenaiApiKey.label': 'API Key OpenAI (ChatGPT)',
+  'admin.settings.key.aiOpenaiApiKey.desc':
+    'Khóa API OpenAI (lưu mã hóa AES-256-GCM trong DB, không bao giờ gửi về trình duyệt).',
+  'admin.settings.key.aiAnthropicApiKey.label': 'API Key Anthropic (Claude)',
+  'admin.settings.key.aiAnthropicApiKey.desc':
+    'Khóa API Anthropic Claude (lưu mã hóa AES-256-GCM trong DB, không bao giờ gửi về trình duyệt).',
+  'admin.settings.ai.sectionTitle': 'Nhà cung cấp AI & Model chấm bài',
+  'admin.settings.ai.sectionDesc':
+    'Thiết lập API key mã hóa phía server, chọn nhà cung cấp mặc định và model chấm bài cho Claude, ChatGPT và Gemini.',
+  'admin.settings.ai.provider.gemini': 'Google Gemini',
+  'admin.settings.ai.provider.openai': 'OpenAI ChatGPT',
+  'admin.settings.ai.provider.anthropic': 'Anthropic Claude',
+  'admin.settings.ai.sourceDb': 'Đã lưu trong DB',
+  'admin.settings.ai.sourceEnv': 'Đang dùng .env',
+  'admin.settings.ai.sourceNone': 'Chưa cấu hình',
+  'admin.settings.ai.keyCorrupted': 'Khóa DB lỗi — cần nhập lại hoặc xóa',
+  'admin.settings.ai.modelLabel': 'Model chấm bài',
+  'admin.settings.ai.recommendedGroup': 'Model gợi ý',
+  'admin.settings.ai.customModelOption': 'Model tùy chỉnh...',
+  'admin.settings.ai.customModelPlaceholder': 'Nhập mã model (vd: gpt-4o-mini)',
+  'admin.settings.ai.apiKeyLabel': 'API Key',
+  'admin.settings.ai.apiKeyPlaceholder': 'Nhập API key mới (tối thiểu 8 ký tự)',
+  'admin.settings.ai.saveApiKey': 'Lưu khóa API',
+  'admin.settings.ai.clearDbKey': 'Xóa khóa DB',
+  'admin.settings.ai.showKey': 'Hiện khóa đang nhập',
+  'admin.settings.ai.hideKey': 'Ẩn khóa đang nhập',
+  'admin.settings.ai.testConnection': 'Kiểm tra kết nối',
+  'admin.settings.ai.testingConnection': 'Đang kiểm tra...',
+  'admin.settings.ai.testSuccess': 'Kết nối thành công',
+  'admin.settings.ai.testFailed': 'Kiểm tra kết nối thất bại.',
+  'admin.settings.ai.activeBadge': 'Đang chọn mặc định',
+  'admin.settings.error.unauthorized': 'Bạn cần đăng nhập để thay đổi cài đặt.',
+  'admin.settings.error.forbidden':
+    'Chỉ quản trị viên mới có quyền chỉnh sửa cài đặt hệ thống.',
+  'admin.settings.error.unknownKey': 'Khóa cài đặt không hợp lệ.',
+  'admin.settings.error.invalidEmail': 'Địa chỉ email hỗ trợ không hợp lệ.',
+  'admin.settings.error.invalidModel':
+    'Tên model AI không hợp lệ (chỉ gồm chữ, số, ., _, :, /, -).',
+  'admin.settings.error.secretEncryptionUnconfigured':
+    'Thiếu khóa mã hóa cấu hình (SETTINGS_ENCRYPTION_KEY hoặc BETTER_AUTH_SECRET).',
+  'admin.settings.error.tooShort': 'Giá trị không được để trống hoặc quá ngắn.',
+  'admin.settings.error.tooLong': 'Giá trị vượt quá độ dài cho phép.',
+  'admin.settings.error.outOfRange': 'Giá trị số nằm ngoài phạm vi cho phép.',
+  'admin.settings.error.invalidValue': 'Giá trị cấu hình không hợp lệ.',
+  'admin.settings.error.databaseUnavailable':
+    'Cơ sở dữ liệu hiện không khả dụng.',
+  'admin.settings.error.generic':
+    'Không thể cập nhật cài đặt. Vui lòng thử lại.',
+
   'notFound.code': '404 Not Found',
   'notFound.title': 'Không tìm thấy trang bạn yêu cầu',
   'notFound.desc':
@@ -1478,6 +1603,7 @@ const en: Record<MessageKey, string> = {
   'nav.adminOverview': 'System Admin',
   'nav.adminAccounts': 'Account Management',
   'nav.adminLessons': 'Lesson Management',
+  'nav.adminSettings': 'System Settings',
   'nav.profile': 'Profile',
 
   'shell.skipToContent': 'Skip to main content',
@@ -1495,6 +1621,12 @@ const en: Record<MessageKey, string> = {
   'shell.themeToLight': 'Switch to light mode',
   'shell.themeLight': 'Light',
   'shell.themeDark': 'Dark',
+  'shell.maintenance.badge': 'Maintenance',
+  'shell.maintenance.adminNotice':
+    'Maintenance mode is currently active for students and teachers.',
+  'shell.maintenance.manageLink': 'Manage in Settings',
+  'shell.maintenance.supportPrefix': 'Support:',
+  'shell.announcement.badge': 'Announcement',
 
   'auth.backHome': 'Back to home',
   'auth.loginTitle': 'Sign in to your account',
@@ -2015,6 +2147,8 @@ const en: Record<MessageKey, string> = {
   'results.resultsCountUnit': 'submissions',
   'results.module.sentence': 'Sentence Upgrade',
   'results.module.paragraph': 'Academic Paragraph',
+  'results.module.paragraph_analytic_5':
+    'Paragraph · 5-Criterion Rubric (0–25)',
   'results.module.vstep_task1': 'VSTEP Writing Task 1',
   'results.module.essay': 'Academic Essay',
   'results.module.life_pre_hp': 'Life Pre-Int Paragraph (HP1–HP4)',
@@ -2348,6 +2482,11 @@ const en: Record<MessageKey, string> = {
     'Invalid criterion scores or inline annotations. Please check your inputs.',
   'grading.workspace.aiPregrade': 'AI Pre-grade',
   'grading.workspace.aiPregrading': 'Running AI pre-grade...',
+  'grading.workspace.aiActiveModelLabel': 'Active AI model',
+  'grading.workspace.aiPickerProviderLabel': 'AI Provider',
+  'grading.workspace.aiPickerModelLabel': 'Test model (Admin)',
+  'grading.workspace.aiRunMetaLabel': 'Graded with',
+  'grading.workspace.scaledTenLabel': '10-point equivalent',
   'grading.workspace.toastAiPregraded':
     'AI pre-grading completed — review rubric scores, inline annotations, and feedback.',
   'grading.workspace.aiPregradeError':
@@ -2892,6 +3031,118 @@ const en: Record<MessageKey, string> = {
   'admin.lessons.error.databaseUnavailable':
     'Database is currently unavailable.',
   'admin.lessons.error.generic': 'Unable to process request. Please try again.',
+
+  'admin.settings.badge': 'Runtime Config',
+  'admin.settings.title': 'System Settings',
+  'admin.settings.subtitle':
+    'Update site metadata, maintenance notices, and operational policies directly in the database without redeploying.',
+  'admin.settings.cardTitle': 'System Settings',
+  'admin.settings.cardDesc':
+    'Configure display name, support email, maintenance notice, and default quotas live.',
+  'admin.settings.tabs.all': 'All',
+  'admin.settings.tabs.site': 'Site Info',
+  'admin.settings.tabs.maintenance': 'Maintenance',
+  'admin.settings.tabs.policy': 'Policies',
+  'admin.settings.tabs.ai': 'AI & Grading',
+  'admin.settings.status.default': 'Default',
+  'admin.settings.status.custom': 'Customized',
+  'admin.settings.defaultLabel': 'Default value',
+  'admin.settings.updatedAt': 'Updated at',
+  'admin.settings.updatedBy': 'by',
+  'admin.settings.booleanOn': 'Enabled',
+  'admin.settings.booleanOff': 'Disabled',
+  'admin.settings.saveButton': 'Save setting',
+  'admin.settings.savingButton': 'Saving...',
+  'admin.settings.resetButton': 'Reset to default',
+  'admin.settings.savedSuccess': 'System setting saved.',
+  'admin.settings.resetSuccess': 'Setting reset to default.',
+  'admin.settings.key.siteDisplayName.label': 'Display Name',
+  'admin.settings.key.siteDisplayName.desc':
+    'Brand name shown in the portal topbar header.',
+  'admin.settings.key.siteSupportEmail.label': 'Support Email',
+  'admin.settings.key.siteSupportEmail.desc':
+    'Contact email shown in maintenance and support banners.',
+  'admin.settings.key.siteAnnouncement.label': 'System Announcement',
+  'admin.settings.key.siteAnnouncement.desc':
+    'Short portal-wide banner shown when maintenance mode is off (leave empty to hide).',
+  'admin.settings.key.maintenanceEnabled.label': 'Maintenance Mode',
+  'admin.settings.key.maintenanceEnabled.desc':
+    'Display the maintenance banner to students and teachers while admins retain full access.',
+  'admin.settings.key.maintenanceMessage.label': 'Maintenance Message',
+  'admin.settings.key.maintenanceMessage.desc':
+    'Notice displayed when maintenance mode is enabled.',
+  'admin.settings.key.defaultAiDailyQuota.label': 'Default AI Daily Quota',
+  'admin.settings.key.defaultAiDailyQuota.desc':
+    'Default daily AI pre-grading limit per student when provisioning new classes (0–100).',
+  'admin.settings.key.defaultReviewSlaHours.label':
+    'Default Review SLA (hours)',
+  'admin.settings.key.defaultReviewSlaHours.desc':
+    'Target turnaround window in hours for essay review (1–720).',
+  'admin.settings.key.aiActiveProvider.label': 'Default AI Grading Provider',
+  'admin.settings.key.aiActiveProvider.desc':
+    'Select the primary AI provider (Gemini, ChatGPT, or Claude) used for AI pre-grading.',
+  'admin.settings.key.aiGeminiModel.label': 'Google Gemini Model',
+  'admin.settings.key.aiGeminiModel.desc':
+    'Gemini model identifier used for writing evaluation (e.g., gemini-2.5-flash, gemini-2.5-pro).',
+  'admin.settings.key.aiOpenaiModel.label': 'OpenAI ChatGPT Model',
+  'admin.settings.key.aiOpenaiModel.desc':
+    'OpenAI model identifier used for writing evaluation (e.g., gpt-4o, gpt-4o-mini, gpt-4.1).',
+  'admin.settings.key.aiAnthropicModel.label': 'Anthropic Claude Model',
+  'admin.settings.key.aiAnthropicModel.desc':
+    'Claude model identifier used for writing evaluation (e.g., claude-sonnet-4-6, claude-opus-4-6).',
+  'admin.settings.key.aiGeminiApiKey.label': 'Google Gemini API Key',
+  'admin.settings.key.aiGeminiApiKey.desc':
+    'Gemini API key (stored encrypted with AES-256-GCM; never sent back to browsers).',
+  'admin.settings.key.aiOpenaiApiKey.label': 'OpenAI (ChatGPT) API Key',
+  'admin.settings.key.aiOpenaiApiKey.desc':
+    'OpenAI API key (stored encrypted with AES-256-GCM; never sent back to browsers).',
+  'admin.settings.key.aiAnthropicApiKey.label': 'Anthropic (Claude) API Key',
+  'admin.settings.key.aiAnthropicApiKey.desc':
+    'Anthropic Claude API key (stored encrypted with AES-256-GCM; never sent back to browsers).',
+  'admin.settings.ai.sectionTitle': 'AI Providers & Grading Models',
+  'admin.settings.ai.sectionDesc':
+    'Configure server-encrypted API keys, active grading provider, and models for Claude, ChatGPT, and Gemini.',
+  'admin.settings.ai.provider.gemini': 'Google Gemini',
+  'admin.settings.ai.provider.openai': 'OpenAI ChatGPT',
+  'admin.settings.ai.provider.anthropic': 'Anthropic Claude',
+  'admin.settings.ai.sourceDb': 'Saved in DB',
+  'admin.settings.ai.sourceEnv': 'Using .env',
+  'admin.settings.ai.sourceNone': 'Not configured',
+  'admin.settings.ai.keyCorrupted': 'Corrupted DB key — re-enter or clear',
+  'admin.settings.ai.modelLabel': 'Grading model',
+  'admin.settings.ai.recommendedGroup': 'Recommended models',
+  'admin.settings.ai.customModelOption': 'Custom model...',
+  'admin.settings.ai.customModelPlaceholder':
+    'Enter model ID (e.g., gpt-4o-mini)',
+  'admin.settings.ai.apiKeyLabel': 'API Key',
+  'admin.settings.ai.apiKeyPlaceholder': 'Enter new API key (min 8 chars)',
+  'admin.settings.ai.saveApiKey': 'Save API key',
+  'admin.settings.ai.clearDbKey': 'Clear DB key',
+  'admin.settings.ai.showKey': 'Show key input',
+  'admin.settings.ai.hideKey': 'Hide key input',
+  'admin.settings.ai.testConnection': 'Test connection',
+  'admin.settings.ai.testingConnection': 'Testing...',
+  'admin.settings.ai.testSuccess': 'Connection succeeded',
+  'admin.settings.ai.testFailed': 'Connection test failed.',
+  'admin.settings.ai.activeBadge': 'Active default',
+  'admin.settings.error.unauthorized':
+    'Authentication required to modify settings.',
+  'admin.settings.error.forbidden':
+    'Only administrators can modify system settings.',
+  'admin.settings.error.unknownKey': 'Unknown setting key.',
+  'admin.settings.error.invalidEmail': 'Invalid support email address.',
+  'admin.settings.error.invalidModel':
+    'Invalid AI model name (allowed: letters, digits, ., _, :, /, -).',
+  'admin.settings.error.secretEncryptionUnconfigured':
+    'Server encryption secret is missing (SETTINGS_ENCRYPTION_KEY or BETTER_AUTH_SECRET).',
+  'admin.settings.error.tooShort': 'Value cannot be empty or is too short.',
+  'admin.settings.error.tooLong': 'Value exceeds the maximum allowed length.',
+  'admin.settings.error.outOfRange':
+    'Numeric value is outside the allowed range.',
+  'admin.settings.error.invalidValue': 'Invalid setting value.',
+  'admin.settings.error.databaseUnavailable':
+    'Database is currently unavailable.',
+  'admin.settings.error.generic': 'Unable to update setting. Please try again.',
 
   'notFound.code': '404 Not Found',
   'notFound.title': 'Page not found',

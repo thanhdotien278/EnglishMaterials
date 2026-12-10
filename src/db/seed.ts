@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { hashPassword } from 'better-auth/crypto';
+import { and, eq, ilike } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb, getPool } from '@/db';
 import * as schema from '@/db/schema';
@@ -8,10 +9,14 @@ import { account, courses, lessons, rubrics, user } from '@/db/schema';
 import { CANONICAL_COURSES } from '@/lib/courses/catalog';
 import {
   buildLegacyResourceUrl,
+  INTERNAL_RESOURCE_URL_BY_ID,
   LEGACY_RESOURCES,
 } from '@/lib/courses/legacy-resources';
 import { CANONICAL_RUBRICS } from '@/lib/grading/rubrics-catalog';
-import { normalizeLessonSlug } from '@/lib/lessons/validation';
+import {
+  isPlaceholderLegacyUrl,
+  normalizeLessonSlug,
+} from '@/lib/lessons/validation';
 import { seedPracticeAssignments } from '@/lib/writing/practice-service';
 
 export async function seedCourses(
@@ -101,24 +106,14 @@ export async function seedDatabase(
   return { coursesCount, rubricsCount };
 }
 
-export const INTERNAL_RESOURCE_URL_BY_ID: Readonly<Record<string, string>> = {
-  'vstep-writing': '/writing/guides/vstep-writing',
-  'academic-writing-handbook': '/writing/guides/academic-writing-handbook',
-  'academic-writing-step-by-step': '/writing/guides/sentences-and-paragraphs',
-  'academic-writing-paragraph-types': '/writing/guides/nine-paragraph-types',
-  'academic-writing-essay-step-by-step': '/writing/guides/essays-step-by-step',
-  'writing-practice-vstep-t1': '/writing/practice/practice-vstep-task1',
-  'writing-practice-sentence': '/writing/practice/practice-sentence',
-  'writing-practice-paragraph': '/writing/practice/practice-paragraph',
-  'writing-practice-essay': '/writing/practice/practice-essay',
-  'writing-practice-life-dh': '/writing/practice/practice-life-pre-hp',
-};
+export { INTERNAL_RESOURCE_URL_BY_ID };
 
 export async function seedLessons(
   db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
-): Promise<{ seededCount: number }> {
+): Promise<{ seededCount: number; updatedCount: number }> {
   const now = new Date();
   let seededCount = 0;
+  let updatedCount = 0;
 
   await db.transaction(async (tx) => {
     const courseRows = await tx
@@ -157,11 +152,25 @@ export async function seedLessons(
 
       if (inserted.length > 0) {
         seededCount += 1;
+      } else if (!url.startsWith('/') && !isPlaceholderLegacyUrl(url)) {
+        const updated = await tx
+          .update(lessons)
+          .set({ url, updatedAt: now })
+          .where(
+            and(
+              eq(lessons.id, item.id),
+              ilike(lessons.url, '%resources.example.com%'),
+            ),
+          )
+          .returning({ id: lessons.id });
+        if (updated.length > 0) {
+          updatedCount += 1;
+        }
       }
     }
   });
 
-  return { seededCount };
+  return { seededCount, updatedCount };
 }
 
 export const DEMO_USER_PASSWORD = 'DemoPass123!';
@@ -305,9 +314,10 @@ async function runCli() {
   try {
     const { coursesCount, rubricsCount } = await seedDatabase(db);
     const practiceCount = await seedPracticeAssignments(db);
-    const { seededCount: lessonsCount } = await seedLessons(db);
+    const { seededCount: lessonsCount, updatedCount: updatedLessonsCount } =
+      await seedLessons(db);
     console.log(
-      `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, ${practiceCount} timed practice templates, and ${lessonsCount} new lessons (idempotent).`,
+      `Seeded ${coursesCount} canonical courses, ${rubricsCount} canonical rubrics, ${practiceCount} timed practice templates, ${lessonsCount} new lessons, and ${updatedLessonsCount} placeholder URLs updated (idempotent).`,
     );
     if (shouldSeedDemoUsers()) {
       const { createdCount, skippedCount } = await seedDemoUsers(db);

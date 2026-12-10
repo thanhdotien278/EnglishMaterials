@@ -83,9 +83,7 @@ function stripMarkdownJsonFence(rawText: string): string {
   if (trimmed.startsWith('{')) {
     return trimmed;
   }
-  const anchoredFenceMatch = trimmed.match(
-    /^```(?:json)?\s*([\s\S]*)\s*```$/i,
-  );
+  const anchoredFenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*)\s*```$/i);
   if (anchoredFenceMatch) {
     return anchoredFenceMatch[1].trim();
   }
@@ -100,11 +98,145 @@ function stripMarkdownJsonFence(rawText: string): string {
   return trimmed;
 }
 
+function hasLoneSurrogateText(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (
+        i + 1 >= value.length ||
+        value.charCodeAt(i + 1) < 0xdc00 ||
+        value.charCodeAt(i + 1) > 0xdfff
+      ) {
+        return true;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function realignAnnotationList(list: unknown, essayText: string): unknown {
+  if (!Array.isArray(list)) {
+    return list;
+  }
+
+  const usedStarts = new Set<number>();
+  const usedIds = new Set<string>();
+  for (const entry of list) {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      !Array.isArray(entry) &&
+      typeof (entry as { id?: unknown }).id === 'string'
+    ) {
+      const existingId = (entry as { id: string }).id.trim();
+      if (existingId) {
+        usedIds.add(existingId);
+      }
+    }
+  }
+
+  return list.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return entry;
+    }
+
+    const record = entry as Record<string, unknown>;
+    let normalizedId =
+      typeof record.id === 'string' && record.id.trim().length > 0
+        ? record.id.trim()
+        : '';
+    if (!normalizedId) {
+      let suffix = index + 1;
+      while (usedIds.has(`ann-${suffix}`)) {
+        suffix += 1;
+      }
+      normalizedId = `ann-${suffix}`;
+      usedIds.add(normalizedId);
+    }
+    const quote = record.quote;
+
+    if (
+      typeof quote !== 'string' ||
+      quote.length === 0 ||
+      hasLoneSurrogateText(quote)
+    ) {
+      return {
+        ...record,
+        id: normalizedId,
+      };
+    }
+
+    const start = record.start;
+    const end = record.end;
+    const isExactMatch =
+      typeof start === 'number' &&
+      Number.isInteger(start) &&
+      typeof end === 'number' &&
+      Number.isInteger(end) &&
+      start >= 0 &&
+      end > start &&
+      end <= essayText.length &&
+      essayText.slice(start, end) === quote;
+
+    if (isExactMatch) {
+      usedStarts.add(start);
+      return {
+        ...record,
+        id: normalizedId,
+      };
+    }
+
+    const matches: number[] = [];
+    let searchFrom = 0;
+    while (searchFrom <= essayText.length - quote.length) {
+      const idx = essayText.indexOf(quote, searchFrom);
+      if (idx === -1) {
+        break;
+      }
+      matches.push(idx);
+      searchFrom = idx + 1;
+    }
+
+    if (matches.length === 0) {
+      return {
+        ...record,
+        id: normalizedId,
+      };
+    }
+
+    const hintStart =
+      typeof start === 'number' && Number.isFinite(start) ? start : 0;
+    const unused = matches.filter((m) => !usedStarts.has(m));
+    const pool = unused.length > 0 ? unused : matches;
+    let bestMatch = pool[0];
+    let bestDist = Math.abs(bestMatch - hintStart);
+    for (const candidateIdx of pool) {
+      const dist = Math.abs(candidateIdx - hintStart);
+      if (dist < bestDist) {
+        bestMatch = candidateIdx;
+        bestDist = dist;
+      }
+    }
+    usedStarts.add(bestMatch);
+
+    return {
+      ...record,
+      id: normalizedId,
+      start: bestMatch,
+      end: bestMatch + quote.length,
+    };
+  });
+}
+
 function normalizeInlineAnnotationErrorCodes(
   candidate: Record<string, unknown>,
+  essayText?: string,
 ): Record<string, unknown> {
-  const normalizeList = (list: unknown) =>
-    Array.isArray(list)
+  const normalizeList = (list: unknown) => {
+    const withUpperCodes = Array.isArray(list)
       ? list.map((entry) =>
           entry && typeof entry === 'object' && !Array.isArray(entry)
             ? {
@@ -120,13 +252,19 @@ function normalizeInlineAnnotationErrorCodes(
             : entry,
         )
       : list;
+    return typeof essayText === 'string'
+      ? realignAnnotationList(withUpperCodes, essayText)
+      : withUpperCodes;
+  };
 
   const normalized: Record<string, unknown> = { ...candidate };
   if (Object.hasOwn(normalized, 'inlineAnnotations')) {
     normalized.inlineAnnotations = normalizeList(normalized.inlineAnnotations);
   }
   if (Object.hasOwn(normalized, 'inline_annotations')) {
-    normalized.inline_annotations = normalizeList(normalized.inline_annotations);
+    normalized.inline_annotations = normalizeList(
+      normalized.inline_annotations,
+    );
   }
   return normalized;
 }
@@ -189,6 +327,7 @@ export function parseAiGradeOutput(
 
   const normalizedCandidate = normalizeInlineAnnotationErrorCodes(
     candidate as Record<string, unknown>,
+    essayText,
   );
 
   const zodParsed = aiOutputObjectSchema.safeParse(normalizedCandidate);
@@ -198,7 +337,8 @@ export function parseAiGradeOutput(
       code: 'AI_INVALID_OUTPUT',
       issues: zodParsed.error.issues.map((issue) => ({
         code: 'SCHEMA_INVALID',
-        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'grade',
+        path:
+          issue.path.length > 0 ? issue.path.map(String).join('.') : 'grade',
         message: issue.message,
       })),
     };
@@ -294,10 +434,16 @@ export function buildAiGradingMessages(input: BuildAiGradingMessagesInput): {
     );
   }
   if (input.essayTitle) {
-    lines.push(`Student Essay Title (do NOT index offsets on this title): ${input.essayTitle}`);
+    lines.push(
+      `Student Essay Title (do NOT index offsets on this title): ${input.essayTitle}`,
+    );
   }
 
+  const trimmedEssay = input.essayText.trim();
+  const actualWordCount = trimmedEssay ? trimmedEssay.split(/\s+/).length : 0;
+
   lines.push(
+    `Actual Student Word Count: ${actualWordCount} words`,
     `Student Text (compute 0-based UTF-16 [start, end) offsets strictly inside this exact string; length=${input.essayText.length}):`,
     '<<<STUDENT_TEXT',
     input.essayText,
@@ -425,7 +571,9 @@ export function evaluateDailyQuota(
     remaining,
     retryAfterSec: allowed ? 0 : window.retryAfterSec,
     dateKey: window.dateKey,
-    ...(allowed ? {} : { messages: getAiQuotaExceededMessages(normalizedQuota) }),
+    ...(allowed
+      ? {}
+      : { messages: getAiQuotaExceededMessages(normalizedQuota) }),
   };
 }
 

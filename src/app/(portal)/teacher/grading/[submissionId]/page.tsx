@@ -4,6 +4,7 @@ import {
   TeacherGradingNotFound,
 } from '@/components/teacher/teacher-grading-error';
 import { TeacherGradingWorkspaceClient } from '@/components/teacher/teacher-grading-workspace-client';
+import { getPublicAiGradingOptions } from '@/lib/ai/runtime-config';
 import { getTeacherSubmissionDetail } from '@/lib/grading/workspace-service';
 import { normalizeRole } from '@/lib/navigation';
 import { requirePageAccess } from '@/lib/rbac';
@@ -27,10 +28,13 @@ export default async function TeacherGradingDetailPage({
   const role =
     normalizeRole(access.session.user.role) === 'admin' ? 'admin' : 'teacher';
 
-  const result = await getTeacherSubmissionDetail(
-    { id: access.session.user.id, role },
-    submissionId,
-  );
+  const [result, aiOptions] = await Promise.all([
+    getTeacherSubmissionDetail(
+      { id: access.session.user.id, role },
+      submissionId,
+    ),
+    getPublicAiGradingOptions(),
+  ]);
 
   if (result.status === 'forbidden') {
     return <ForbiddenView />;
@@ -48,6 +52,8 @@ export default async function TeacherGradingDetailPage({
     <TeacherGradingWorkspaceClient
       key={result.detail.submissionId}
       detail={result.detail}
+      aiOptions={aiOptions}
+      actorRole={role}
     />
   );
 }

@@ -1,3 +1,4 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   classEnrollments,
@@ -9,18 +10,23 @@ import {
   user,
 } from '@/db/schema';
 import { INTERNAL_RESOURCE_URL_BY_ID, seedLessons } from '@/db/seed';
-import { LEGACY_RESOURCES } from '@/lib/courses/legacy-resources';
+import {
+  buildLegacyResourceUrl,
+  LEGACY_RESOURCES,
+} from '@/lib/courses/legacy-resources';
 import {
   projectLessonsForViewer,
   type LessonRecord,
 } from '@/lib/lessons/queries';
 import {
+  createLessonSchema,
   extractLessonApiErrorCode,
   isSafeLessonUrl,
   LESSON_SLUG_REGEX,
   mapLessonApiErrorToMessageKey,
   normalizeLessonSlug,
   parseBulkLessonInput,
+  updateLessonSchema,
 } from '@/lib/lessons/validation';
 import { ForbiddenError, UnauthorizedError } from '@/lib/rbac';
 
@@ -231,6 +237,8 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       'https://cdn.example.org/not-a-url',
       'https://cdn.example.org/unit-1',
       'Duplicate Unit | https://cdn.example.org/folder/unit-1',
+      'Self Loop | /courses/open/les-loop',
+      'Encoded Loop | /courses/%6fpen/les-loop',
     ].join('\n');
 
     const parsedInvalid = parseBulkLessonInput(invalidInput, {
@@ -239,12 +247,37 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       accessScope: 'course',
     });
     expect(parsedInvalid.ok).toBe(false);
-    expect(parsedInvalid.invalidCount).toBe(3);
+    expect(parsedInvalid.invalidCount).toBe(5);
     expect(parsedInvalid.rows[0]?.errors).toContain('INVALID_URL');
     expect(parsedInvalid.rows[1]?.errors).toContain('INVALID_URL');
     expect(parsedInvalid.rows[2]?.valid).toBe(true);
     expect(parsedInvalid.rows[2]?.errors).not.toContain('DUPLICATE_IN_BATCH');
     expect(parsedInvalid.rows[4]?.errors).toContain('DUPLICATE_IN_BATCH');
+    expect(parsedInvalid.rows[5]?.errors).toContain('INVALID_URL');
+    expect(parsedInvalid.rows[6]?.errors).toContain('INVALID_URL');
+
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
+      const createParsed = createLessonSchema.safeParse({
+        courseId: 'course-ck1',
+        slug: 'loop-lesson',
+        type: 'lesson',
+        title: 'Loop Lesson',
+        url: loopUrl,
+      });
+      expect(createParsed.success).toBe(false);
+      if (!createParsed.success) {
+        expect(createParsed.error.issues[0]?.message).toBe('INVALID_URL');
+      }
+
+      const updateParsed = updateLessonSchema.safeParse({ url: loopUrl });
+      expect(updateParsed.success).toBe(false);
+      if (!updateParsed.success) {
+        expect(updateParsed.error.issues[0]?.message).toBe('INVALID_URL');
+      }
+    }
   });
 
   it('enforces public, course, class-grant, and direct-user-grant access without leaking locked URLs', () => {
@@ -275,7 +308,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
     expect(ck1StudentView[1]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-course',
     });
     expect(ck1StudentView[2]).toMatchObject({
       locked: true,
@@ -284,15 +317,18 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
 
     // Student enrolled in granted class unlocks restricted lesson
-    const vipClassStudentView = projectLessonsForViewer(SAMPLE_LESSONS, {
-      role: 'student',
-      userId: 'stu-other',
-      accessibleCourseSlugs: [],
-      accessibleClassIds: ['class-ck1-vip'],
-    });
+    const vipClassStudentView = projectResourcesForViewerCompat();
+    function projectResourcesForViewerCompat() {
+      return projectLessonsForViewer(SAMPLE_LESSONS, {
+        role: 'student',
+        userId: 'stu-other',
+        accessibleCourseSlugs: [],
+        accessibleClassIds: ['class-ck1-vip'],
+      });
+    }
     expect(vipClassStudentView[2]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-pack',
+      externalUrl: '/courses/open/les-restricted',
     });
 
     // Directly granted student unlocks restricted lesson even with no classes
@@ -304,7 +340,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     });
     expect(directStudentView[2]).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-pack',
+      externalUrl: '/courses/open/les-restricted',
     });
 
     // Admin unlocks all
@@ -331,7 +367,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       })[0],
     ).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-cross',
     });
     expect(
       projectLessonsForViewer([crossCourseLesson], {
@@ -341,7 +377,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       })[0],
     ).toMatchObject({
       locked: false,
-      externalUrl: 'https://docs.example.org/ck1-unit-1',
+      externalUrl: '/courses/open/les-cross',
     });
     expect(
       projectLessonsForViewer([crossCourseLesson], {
@@ -394,7 +430,7 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
     );
   });
 
-  it('seedLessons resolves courseId by slug, inserts 37 canonical lessons idempotently, and handles id-only/slug-only conflicts', async () => {
+  it('seedLessons resolves courseId by slug, inserts canonical lessons idempotently, and handles id-only/slug-only conflicts', async () => {
     const storeBySlug = new Map<string, Record<string, unknown>>();
     const storeById = new Map<string, Record<string, unknown>>();
     const conflictArgsList: unknown[][] = [];
@@ -447,9 +483,12 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       mockDb as unknown as Parameters<typeof seedLessons>[0],
     );
 
+    expect(LEGACY_RESOURCES.length).toBe(62);
     expect(first.seededCount).toBe(LEGACY_RESOURCES.length);
+    expect(first.updatedCount).toBe(0);
     expect(second.seededCount).toBe(0);
-    expect(storeBySlug.size).toBe(37);
+    expect(second.updatedCount).toBe(0);
+    expect(storeBySlug.size).toBe(LEGACY_RESOURCES.length);
     expect(conflictArgsList.every((args) => args.length === 0)).toBe(true);
     expect(storeBySlug.get('ck1-english-handbook')?.courseId).toBe(
       'legacy-ck1-id',
@@ -479,6 +518,136 @@ describe('Lesson validation, bulk URL parser, access control, and seeding', () =
       mockDb as unknown as Parameters<typeof seedLessons>[0],
     );
     expect(afterIdConflict.seededCount).toBe(0);
+    expect(afterIdConflict.updatedCount).toBe(0);
+  });
+
+  it('buildLegacyResourceUrl reads NEXT_PUBLIC_LEGACY_BASE_URL dynamically and seedLessons upgrades placeholder URLs without overwriting custom or internal URLs', async () => {
+    const dialect = new PgDialect();
+    const storeById = new Map<string, Record<string, unknown>>([
+      [
+        'ch-handbook',
+        {
+          id: 'ch-handbook',
+          slug: 'ch-english-handbook',
+          url: 'https://resources.example.com/ch-english-handbook/',
+        },
+      ],
+      [
+        'ck1-handbook',
+        {
+          id: 'ck1-handbook',
+          slug: 'ck1-english-handbook',
+          url: 'https://custom.example.org/handbook-override/',
+        },
+      ],
+      [
+        'vstep-writing',
+        {
+          id: 'vstep-writing',
+          slug: 'vstep-writing-en',
+          url: '/writing/guides/vstep-writing',
+        },
+      ],
+    ]);
+    const storeBySlug = new Map<string, Record<string, unknown>>(
+      [...storeById.values()].map((row) => [String(row.slug), row]),
+    );
+
+    vi.stubEnv('NEXT_PUBLIC_LEGACY_BASE_URL', 'https://cdn.example.org/');
+    try {
+      expect(buildLegacyResourceUrl('/B1-Unit-5-wheels-and-wings-en/')).toBe(
+        'https://cdn.example.org/B1-Unit-5-wheels-and-wings-en/',
+      );
+
+      const tx = {
+        select: () => ({
+          from: async () => [
+            { id: 'course-ck1', slug: 'ck1' },
+            { id: 'course-ch', slug: 'ch' },
+            { id: 'course-life-pre', slug: 'life-pre' },
+            { id: 'course-ielts', slug: 'ielts' },
+            { id: 'course-writing', slug: 'writing' },
+            { id: 'course-speaking', slug: 'speaking' },
+          ],
+        }),
+        insert: () => ({
+          values: (row: Record<string, unknown>) => ({
+            onConflictDoNothing: () => ({
+              returning: async () => {
+                const id = String(row.id);
+                const slug = String(row.slug);
+                if (storeById.has(id) || storeBySlug.has(slug)) {
+                  return [];
+                }
+                storeById.set(id, row);
+                storeBySlug.set(slug, row);
+                return [{ id: row.id }];
+              },
+            }),
+          }),
+        }),
+        update: (table: unknown) => {
+          expect(table).toBe(lessons);
+          return {
+            set: (values: Record<string, unknown>) => ({
+              where: (condition: Parameters<typeof dialect.sqlToQuery>[0]) => ({
+                returning: async () => {
+                  const query = dialect.sqlToQuery(condition);
+                  const targetId = String(query.params[0] ?? '');
+                  const pattern = String(query.params[1] ?? '');
+                  expect(pattern).toBe('%resources.example.com%');
+                  const existing = storeById.get(targetId);
+                  if (
+                    existing &&
+                    String(existing.url)
+                      .toLowerCase()
+                      .includes('resources.example.com')
+                  ) {
+                    const updated = { ...existing, ...values };
+                    storeById.set(targetId, updated);
+                    storeBySlug.set(String(updated.slug), updated);
+                    return [{ id: targetId }];
+                  }
+                  return [];
+                },
+              }),
+            }),
+          };
+        },
+      };
+
+      const mockDb = {
+        transaction: async (callback: (txArg: typeof tx) => Promise<void>) => {
+          await callback(tx);
+        },
+      };
+
+      const first = await seedLessons(
+        mockDb as unknown as Parameters<typeof seedLessons>[0],
+      );
+      expect(first.seededCount).toBe(LEGACY_RESOURCES.length - 3);
+      expect(first.updatedCount).toBe(1);
+      expect(storeById.get('ch-handbook')?.url).toBe(
+        'https://cdn.example.org/ch-english-handbook/',
+      );
+      expect(storeById.get('ck1-handbook')?.url).toBe(
+        'https://custom.example.org/handbook-override/',
+      );
+      expect(storeById.get('vstep-writing')?.url).toBe(
+        '/writing/guides/vstep-writing',
+      );
+      expect(storeById.get('ck1-u5-lesson')?.url).toBe(
+        'https://cdn.example.org/B1-Unit-5-wheels-and-wings-en/',
+      );
+
+      const second = await seedLessons(
+        mockDb as unknown as Parameters<typeof seedLessons>[0],
+      );
+      expect(second.seededCount).toBe(0);
+      expect(second.updatedCount).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -647,6 +816,43 @@ describe('Admin Lessons API routes RBAC, validation, and mutations', () => {
       error: 'VALIDATION_ERROR',
       issues: [{ path: 'url', message: 'INVALID_URL' }],
     });
+
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
+      const loopCreateRes = await POST(
+        new Request('http://localhost:3500/api/admin/lessons', {
+          method: 'POST',
+          body: JSON.stringify({
+            courseId: 'course-ck1',
+            slug: 'loop-url',
+            type: 'lesson',
+            title: 'Loop URL Lesson',
+            url: loopUrl,
+            accessScope: 'restricted',
+          }),
+        }),
+      );
+      expect(loopCreateRes.status).toBe(400);
+      expect(await loopCreateRes.json()).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'url', message: 'INVALID_URL' }],
+      });
+
+      const loopPatchRes = await PATCH(
+        new Request('http://localhost:3500/api/admin/lessons/les-restricted', {
+          method: 'PATCH',
+          body: JSON.stringify({ url: loopUrl }),
+        }),
+        { params: Promise.resolve({ lessonId: 'les-restricted' }) },
+      );
+      expect(loopPatchRes.status).toBe(400);
+      expect(await loopPatchRes.json()).toMatchObject({
+        error: 'VALIDATION_ERROR',
+        issues: [{ path: 'url', message: 'INVALID_URL' }],
+      });
+    }
 
     const badPatchRes = await PATCH(
       new Request('http://localhost:3500/api/admin/lessons/les-restricted', {
@@ -1596,7 +1802,7 @@ describe('Lesson DB mutations and Course Hub DB fallback / scoping', () => {
     expect(directStudentHub.resources[0]).toMatchObject({
       id: 'les-restricted-db',
       locked: false,
-      externalUrl: 'https://docs.example.org/restricted-db',
+      externalUrl: '/courses/open/les-restricted-db',
     });
 
     const otherStudentHub = await actualCoursesQueries.getCourseHubData({
@@ -1821,5 +2027,98 @@ describe('Lesson DB mutations and Course Hub DB fallback / scoping', () => {
       accessibleCourseSlugs: ['ck1'],
       accessibleClassIds: ['class-archived'],
     });
+  });
+
+  it('getLessonForOpenById enforces activeOnly + id filtering and distinguishes ok, not_found, db_unavailable, and error', async () => {
+    const actualLessonsQueries = await vi.importActual<
+      typeof import('@/lib/lessons/queries')
+    >('@/lib/lessons/queries');
+
+    mockGetDb.mockReturnValueOnce(null);
+    expect(await actualLessonsQueries.getLessonForOpenById('les-1')).toEqual({
+      status: 'db_unavailable',
+    });
+
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: () => ({
+          innerJoin: () => ({
+            where: () => ({
+              orderBy: () => Promise.reject(new Error('query failed')),
+            }),
+          }),
+        }),
+      }),
+    });
+    expect(await actualLessonsQueries.getLessonForOpenById('les-1')).toEqual({
+      status: 'error',
+    });
+
+    const dialect = new PgDialect();
+    let capturedWhereSql = '';
+    const now = new Date('2026-12-09T00:00:00.000Z');
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === lessons) {
+            return {
+              innerJoin: () => ({
+                where: (condition: unknown) => {
+                  capturedWhereSql = dialect.sqlToQuery(condition as never).sql;
+                  return {
+                    orderBy: async () => [
+                      {
+                        id: 'les-active',
+                        courseId: 'course-ck1',
+                        courseSlug: 'ck1',
+                        slug: 'active-lesson',
+                        type: 'lesson',
+                        title: 'Active Lesson',
+                        description: '',
+                        unit: null,
+                        url: 'https://docs.example.org/active',
+                        accessScope: 'public',
+                        allowedCourseSlugs: [],
+                        sortOrder: 1,
+                        isActive: true,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ],
+                  };
+                },
+              }),
+            };
+          }
+          return {
+            where: async () => [],
+          };
+        },
+      }),
+    });
+
+    const okResult =
+      await actualLessonsQueries.getLessonForOpenById('les-active');
+    expect(okResult).toMatchObject({
+      status: 'ok',
+      lesson: { id: 'les-active', isActive: true },
+    });
+    expect(capturedWhereSql).toContain('"lessons"."id"');
+    expect(capturedWhereSql).toContain('"lessons"."is_active"');
+
+    mockGetDb.mockReturnValue({
+      select: () => ({
+        from: () => ({
+          innerJoin: () => ({
+            where: () => ({
+              orderBy: async () => [],
+            }),
+          }),
+        }),
+      }),
+    });
+    expect(
+      await actualLessonsQueries.getLessonForOpenById('les-missing'),
+    ).toEqual({ status: 'not_found' });
   });
 });

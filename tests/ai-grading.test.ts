@@ -31,7 +31,10 @@ const PARAGRAPH_RUBRIC = getCanonicalRubricByCode('paragraph')!;
 const SAMPLE_ESSAY =
   'Students 😀 have many benefit from lifelong learning because it sharpens critical thinking.';
 
-function makeValidPayloadString(essayText = SAMPLE_ESSAY, camel = false): string {
+function makeValidPayloadString(
+  essayText = SAMPLE_ESSAY,
+  camel = false,
+): string {
   const quote = 'have many benefit';
   const start = essayText.indexOf(quote);
   const end = start + quote.length;
@@ -78,8 +81,12 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
   });
 
   it('validates snake_case, camelCase, and fenced JSON AI outputs with UTF-16 offset checks', () => {
-    expect(aiGradeRequestSchema.safeParse({ submissionId: ' sub-1 ' }).success).toBe(true);
-    expect(aiGradeRequestSchema.safeParse({ submissionId: '   ' }).success).toBe(false);
+    expect(
+      aiGradeRequestSchema.safeParse({ submissionId: ' sub-1 ' }).success,
+    ).toBe(true);
+    expect(
+      aiGradeRequestSchema.safeParse({ submissionId: '   ' }).success,
+    ).toBe(false);
     expect(
       aiGradeRequestSchema.safeParse({
         submissionId: 'sub-1',
@@ -109,7 +116,9 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     if (snakeResult.ok) {
       expect(snakeResult.data.totalScore).toBe(7.25);
       expect(snakeResult.data.maxScore).toBe(10);
-      expect(snakeResult.data.inlineAnnotations[0]?.quote).toBe('have many benefit');
+      expect(snakeResult.data.inlineAnnotations[0]?.quote).toBe(
+        'have many benefit',
+      );
     }
 
     const fencedCamel = `\`\`\`json\n${makeValidPayloadString(SAMPLE_ESSAY, true)}\n\`\`\``;
@@ -147,7 +156,9 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     ).toBe(true);
 
     // Lowercase / padded errorCode normalization in both snake_case and camelCase
-    const lowercaseSnake = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false));
+    const lowercaseSnake = JSON.parse(
+      makeValidPayloadString(SAMPLE_ESSAY, false),
+    );
     lowercaseSnake.inline_annotations[0].errorCode = '  gr ';
     const normalizedSnake = parseAiGradeOutput(
       lowercaseSnake,
@@ -159,7 +170,9 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       expect(normalizedSnake.data.inlineAnnotations[0]?.errorCode).toBe('GR');
     }
 
-    const lowercaseCamel = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, true));
+    const lowercaseCamel = JSON.parse(
+      makeValidPayloadString(SAMPLE_ESSAY, true),
+    );
     lowercaseCamel.inlineAnnotations[0].errorCode = ' voc ';
     const normalizedCamel = parseAiGradeOutput(
       lowercaseCamel,
@@ -180,11 +193,17 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     const brokenQuote = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false));
     brokenQuote.inline_annotations[0].quote = 'wrong slice';
     expect(
-      parseAiGradeOutput(JSON.stringify(brokenQuote), PARAGRAPH_RUBRIC, SAMPLE_ESSAY),
+      parseAiGradeOutput(
+        JSON.stringify(brokenQuote),
+        PARAGRAPH_RUBRIC,
+        SAMPLE_ESSAY,
+      ),
     ).toMatchObject({ ok: false, code: 'AI_INVALID_OUTPUT' });
 
     // Split surrogate pair inside 😀 (at index 9..11)
-    const surrogateSplit = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false));
+    const surrogateSplit = JSON.parse(
+      makeValidPayloadString(SAMPLE_ESSAY, false),
+    );
     surrogateSplit.inline_annotations[0] = {
       id: 'ann-1',
       start: 10,
@@ -202,7 +221,9 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       ),
     ).toMatchObject({ ok: false, code: 'AI_INVALID_OUTPUT' });
 
-    const badErrorCode = JSON.parse(makeValidPayloadString(SAMPLE_ESSAY, false));
+    const badErrorCode = JSON.parse(
+      makeValidPayloadString(SAMPLE_ESSAY, false),
+    );
     badErrorCode.inline_annotations[0].errorCode = 'NOT_A_CODE';
     expect(
       parseAiGradeOutput(
@@ -229,6 +250,9 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
 
     expect(messages.systemPrompt).toContain('"task_response"');
     expect(messages.userPrompt).toContain('Week 4 Paragraph');
+    expect(messages.userPrompt).toContain(
+      'Actual Student Word Count: 13 words',
+    );
     expect(messages.userPrompt).toContain(SAMPLE_ESSAY);
     expect(messages.userPrompt).toContain(`length=${SAMPLE_ESSAY.length}`);
 
@@ -319,20 +343,19 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
 
     vi.stubEnv('AI_PROVIDER', '');
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini-key');
-    const geminiFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            { content: { parts: [{ text: '{"ok":true}' }] } },
-          ],
-          usageMetadata: {
-            promptTokenCount: 110,
-            candidatesTokenCount: 45,
-            totalTokenCount: 210,
-          },
-        }),
-        { status: 200 },
-      ),
+    const geminiFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+            usageMetadata: {
+              promptTokenCount: 110,
+              candidatesTokenCount: 45,
+              totalTokenCount: 210,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     const gemini = createAiGradingProvider({ fetchImpl: geminiFetch });
     expect(gemini).toBeInstanceOf(GeminiProvider);
@@ -360,18 +383,19 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
 
     vi.stubEnv('AI_PROVIDER', 'openai');
     vi.stubEnv('OPENAI_API_KEY', 'secret-openai-key');
-    const openaiFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: '{"ok":"openai"}' } }],
-          usage: {
-            prompt_tokens: 90,
-            completion_tokens: 30,
-            total_tokens: 125,
-          },
-        }),
-        { status: 200 },
-      ),
+    const openaiFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '{"ok":"openai"}' } }],
+            usage: {
+              prompt_tokens: 90,
+              completion_tokens: 30,
+              total_tokens: 125,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     const openai = createAiGradingProvider({ fetchImpl: openaiFetch });
     expect(openai).toBeInstanceOf(OpenAIProvider);
@@ -398,14 +422,15 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
 
     vi.stubEnv('AI_PROVIDER', 'anthropic');
     vi.stubEnv('ANTHROPIC_API_KEY', 'secret-anthropic-key');
-    const anthropicFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          content: [{ type: 'text', text: '{"ok":"claude"}' }],
-          usage: { input_tokens: 120, output_tokens: 55 },
-        }),
-        { status: 200 },
-      ),
+    const anthropicFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: '{"ok":"claude"}' }],
+            usage: { input_tokens: 120, output_tokens: 55 },
+          }),
+          { status: 200 },
+        ),
     );
     const anthropic = createAiGradingProvider({ fetchImpl: anthropicFetch });
     expect(anthropic).toBeInstanceOf(AnthropicProvider);
@@ -530,22 +555,23 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
     expect(resolveAiTimeoutMs(-5, 9_999_999_999)).toBe(MAX_AI_TIMEOUT_MS);
 
     const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
-    const geminiThinkingFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  { text: 'internal reasoning...', thought: true },
-                  { text: '{"criteria_scores":[]}' },
-                ],
+    const geminiThinkingFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: 'internal reasoning...', thought: true },
+                    { text: '{"criteria_scores":[]}' },
+                  ],
+                },
               },
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
+            ],
+          }),
+          { status: 200 },
+        ),
     );
     const gemini = new GeminiProvider({
       apiKey: 'secret-gemini',
@@ -594,5 +620,125 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       ok: true,
       data: { prompt: 'Write a paragraph.' },
     });
+  });
+
+  it('realigns shifted UTF-16 offsets for valid verbatim quotes and supports paragraph_analytic_5 (25pt)', () => {
+    const text =
+      'Students has many challenges, and students has to practice daily.';
+    const firstIdx = text.indexOf('students has');
+    const shiftedPayload = JSON.stringify({
+      criteria_scores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 2,
+        max: c.max,
+        comment: 'Good.',
+      })),
+      inline_annotations: [
+        {
+          start: firstIdx + 3,
+          end: firstIdx + 3 + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'GR',
+          comment: 'Subject-verb agreement.',
+          suggestion: 'students have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Fix SVA.',
+    });
+
+    const realigned = parseAiGradeOutput(
+      shiftedPayload,
+      PARAGRAPH_RUBRIC,
+      text,
+    );
+    expect(realigned.ok).toBe(true);
+    if (realigned.ok) {
+      expect(realigned.data.inlineAnnotations[0]).toMatchObject({
+        id: 'ann-1',
+        start: firstIdx,
+        end: firstIdx + 'students has'.length,
+        quote: 'students has',
+      });
+    }
+
+    // Avoids duplicate ann-2 ID collision & preserves repeated exact offsets
+    const repeatedText =
+      'We know students has issues, and students has to practice daily.';
+    const firstLowerIdx = repeatedText.indexOf('students has');
+    const secondIdx = repeatedText.indexOf('students has', firstLowerIdx + 1);
+    const collisionAndRepeatedPayload = JSON.stringify({
+      criteria_scores: PARAGRAPH_RUBRIC.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 2,
+        max: c.max,
+        comment: 'Good.',
+      })),
+      inline_annotations: [
+        {
+          id: 'ann-2',
+          start: secondIdx,
+          end: secondIdx + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'GR',
+          comment: 'First note on second occurrence.',
+          suggestion: 'students have',
+        },
+        {
+          start: secondIdx,
+          end: secondIdx + 'students has'.length,
+          quote: 'students has',
+          errorCode: 'VOC',
+          comment: 'Second note on exact same occurrence.',
+          suggestion: 'learners have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Fix SVA.',
+    });
+    const noCollision = parseAiGradeOutput(
+      collisionAndRepeatedPayload,
+      PARAGRAPH_RUBRIC,
+      repeatedText,
+    );
+    expect(noCollision.ok).toBe(true);
+    if (noCollision.ok) {
+      expect(noCollision.data.inlineAnnotations[0]?.id).toBe('ann-2');
+      expect(noCollision.data.inlineAnnotations[1]?.id).toBe('ann-3');
+      expect(noCollision.data.inlineAnnotations[1]?.start).toBe(secondIdx);
+    }
+
+    const rubric5c = getCanonicalRubricByCode('paragraph_analytic_5')!;
+    const fiveCriteriaPayload = JSON.stringify({
+      criteria_scores: rubric5c.criteria.map((c) => ({
+        key: c.key,
+        label: c.label,
+        score: 4,
+        max: c.max,
+        comment: 'Đạt mức 4.',
+      })),
+      inline_annotations: [
+        {
+          id: 'ann-sva',
+          start: 0,
+          end: 12,
+          quote: 'Students has',
+          errorCode: 'SVA',
+          comment: 'Chia động từ theo chủ ngữ số nhiều.',
+          suggestion: 'Students have',
+        },
+      ],
+      model_rewrite: 'Students have many challenges.',
+      overall_feedback: 'Điểm mạnh: rõ ý.',
+    });
+    const parsed5c = parseAiGradeOutput(fiveCriteriaPayload, rubric5c, text);
+    expect(parsed5c.ok).toBe(true);
+    if (parsed5c.ok) {
+      expect(parsed5c.data.totalScore).toBe(20);
+      expect(parsed5c.data.maxScore).toBe(25);
+      expect(parsed5c.data.inlineAnnotations[0]?.errorCode).toBe('SVA');
+    }
   });
 });

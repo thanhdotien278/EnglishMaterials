@@ -566,3 +566,30 @@ export const lessonUserAccess = pgTable(
     index('lesson_user_access_user_id_idx').on(table.userId),
   ],
 );
+
+export const systemSettings = pgTable(
+  'system_settings',
+  {
+    key: text('key').primaryKey(),
+    value: jsonb('value')
+      .$type<unknown>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    updatedBy: text('updated_by').references(() => user.id, {
+      onDelete: 'set null',
+    }),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'system_settings_key_check',
+      sql`char_length(${table.key}) BETWEEN 1 AND 64 AND ${table.key} ~ '^[a-z][a-z0-9_.]*$'`,
+    ),
+    check(
+      'system_settings_value_size_check',
+      sql`octet_length(${table.value}::text) <= 8192`,
+    ),
+  ],
+);

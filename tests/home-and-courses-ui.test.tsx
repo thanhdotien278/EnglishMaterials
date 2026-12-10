@@ -160,6 +160,9 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('home-course-ck1')).toHaveTextContent(
       'Học liệu lớp',
     );
+    expect(screen.getByTestId('home-course-speaking')).toHaveTextContent(
+      'Học liệu lớp',
+    );
     expect(screen.getByTestId('home-course-ck1')).not.toHaveTextContent(
       'Yêu cầu đăng nhập',
     );
@@ -270,8 +273,10 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       'href',
       '/login?callbackUrl=%2Fcourses',
     );
+    const ck1Resources = guestResources.filter((r) => r.courseSlug === 'ck1');
+    const ck1OpenCount = ck1Resources.filter((r) => !r.locked).length;
     expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
-      '1 mở / 11 tài nguyên',
+      `${ck1OpenCount} mở / ${ck1Resources.length} tài nguyên`,
     );
 
     // Toggle public-only filter: hides private items and updates per-course counts
@@ -387,14 +392,22 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     expect(screen.getByTestId('course-card-ck1')).not.toHaveTextContent(
       'Yêu cầu đăng nhập',
     );
+    const formatExpectedCount = (slug: string) => {
+      const items = authResources.filter((r) => r.courseSlug === slug);
+      const openCount = items.filter((r) => !r.locked).length;
+      return openCount === items.length
+        ? `${items.length} tài nguyên`
+        : `${openCount} mở / ${items.length} tài nguyên`;
+    };
+
     expect(screen.getByTestId('course-count-ck1')).toHaveTextContent(
-      '11 tài nguyên',
+      formatExpectedCount('ck1'),
     );
     expect(screen.getByTestId('course-card-ch')).toHaveTextContent(
       'Cần tham gia lớp',
     );
     expect(screen.getByTestId('course-count-ch')).toHaveTextContent(
-      '1 mở / 7 tài nguyên',
+      formatExpectedCount('ch'),
     );
     expect(screen.getByTestId('course-join-ch')).toHaveAttribute(
       'href',
@@ -404,13 +417,13 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       'Cần tham gia lớp',
     );
     expect(screen.getByTestId('course-count-life-pre')).toHaveTextContent(
-      '0 mở / 5 tài nguyên',
+      formatExpectedCount('life-pre'),
     );
     expect(screen.getByTestId('course-card-speaking')).toHaveTextContent(
       'Học liệu lớp',
     );
     expect(screen.getByTestId('course-count-speaking')).toHaveTextContent(
-      '1 mở / 2 tài nguyên',
+      formatExpectedCount('speaking'),
     );
     expect(
       screen.getByTestId('resource-join-speaking-life-oral'),
@@ -429,10 +442,8 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
     const openLink = screen.getByTestId('resource-open-ck1-u1-lesson');
     expect(openLink).toHaveAttribute('target', '_blank');
     expect(openLink).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(openLink).toHaveAttribute(
-      'href',
-      `${LEGACY_BASE_URL}/B1-Unit-1-sport-fitness-en/`,
-    );
+    expect(openLink).toHaveAttribute('href', '/courses/open/ck1-u1-lesson');
+    expect(document.body.innerHTML).not.toContain(LEGACY_BASE_URL);
     expect(
       screen.queryByTestId('courses-manage-lessons-link'),
     ).not.toBeInTheDocument();
@@ -455,7 +466,7 @@ describe('Role-aware HomeClient and CourseHubClient', () => {
       ...baseResources[0],
       id: 'safe-external-test',
       title: 'Safe External Resource',
-      externalUrl: 'https://docs.example.org/unit-1',
+      externalUrl: '/courses/open/safe-external-test',
       isPublic: true,
       locked: false,
     };

@@ -60,6 +60,13 @@ describe('Story 6.2: internal registration toggle', () => {
 
     vi.stubEnv('ALLOW_PUBLIC_REGISTRATION', 'true');
     expect(isPublicRegistrationEnabled()).toBe(true);
+
+    vi.stubEnv('ALLOW_PUBLIC_REGISTRATION', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(isPublicRegistrationEnabled()).toBe(false);
+
+    vi.stubEnv('ALLOW_PUBLIC_REGISTRATION', 'true');
+    expect(isPublicRegistrationEnabled()).toBe(true);
   });
 
   it('blocks /api/auth/sign-up/* in proxy when registration is disabled', async () => {

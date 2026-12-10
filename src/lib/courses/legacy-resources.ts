@@ -1,10 +1,27 @@
+import { projectClientLessonUrl } from '@/lib/lessons/validation';
 import { normalizeRole, type UserRole } from '@/lib/navigation';
-import type {
-  CourseHubResource,
-  CourseResourceLockReason,
-  CourseSlug,
-  ResourceType,
+import {
+  getUnlockedCourseSlugs,
+  type CourseHubResource,
+  type CourseResourceLockReason,
+  type CourseSlug,
+  type ResourceType,
 } from './catalog';
+
+export { getUnlockedCourseSlugs };
+
+export const INTERNAL_RESOURCE_URL_BY_ID: Readonly<Record<string, string>> = {
+  'vstep-writing': '/writing/guides/vstep-writing',
+  'academic-writing-handbook': '/writing/guides/academic-writing-handbook',
+  'academic-writing-step-by-step': '/writing/guides/sentences-and-paragraphs',
+  'academic-writing-paragraph-types': '/writing/guides/nine-paragraph-types',
+  'academic-writing-essay-step-by-step': '/writing/guides/essays-step-by-step',
+  'writing-practice-vstep-t1': '/writing/practice/practice-vstep-task1',
+  'writing-practice-sentence': '/writing/practice/practice-sentence',
+  'writing-practice-paragraph': '/writing/practice/practice-paragraph',
+  'writing-practice-essay': '/writing/practice/practice-essay',
+  'writing-practice-life-dh': '/writing/practice/practice-life-pre-hp',
+};
 
 export interface CourseResourceDefinition {
   id: string;
@@ -18,10 +35,17 @@ export interface CourseResourceDefinition {
   allowedCourseSlugs?: readonly CourseSlug[];
 }
 
-export const LEGACY_BASE_URL = (
-  process.env.NEXT_PUBLIC_LEGACY_BASE_URL?.trim() ||
-  'https://resources.example.com'
-).replace(/\/+$/, '');
+export const DEFAULT_LEGACY_BASE_URL = 'https://resources.example.com';
+
+export function getLegacyBaseUrl(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return (
+    env.NEXT_PUBLIC_LEGACY_BASE_URL?.trim() || DEFAULT_LEGACY_BASE_URL
+  ).replace(/\/+$/, '');
+}
+
+export const LEGACY_BASE_URL = getLegacyBaseUrl();
 
 export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
   // Public handbooks, library, and writing guides
@@ -225,6 +249,61 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     unit: "Unit 4 · Let's Go Out",
     isPublic: false,
   },
+  {
+    id: 'ck1-u4-review',
+    courseSlug: 'ck1',
+    type: 'review-test',
+    legacySlug: 'B1-Unit-4-lets-go-out-check-the-previous-lesson-1',
+    title: "Let's Go Out B1 · Check the previous lesson · Unit 4",
+    description:
+      'Diagnostic review quiz covering Unit 4 leisure vocabulary, invitations, and grammar.',
+    unit: "Unit 4 · Let's Go Out",
+    isPublic: false,
+  },
+  {
+    id: 'ck1-u5-lesson',
+    courseSlug: 'ck1',
+    type: 'lesson',
+    legacySlug: 'B1-Unit-5-wheels-and-wings-en',
+    title: 'Unit 5 · Wheels and Wings',
+    description:
+      'Transport and travel lexis, comparatives, and integrated VSTEP B1 skill practice.',
+    unit: 'Unit 5 · Wheels and Wings',
+    isPublic: false,
+  },
+  {
+    id: 'ck1-u6-lesson',
+    courseSlug: 'ck1',
+    type: 'lesson',
+    legacySlug: 'B1-Unit-6-what-did-you-do-at-school-today-en',
+    title: 'Unit 6 · What Did You Do at School Today?',
+    description:
+      'Education vocabulary, past tenses, reading comprehension, and guided speaking/writing tasks.',
+    unit: 'Unit 6 · School Days',
+    isPublic: false,
+  },
+  {
+    id: 'ck1-u7-lesson',
+    courseSlug: 'ck1',
+    type: 'lesson',
+    legacySlug: 'B1-Unit-7-around-town-en',
+    title: 'Unit 7 · Around Town',
+    description:
+      'Places in town, directions, prepositions, and interactive B1 classroom drills.',
+    unit: 'Unit 7 · Around Town',
+    isPublic: false,
+  },
+  {
+    id: 'ck1-midterm-mock',
+    courseSlug: 'ck1',
+    type: 'mock-test',
+    legacySlug: 'level-B1-Midterm-Test',
+    title: 'B1 Midterm Mock Test',
+    description:
+      'Full 4-skill VSTEP B1 midterm mock examination consolidating Units 1–4.',
+    unit: 'Midterm Test · B1',
+    isPublic: false,
+  },
 
   // CH class-gated materials
   {
@@ -272,13 +351,23 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     isPublic: false,
   },
   {
+    id: 'ch-u2-review',
+    courseSlug: 'ch',
+    type: 'review-test',
+    legacySlug: 'B2-Unit-2-the-virtual-world-check-the-previous-lesson-1',
+    title: 'The Virtual World B2 · Check the previous lesson · Unit 2',
+    description:
+      'Timed review check covering Unit 2 technology vocabulary, modal verbs, and reading.',
+    unit: 'Unit 2 · The Virtual World',
+    isPublic: false,
+  },
+  {
     id: 'ch-u2-mock',
     courseSlug: 'ch',
     type: 'mock-test',
     legacySlug: 'B2-Unit-2-the-virtual-world-mock-test',
     title: 'Unit 2 Mock Test · The Virtual World',
-    description:
-      'Full VSTEP B2 4-skill mock paper for The Virtual World unit.',
+    description: 'Full VSTEP B2 4-skill mock paper for The Virtual World unit.',
     unit: 'Unit 2 · The Virtual World',
     isPublic: false,
   },
@@ -293,6 +382,28 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     unit: 'Unit 3 · Going Places',
     isPublic: false,
   },
+  {
+    id: 'ch-u4-lesson',
+    courseSlug: 'ch',
+    type: 'lesson',
+    legacySlug: 'B2-Unit-4-endangered-en',
+    title: 'Endangered B2',
+    description:
+      'Objective First Unit 4: environment and wildlife lexis, relative clauses, and B2 writing tasks.',
+    unit: 'Unit 4 · Endangered',
+    isPublic: false,
+  },
+  {
+    id: 'ch-u5-lesson',
+    courseSlug: 'ch',
+    type: 'lesson',
+    legacySlug: 'B2-Unit-5-mixed-emotions-en',
+    title: 'Mixed Emotions B2',
+    description:
+      'Objective First Unit 5: feelings vocabulary, conditionals, and structured speaking/writing practice.',
+    unit: 'Unit 5 · Mixed Emotions',
+    isPublic: false,
+  },
 
   // Life Pre-Intermediate class-gated materials
   {
@@ -304,6 +415,50 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     description:
       'Health habits, frequency expressions, reading comprehension, and guided classroom activities.',
     unit: 'Unit 1 · Health',
+    isPublic: false,
+  },
+  {
+    id: 'life-u1cd-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u1cd-nature-health-en',
+    title: 'Unit 1c–1d · Nature is good for you & At the doctor’s',
+    description:
+      'Nature and health vocabulary, medical dialogues, and guided listening/speaking drills.',
+    unit: 'Unit 1 · Health',
+    isPublic: false,
+  },
+  {
+    id: 'life-u2ab-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u2ab-crazy-competitions-winning-losing-en',
+    title: 'Unit 2a–2b · Crazy competitions! & Winning and losing',
+    description:
+      'Sport and competition lexis, verb patterns, and interactive reading practice.',
+    unit: 'Unit 2 · Competitions',
+    isPublic: false,
+  },
+  {
+    id: 'life-u2cd-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u2cd-bolivian-wrestlers-joining-a-group-en',
+    title: 'Unit 2c–2d · Bolivian wrestlers & Joining a group',
+    description:
+      'Reading comprehension on Bolivian wrestlers and functional language for joining clubs.',
+    unit: 'Unit 2 · Competitions',
+    isPublic: false,
+  },
+  {
+    id: 'life-u2ef-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u2ef-advertising-members-mongolian-horse-racing-en',
+    title: 'Unit 2e–2f · Advertising for members & Mongolian horse racing',
+    description:
+      'Writing club adverts, video comprehension, and Unit 2 consolidation tasks.',
+    unit: 'Unit 2 · Competitions',
     isPublic: false,
   },
   {
@@ -329,6 +484,105 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     isPublic: false,
   },
   {
+    id: 'life-u10cd-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u10cd-stuff-websites-en',
+    title: 'Unit 10c–10d · Stuff & Website design',
+    description:
+      'Consumer products vocabulary, passive review, and website usability discussion tasks.',
+    unit: 'Unit 10 · Design',
+    isPublic: false,
+  },
+  {
+    id: 'life-u11ab-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u11ab-gaming-messages-en',
+    title: 'Unit 11a–11b · History & Gaming messages',
+    description:
+      'Historical discovery vocabulary, used to / past simple, and classroom practice.',
+    unit: 'Unit 11 · History',
+    isPublic: false,
+  },
+  {
+    id: 'life-u11ab-review',
+    courseSlug: 'life-pre',
+    type: 'review-test',
+    legacySlug: 'life-pre-u11ab-checking-the-previous-lesson',
+    title: 'Unit 11a–11b · Check the previous lesson',
+    description:
+      'Review quiz checking vocabulary and grammar from Units 11a–11b.',
+    unit: 'Unit 11 · History',
+    isPublic: false,
+  },
+  {
+    id: 'life-u11cd-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u11cd-stealing-history-machu-picchu-en',
+    title: 'Unit 11c–11d · Stealing history & A journey to Machu Picchu',
+    description:
+      'Reported speech, heritage reading comprehension, and interactive speaking drills.',
+    unit: 'Unit 11 · History',
+    isPublic: false,
+  },
+  {
+    id: 'life-u11cd-review',
+    courseSlug: 'life-pre',
+    type: 'review-test',
+    legacySlug: 'life-pre-u11cd-checking-the-previous-lesson',
+    title: 'Unit 11c–11d · Check the previous lesson',
+    description:
+      'Diagnostic check covering Units 11c–11d reading, vocabulary, and grammar.',
+    unit: 'Unit 11 · History',
+    isPublic: false,
+  },
+  {
+    id: 'life-u11ef-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u11ef-greatest-mountaineer-golden-record-en',
+    title: 'Unit 11e–11f · The greatest mountaineer & The Golden Record',
+    description:
+      'Biography writing, listening/video tasks, and Unit 11 review.',
+    unit: 'Unit 11 · History',
+    isPublic: false,
+  },
+  {
+    id: 'life-u12ab-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u12ab-what-if-nature-cubic-foot-en',
+    title: 'Unit 12a–12b · What if…? & Nature in one cubic foot',
+    description:
+      'Extreme weather vocabulary, second conditional, and ecology reading practice.',
+    unit: 'Unit 12 · Nature',
+    isPublic: false,
+  },
+  {
+    id: 'life-u12cd-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u12cd-living-with-chimpanzees-discussing-issues-en',
+    title: 'Unit 12c–12d · Living with chimpanzees & Discussing issues',
+    description:
+      'Wildlife conservation reading and structured functional language for finding solutions.',
+    unit: 'Unit 12 · Nature',
+    isPublic: false,
+  },
+  {
+    id: 'life-u12ef-lesson',
+    courseSlug: 'life-pre',
+    type: 'lesson',
+    legacySlug: 'life-pre-u12ef-eden-project-cambodia-animal-rescue-en',
+    title: 'Unit 12e–12f · The Eden Project & Cambodia animal rescue',
+    description:
+      'Press release writing, video analysis, and Unit 12 consolidation.',
+    unit: 'Unit 12 · Nature',
+    isPublic: false,
+  },
+  {
     id: 'life-hp4-review',
     courseSlug: 'life-pre',
     type: 'review-test',
@@ -348,6 +602,39 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     description:
       'Integrated 4-skill Term 4 mock examination for Life Pre-Intermediate cohorts.',
     unit: 'HP4 · Units 10–12',
+    isPublic: false,
+  },
+  {
+    id: 'life-hp4-listening',
+    courseSlug: 'life-pre',
+    type: 'mock-test',
+    legacySlug: 'life-pre-HP4-endterm-listening-1',
+    title: 'HP4 End-of-term Listening Test 1 · Units 10–12',
+    description:
+      'Timed listening assessment aligned with Term 4 (Units 10–12) syllabus.',
+    unit: 'HP4 · Units 10–12',
+    isPublic: false,
+  },
+  {
+    id: 'life-hp4-mock-2',
+    courseSlug: 'life-pre',
+    type: 'mock-test',
+    legacySlug: 'life-preinter-practice-test-2-HP4',
+    title: 'HP4 Practice Test 2 · 4 skills · Units 7–12',
+    description:
+      'Second integrated 4-skill Term 4 mock examination covering Units 7–12.',
+    unit: 'HP4 · Units 7–12',
+    isPublic: false,
+  },
+  {
+    id: 'life-hp4-mock-3',
+    courseSlug: 'life-pre',
+    type: 'mock-test',
+    legacySlug: 'life-preinter-practice-test-3-HP4',
+    title: 'HP4 Practice Test 3 · 4 skills · Units 7–12',
+    description:
+      'Third integrated 4-skill Term 4 mock examination covering Units 7–12.',
+    unit: 'HP4 · Units 7–12',
     isPublic: false,
   },
 
@@ -440,6 +727,18 @@ export const LEGACY_RESOURCES: readonly CourseResourceDefinition[] = [
     allowedCourseSlugs: ['speaking', 'ck1', 'ch'],
   },
   {
+    id: 'speaking-ck1-b1-bank',
+    courseSlug: 'speaking',
+    type: 'speaking',
+    legacySlug: 'CK1-speaking-practice-bank-level-B1',
+    title: 'CK1 Speaking Practice Bank · Level B1',
+    description:
+      'VSTEP B1 speaking bank tailored for CK1 cohorts with topic frames and follow-up questions.',
+    unit: 'CK1 (Level B1)',
+    isPublic: false,
+    allowedCourseSlugs: ['speaking', 'ck1'],
+  },
+  {
     id: 'speaking-life-oral',
     courseSlug: 'speaking',
     type: 'speaking',
@@ -458,9 +757,13 @@ export interface CourseHubViewerScope {
   accessibleCourseSlugs?: Iterable<string>;
 }
 
-export function buildLegacyResourceUrl(legacySlug: string): string {
+export function buildLegacyResourceUrl(
+  legacySlug: string,
+  baseUrl: string = getLegacyBaseUrl(),
+): string {
   const clean = legacySlug.trim().replace(/^\/+|\/+$/g, '');
-  return `${LEGACY_BASE_URL}/${clean}/`;
+  const normalizedBase = baseUrl.trim().replace(/\/+$/, '');
+  return `${normalizedBase}/${clean}/`;
 }
 
 function toNormalizedCourseSet(
@@ -490,9 +793,7 @@ export function projectResourcesForViewer(
   viewer: boolean | CourseHubViewerScope,
 ): CourseHubResource[] {
   const scope: CourseHubViewerScope =
-    typeof viewer === 'boolean'
-      ? { role: viewer ? 'admin' : 'guest' }
-      : viewer;
+    typeof viewer === 'boolean' ? { role: viewer ? 'admin' : 'guest' } : viewer;
   const role = normalizeRole(scope.role);
   const accessible = toNormalizedCourseSet(scope.accessibleCourseSlugs);
 
@@ -521,27 +822,18 @@ export function projectResourcesForViewer(
       isPublic: resource.isPublic,
       locked: !canOpen,
       lockReason,
-      externalUrl: canOpen ? buildLegacyResourceUrl(resource.legacySlug) : null,
+      externalUrl: canOpen
+        ? projectClientLessonUrl(
+            resource.id,
+            buildLegacyResourceUrl(resource.legacySlug),
+          )
+        : null,
     };
   });
 }
 
-/**
- * Returns the distinct course slugs whose private resources are unlocked for the viewer.
- */
-export function getUnlockedCourseSlugs(
-  resources: readonly CourseHubResource[],
-  viewerRole: UserRole,
-): CourseSlug[] {
-  if (normalizeRole(viewerRole) === 'admin') {
-    return [...new Set(resources.map((item) => item.courseSlug))];
-  }
-
-  return [
-    ...new Set(
-      resources
-        .filter((item) => !item.isPublic && !item.locked)
-        .map((item) => item.courseSlug),
-    ),
-  ];
+export function findLegacyResourceById(
+  id: string,
+): CourseResourceDefinition | null {
+  return LEGACY_RESOURCES.find((resource) => resource.id === id) ?? null;
 }

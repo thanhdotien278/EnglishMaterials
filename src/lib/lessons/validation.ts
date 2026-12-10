@@ -94,6 +94,112 @@ export function isInternalLessonUrl(raw: string): boolean {
   return trimmed.startsWith('/') && isSafeLessonUrl(trimmed);
 }
 
+export const LESSON_OPEN_PATH_PREFIX = '/courses/open/';
+
+export function buildLessonOpenPath(lessonId: string): string {
+  return `${LESSON_OPEN_PATH_PREFIX}${encodeURIComponent(lessonId)}`;
+}
+
+export function isProtectedLessonOpenPath(raw: string): boolean {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const trimmed = raw.trim();
+  return (
+    trimmed.startsWith(LESSON_OPEN_PATH_PREFIX) &&
+    trimmed.length > LESSON_OPEN_PATH_PREFIX.length &&
+    isSafeLessonUrl(trimmed)
+  );
+}
+
+function normalizeLessonPathname(rawPathname: string): string | null {
+  if (!rawPathname || /[\x00-\x1f\x7f]/.test(rawPathname)) {
+    return null;
+  }
+
+  let decoded = rawPathname;
+  for (let pass = 0; pass < 3; pass++) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) {
+        break;
+      }
+      decoded = next;
+    } catch {
+      return null;
+    }
+  }
+
+  if (decoded.includes('\\') || /[\x00-\x1f\x7f]/.test(decoded)) {
+    return null;
+  }
+
+  const collapsed = decoded.replace(/\/{2,}/g, '/');
+  const prefixed = collapsed.startsWith('/') ? collapsed : `/${collapsed}`;
+
+  try {
+    const resolved = new URL(prefixed, 'http://localhost').pathname;
+    return resolved.replace(/\/{2,}/g, '/').toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export function isLessonOpenPathname(rawPathname: string): boolean {
+  const normalized = normalizeLessonPathname(rawPathname);
+  if (normalized === null) {
+    return true;
+  }
+  return (
+    normalized === '/courses/open' || normalized.startsWith('/courses/open/')
+  );
+}
+
+/**
+ * Rejects unsafe URLs and self-referential `/courses/open/...` paths so saved
+ * lessons cannot trigger redirect loops through `/courses/open/[lessonId]`.
+ */
+export function isAllowedLessonTargetUrl(raw: string): boolean {
+  if (!isSafeLessonUrl(raw)) {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/')) {
+    try {
+      const parsed = new URL(trimmed, 'http://localhost');
+      return !isLessonOpenPathname(parsed.pathname);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Projects a lesson URL for client payloads.
+ * - Unsafe or self-referential `/courses/open/...` URLs fail closed (`null`).
+ * - Internal app routes (`/writing/guides/...`) remain directly navigable.
+ * - External `http(s)://` URLs are replaced by the opaque server redirect path so
+ *   raw `source_url` values are never serialized into client HTML/RSC payloads.
+ */
+export function projectClientLessonUrl(
+  lessonId: string,
+  rawUrl: string,
+): string | null {
+  if (!isAllowedLessonTargetUrl(rawUrl)) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (isInternalLessonUrl(trimmed)) {
+    return trimmed;
+  }
+  const normalizedId = typeof lessonId === 'string' ? lessonId.trim() : '';
+  if (!normalizedId) {
+    return null;
+  }
+  return buildLessonOpenPath(normalizedId);
+}
+
 export function normalizeLessonSlug(raw: string): string {
   const ascii = raw
     .replace(/[đĐ]/g, 'd')
@@ -187,7 +293,10 @@ export const createLessonSchema = z.object({
     .optional()
     .nullable()
     .transform((value) => (value && value.length > 0 ? value : null)),
-  url: z.string().trim().refine(isSafeLessonUrl, { message: 'INVALID_URL' }),
+  url: z
+    .string()
+    .trim()
+    .refine(isAllowedLessonTargetUrl, { message: 'INVALID_URL' }),
   accessScope: z.enum(LESSON_ACCESS_SCOPES, {
     message: 'INVALID_ACCESS_SCOPE',
   }),
@@ -239,7 +348,7 @@ export const updateLessonSchema = z
     url: z
       .string()
       .trim()
-      .refine(isSafeLessonUrl, { message: 'INVALID_URL' })
+      .refine(isAllowedLessonTargetUrl, { message: 'INVALID_URL' })
       .optional(),
     accessScope: z
       .enum(LESSON_ACCESS_SCOPES, { message: 'INVALID_ACCESS_SCOPE' })
@@ -487,7 +596,7 @@ export function parseBulkLessonInput(
       }
     }
 
-    if (!isSafeLessonUrl(rawUrl)) {
+    if (!isAllowedLessonTargetUrl(rawUrl)) {
       errors.push('INVALID_URL');
     }
 
@@ -511,7 +620,7 @@ export function parseBulkLessonInput(
       errors.push('INVALID_ACCESS_SCOPE');
     }
 
-    if (isSafeLessonUrl(rawUrl) && LESSON_SLUG_REGEX.test(slug)) {
+    if (isAllowedLessonTargetUrl(rawUrl) && LESSON_SLUG_REGEX.test(slug)) {
       if (seenSlugs.has(slug)) {
         errors.push('DUPLICATE_IN_BATCH');
       } else {

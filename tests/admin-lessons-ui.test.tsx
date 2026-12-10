@@ -263,9 +263,27 @@ describe('AdminLessonsPage and AdminLessonsClient UI workflows', () => {
     );
     expect(mockFetch).not.toHaveBeenCalled();
 
-    // Fix sortOrder, set public scope with pre-checked grants -> API returns 400 VALIDATION_ERROR
+    // Fix sortOrder, test self-referential /courses/open URLs are rejected client-side without fetch
     fireEvent.change(screen.getByTestId('lesson-form-sort-order'), {
       target: { value: '2' },
+    });
+    for (const loopUrl of [
+      '/courses/open/les-loop',
+      '/courses/%6fpen/les-loop',
+    ]) {
+      fireEvent.change(screen.getByTestId('lesson-form-url'), {
+        target: { value: loopUrl },
+      });
+      fireEvent.submit(
+        screen.getByTestId('lesson-form-submit').closest('form')!,
+      );
+      expect(screen.getByTestId('lesson-form-error')).toBeInTheDocument();
+      expect(mockFetch).not.toHaveBeenCalled();
+    }
+
+    // Restore valid URL, set public scope with pre-checked grants -> API returns 400 VALIDATION_ERROR
+    fireEvent.change(screen.getByTestId('lesson-form-url'), {
+      target: { value: 'https://docs.example.org/ck1-new-unit' },
     });
     fireEvent.change(screen.getByTestId('lesson-form-access-scope'), {
       target: { value: 'public' },

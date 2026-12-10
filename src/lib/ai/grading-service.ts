@@ -30,17 +30,19 @@ import {
   type DailyQuotaWindow,
 } from '@/lib/ai/grading';
 import {
+  AiProviderError,
   createAiGradingProvider,
   isAiProviderError,
   type AiGradingProvider,
   type CreateAiGradingProviderOptions,
 } from '@/lib/ai/provider';
+import {
+  getRuntimeAiConfig,
+  type ResolvedAiRuntimeConfig,
+} from '@/lib/ai/runtime-config';
 import { isStudentEnrolledInClassInDb } from '@/lib/classes/enrollments';
 import { isTeacherAssignedToClassInDb } from '@/lib/classes/queries';
-import {
-  roundScore,
-  type GradingValidationIssue,
-} from '@/lib/grading/rubric';
+import { roundScore, type GradingValidationIssue } from '@/lib/grading/rubric';
 import { STANDARD_ERROR_CODES } from '@/lib/grading/rubrics-catalog';
 import {
   extractSubmissionEssayText,
@@ -66,7 +68,10 @@ export type GradeSubmissionWithAiResult =
 
 export interface GradeSubmissionWithAiDeps {
   provider?: AiGradingProvider;
-  createProvider?: (options?: CreateAiGradingProviderOptions) => AiGradingProvider;
+  createProvider?: (
+    options?: CreateAiGradingProviderOptions,
+  ) => AiGradingProvider;
+  getAiConfig?: () => Promise<ResolvedAiRuntimeConfig>;
   now?: () => Date;
   isStudentEnrolled?: (userId: string, classId: string) => Promise<boolean>;
   isTeacherAssigned?: (userId: string, classId: string) => Promise<boolean>;
@@ -176,10 +181,7 @@ function fail(
   };
 }
 
-type DbExecutor = Pick<
-  NonNullable<ReturnType<typeof getDb>>,
-  'select'
->;
+type DbExecutor = Pick<NonNullable<ReturnType<typeof getDb>>, 'select'>;
 
 async function countUsageInWindow(
   executor: DbExecutor,
@@ -223,7 +225,8 @@ export async function gradeSubmissionWithAi(
     return fail(400, 'VALIDATION_ERROR', {
       issues: parsedInput.error.issues.map((issue) => ({
         code: 'SCHEMA_INVALID',
-        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'input',
+        path:
+          issue.path.length > 0 ? issue.path.map(String).join('.') : 'input',
         message: issue.message,
       })),
     });
@@ -328,7 +331,9 @@ export async function gradeSubmissionWithAi(
       return fail(400, 'SUBMISSION_DRAFT');
     }
 
-    const { essayText, essayTitle } = extractSubmissionEssayText(target.content);
+    const { essayText, essayTitle } = extractSubmissionEssayText(
+      target.content,
+    );
     if (!essayText.trim()) {
       return fail(400, 'SUBMISSION_EMPTY');
     }
@@ -378,23 +383,43 @@ export async function gradeSubmissionWithAi(
     }
 
     // Resolve AI provider and call external network API strictly outside db.transaction.
-    const providerOptions: CreateAiGradingProviderOptions | undefined =
-      requestedProvider !== undefined || requestedModel !== undefined
-        ? {
-            ...(requestedProvider !== undefined
-              ? { provider: requestedProvider }
-              : {}),
-            ...(requestedModel !== undefined ? { model: requestedModel } : {}),
-          }
-        : undefined;
-
     let provider: AiGradingProvider;
     try {
-      provider =
-        deps.provider ??
-        (deps.createProvider
+      if (deps.provider) {
+        provider = deps.provider;
+      } else {
+        const runtimeAi = await (deps.getAiConfig ?? getRuntimeAiConfig)();
+        if (
+          requestedProvider === undefined &&
+          !runtimeAi.hasDbActiveProviderOverride &&
+          runtimeAi.invalidEnvProvider
+        ) {
+          throw new AiProviderError(
+            'AI_PROVIDER_UNCONFIGURED',
+            503,
+            `Unsupported AI_PROVIDER "${runtimeAi.invalidEnvProvider}".`,
+          );
+        }
+        const effectiveProvider = requestedProvider ?? runtimeAi.activeProvider;
+        const providerCfg = runtimeAi.providers[effectiveProvider];
+        const useDirectDefaults =
+          !runtimeAi.hasDbOverrides &&
+          requestedProvider === undefined &&
+          requestedModel === undefined;
+
+        const providerOptions: CreateAiGradingProviderOptions | undefined =
+          useDirectDefaults
+            ? undefined
+            : {
+                provider: effectiveProvider,
+                model: requestedModel ?? providerCfg.model,
+                ...(providerCfg.apiKey ? { apiKey: providerCfg.apiKey } : {}),
+              };
+
+        provider = deps.createProvider
           ? deps.createProvider(providerOptions)
-          : createAiGradingProvider(providerOptions));
+          : createAiGradingProvider(providerOptions);
+      }
     } catch (error) {
       if (isAiProviderError(error)) {
         return fail(error.status, error.code);

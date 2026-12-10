@@ -16,6 +16,7 @@ import {
   sanitizeCallbackUrl,
 } from '@/lib/auth-helpers';
 import type { MessageKey } from '@/lib/i18n/messages';
+import { isProtectedLessonOpenPath } from '@/lib/lessons/validation';
 
 interface LoginFormProps {
   callbackUrl: string;
@@ -128,6 +129,10 @@ export function LoginForm({
         (response?.data?.user as { mustChangePassword?: boolean } | undefined)
           ?.mustChangePassword,
       );
+      if (!mustChange && isProtectedLessonOpenPath(safeCallbackUrl)) {
+        window.location.assign(safeCallbackUrl);
+        return;
+      }
       router.push(mustChange ? '/profile' : safeCallbackUrl);
       router.refresh();
     } catch {

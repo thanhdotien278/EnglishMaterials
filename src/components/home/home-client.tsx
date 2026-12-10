@@ -25,16 +25,16 @@ import { Badge } from '@/components/ui/badge';
 import type { StudentEnrollmentItem } from '@/lib/classes/enrollments';
 import {
   COURSE_DESCRIPTIONS,
+  deriveUnlockedCourseSlugsFromEnrolled,
   type CourseHubResource,
   type CourseRecord,
   type CourseSlug,
 } from '@/lib/courses/catalog';
 import {
-  getUnlockedCourseSlugs,
-  LEGACY_RESOURCES,
-  projectResourcesForViewer,
-} from '@/lib/courses/legacy-resources';
-import { isInternalLessonUrl, isSafeLessonUrl } from '@/lib/lessons/validation';
+  isInternalLessonUrl,
+  isProtectedLessonOpenPath,
+  isSafeLessonUrl,
+} from '@/lib/lessons/validation';
 import type { MessageKey } from '@/lib/i18n/messages';
 import { ROLE_LABEL_KEYS, type UserRole } from '@/lib/navigation';
 import { cn } from '@/lib/utils';
@@ -254,14 +254,12 @@ export function HomeClient({
     if (authenticatedRole === 'admin') {
       return new Set<CourseSlug>(courses.map((course) => course.slug));
     }
-    const scopedResources = projectResourcesForViewer(LEGACY_RESOURCES, {
-      role: authenticatedRole,
-      accessibleCourseSlugs: enrolledClasses
-        .filter((item) => item.status === 'active')
-        .map((item) => item.courseSlug),
-    });
     return new Set<CourseSlug>(
-      getUnlockedCourseSlugs(scopedResources, authenticatedRole),
+      deriveUnlockedCourseSlugsFromEnrolled(
+        enrolledClasses
+          .filter((item) => item.status === 'active')
+          .map((item) => item.courseSlug),
+      ),
     );
   }, [unlockedCourseSlugs, authenticatedRole, courses, enrolledClasses]);
 
@@ -716,7 +714,8 @@ export function HomeClient({
               </div>
               {item.externalUrl && isSafeLessonUrl(item.externalUrl) && (
                 <div className="mt-4 border-t border-border pt-3">
-                  {isInternalLessonUrl(item.externalUrl) ? (
+                  {isInternalLessonUrl(item.externalUrl) &&
+                  !isProtectedLessonOpenPath(item.externalUrl) ? (
                     <Link
                       href={item.externalUrl}
                       aria-label={`${item.title} — ${t('courses.openNewTab')}`}

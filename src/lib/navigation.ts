@@ -12,6 +12,7 @@ export type NavIconName =
   | 'checkSquare'
   | 'barChart'
   | 'shield'
+  | 'settings'
   | 'user';
 
 export interface NavItem {
@@ -110,6 +111,12 @@ const ADMIN_GROUP: NavGroup = {
       labelKey: 'nav.adminLessons',
       icon: 'bookMarked',
     },
+    {
+      id: 'admin-settings',
+      href: '/admin/settings',
+      labelKey: 'nav.adminSettings',
+      icon: 'settings',
+    },
   ],
 };
 
@@ -159,6 +166,7 @@ const ROUTE_BREADCRUMBS: Array<{ prefix: string; labelKey: MessageKey }> = [
   { prefix: '/teacher/reports', labelKey: 'nav.teacherReports' },
   { prefix: '/admin/accounts', labelKey: 'nav.adminAccounts' },
   { prefix: '/admin/lessons', labelKey: 'nav.adminLessons' },
+  { prefix: '/admin/settings', labelKey: 'nav.adminSettings' },
   { prefix: '/admin', labelKey: 'nav.adminOverview' },
   { prefix: '/profile', labelKey: 'nav.profile' },
 ];

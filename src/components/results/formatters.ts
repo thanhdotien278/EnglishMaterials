@@ -4,6 +4,7 @@ import type { DeltaDirection } from '@/lib/results/revisions';
 const MODULE_LABEL_KEYS: Record<string, MessageKey> = {
   sentence: 'results.module.sentence',
   paragraph: 'results.module.paragraph',
+  paragraph_analytic_5: 'results.module.paragraph_analytic_5',
   vstep_task1: 'results.module.vstep_task1',
   essay: 'results.module.essay',
   life_pre_hp: 'results.module.life_pre_hp',

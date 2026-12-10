@@ -10,6 +10,15 @@ export interface PasswordResetDeliveryDeps {
   fetchImpl?: typeof fetch;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export async function deliverPasswordResetEmail(
   payload: PasswordResetDeliveryPayload,
   deps: PasswordResetDeliveryDeps = {},
@@ -19,7 +28,8 @@ export async function deliverPasswordResetEmail(
   const fromEmail = process.env.PASSWORD_RESET_FROM_EMAIL?.trim();
 
   if (resendApiKey && fromEmail) {
-    const recipient = payload.name?.trim() || payload.email;
+    const safeRecipient = escapeHtml(payload.name?.trim() || payload.email);
+    const safeUrl = escapeHtml(payload.url);
     const response = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -30,7 +40,7 @@ export async function deliverPasswordResetEmail(
         from: fromEmail,
         to: [payload.email],
         subject: 'Đặt lại mật khẩu / Reset your password',
-        html: `<p>Xin chào ${recipient},</p><p>Nhấn vào liên kết sau để đặt lại mật khẩu (có hiệu lực trong ${Math.round(payload.expiresInSec / 60)} phút):</p><p><a href="${payload.url}">${payload.url}</a></p>`,
+        html: `<p>Xin chào ${safeRecipient},</p><p>Nhấn vào liên kết sau để đặt lại mật khẩu (có hiệu lực trong ${Math.round(payload.expiresInSec / 60)} phút):</p><p><a href="${safeUrl}">${safeUrl}</a></p>`,
       }),
     });
     if (!response.ok) {

@@ -15,12 +15,10 @@ function compileSql(expr: unknown): { sql: string; params: unknown[] } {
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockGetDb = vi.fn();
-const mockIsStudentEnrolled = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
-const mockIsTeacherAssigned = vi.fn<
-  (userId: string, classId: string) => Promise<boolean>
->();
+const mockIsStudentEnrolled =
+  vi.fn<(userId: string, classId: string) => Promise<boolean>>();
+const mockIsTeacherAssigned =
+  vi.fn<(userId: string, classId: string) => Promise<boolean>>();
 const mockRevalidatePath = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
@@ -502,20 +500,21 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
   it('saves unreleased AI grade & sets ai_graded in teacher-review mode, and instant-releases in self-practice mode', async () => {
     vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            { content: { parts: [{ text: makeValidAiResponseJson() }] } },
-          ],
-          usageMetadata: {
-            promptTokenCount: 200,
-            candidatesTokenCount: 80,
-            totalTokenCount: 310,
-          },
-        }),
-        { status: 200 },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: makeValidAiResponseJson() }] } },
+            ],
+            usageMetadata: {
+              promptTokenCount: 200,
+              candidatesTokenCount: 80,
+              totalTokenCount: 310,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', fetchMock);
 
@@ -744,13 +743,14 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     mockGetDb.mockReturnValueOnce(invalidMock.db);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
-          }),
-          { status: 200 },
-        ),
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
+            }),
+            { status: 200 },
+          ),
       ),
     );
     const invalidRes = await gradeSubmissionWithAi(
@@ -870,18 +870,19 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     vi.stubEnv('GEMINI_API_KEY', 'secret-gemini');
     vi.stubEnv('OPENAI_API_KEY', 'secret-openai');
 
-    const openaiFetch = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          choices: [{ message: { content: makeValidAiResponseJson() } }],
-          usage: {
-            prompt_tokens: 120,
-            completion_tokens: 60,
-            total_tokens: 180,
-          },
-        }),
-        { status: 200 },
-      ),
+    const openaiFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: makeValidAiResponseJson() } }],
+            usage: {
+              prompt_tokens: 120,
+              completion_tokens: 60,
+              total_tokens: 180,
+            },
+          }),
+          { status: 200 },
+        ),
     );
     vi.stubGlobal('fetch', openaiFetch);
 
@@ -975,5 +976,113 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       message: { vi: expect.any(String), en: expect.any(String) },
     });
     expect(openaiFetch).not.toHaveBeenCalled();
+  });
+
+  it('uses runtime AI config from system_settings when no explicit provider/model override is passed', async () => {
+    const dbMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(dbMock.db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+
+    const anthropicFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: makeValidAiResponseJson() }],
+            usage: { input_tokens: 90, output_tokens: 30 },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', anthropicFetch);
+
+    const { resolveAiRuntimeConfigFromRows } =
+      await import('@/lib/ai/runtime-config');
+    const { encryptSecret } = await import('@/lib/settings/secret-crypto');
+
+    const runtimeCfg = resolveAiRuntimeConfigFromRows([
+      { key: 'ai.active_provider', value: { v: 'anthropic' } },
+      { key: 'ai.anthropic_model', value: { v: 'claude-haiku-4-5' } },
+      {
+        key: 'ai.anthropic_api_key',
+        value: { v: encryptSecret('sk-ant-from-db-12345') },
+      },
+    ]);
+
+    const res = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      { submissionId: 'sub-1' },
+      { getAiConfig: async () => runtimeCfg },
+    );
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.provider).toBe('anthropic');
+      expect(res.data.model).toBe('claude-haiku-4-5');
+    }
+    const [reqUrl, reqInit] = anthropicFetch.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(reqUrl).toBe('https://api.anthropic.com/v1/messages');
+    expect(reqInit.headers).toMatchObject({
+      'x-api-key': 'sk-ant-from-db-12345',
+    });
+    expect(JSON.parse(reqInit.body as string)).toMatchObject({
+      model: 'claude-haiku-4-5',
+    });
+
+    // Also verify end-to-end DB query path in getRuntimeAiConfig() (without deps.getAiConfig)
+    const { encryptSecret: encryptForDb } =
+      await import('@/lib/settings/secret-crypto');
+    const realDbMock = makeMockDb();
+    let selectCall = 0;
+    const origSelect = realDbMock.db.select;
+    realDbMock.db.select = vi.fn(() => {
+      selectCall += 1;
+      if (selectCall <= 2) {
+        return origSelect();
+      }
+      return makeQueryChain([
+        { key: 'ai.active_provider', value: { v: 'openai' } },
+        { key: 'ai.openai_model', value: { v: 'gpt-4o-mini' } },
+        {
+          key: 'ai.openai_api_key',
+          value: { v: encryptForDb('sk-openai-db-integration') },
+        },
+      ] as unknown as Array<{ total: number }>);
+    });
+    mockGetDb.mockReturnValue(realDbMock.db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+
+    const openaiIntegrationFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: makeValidAiResponseJson() } }],
+            usage: {
+              prompt_tokens: 40,
+              completion_tokens: 20,
+              total_tokens: 60,
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+    vi.stubGlobal('fetch', openaiIntegrationFetch);
+
+    const dbRes = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      { submissionId: 'sub-1' },
+    );
+    expect(dbRes.ok).toBe(true);
+    if (dbRes.ok) {
+      expect(dbRes.data.provider).toBe('openai');
+      expect(dbRes.data.model).toBe('gpt-4o-mini');
+    }
+    const [, integrationInit] = openaiIntegrationFetch.mock
+      .calls[0] as unknown as [string, RequestInit];
+    expect(integrationInit.headers).toMatchObject({
+      Authorization: 'Bearer sk-openai-db-integration',
+    });
   });
 });

@@ -326,6 +326,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
           'Chấm bài',
           'Báo cáo lớp',
           'Quản trị hệ thống',
+          'Cài đặt hệ thống',
           'Hồ sơ cá nhân',
         ],
       },
@@ -344,6 +345,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
           'Chấm bài',
           'Báo cáo lớp',
           'Quản trị hệ thống',
+          'Cài đặt hệ thống',
         ],
       },
       {
@@ -357,7 +359,12 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
           'Báo cáo lớp',
           'Hồ sơ cá nhân',
         ],
-        hidden: ['Kết quả của tôi', 'Phòng luyện viết', 'Quản trị hệ thống'],
+        hidden: [
+          'Kết quả của tôi',
+          'Phòng luyện viết',
+          'Quản trị hệ thống',
+          'Cài đặt hệ thống',
+        ],
       },
       {
         role: 'admin',
@@ -369,6 +376,7 @@ describe('AppShell, LanguageToggle, ThemeToggle, and Responsive Drawer', () => {
           'Chấm bài',
           'Báo cáo lớp',
           'Quản trị hệ thống',
+          'Cài đặt hệ thống',
           'Hồ sơ cá nhân',
         ],
         hidden: ['Kết quả của tôi', 'Phòng luyện viết'],

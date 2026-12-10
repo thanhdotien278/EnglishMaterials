@@ -50,9 +50,9 @@ import type {
 } from '@/lib/lessons/queries';
 import {
   extractLessonApiErrorCode,
+  isAllowedLessonTargetUrl,
   isInternalLessonUrl,
   isPlaceholderLegacyUrl,
-  isSafeLessonUrl,
   LESSON_SLUG_REGEX,
   mapLessonApiErrorToMessageKey,
   normalizeLessonSlug,
@@ -417,7 +417,7 @@ export function AdminLessonsClient({
       setFormError(t('admin.lessons.error.invalidSlug'));
       return;
     }
-    if (!isSafeLessonUrl(cleanUrl)) {
+    if (!isAllowedLessonTargetUrl(cleanUrl)) {
       setFormError(t('admin.lessons.error.invalidUrl'));
       return;
     }

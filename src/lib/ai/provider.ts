@@ -1,38 +1,29 @@
 import { AI_PROVIDER_NAMES, type AiProviderName } from '@/db/schema/lms';
+import {
+  AI_MODEL_NAME_REGEX,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  isValidAiModelName,
+  RECOMMENDED_AI_MODELS,
+} from '@/lib/ai/models';
 
-export const DEFAULT_AI_PROVIDER: AiProviderName = 'gemini';
+export {
+  AI_MODEL_NAME_REGEX,
+  DEFAULT_AI_PROVIDER,
+  DEFAULT_ANTHROPIC_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  isValidAiModelName,
+  RECOMMENDED_AI_MODELS,
+};
+
 export const DEFAULT_AI_TIMEOUT_MS = 30_000;
 export const MAX_AI_TIMEOUT_MS = 2_147_483_647;
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const DEFAULT_OPENAI_MODEL = 'gpt-4o';
-export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6';
-
-export const RECOMMENDED_AI_MODELS: Record<AiProviderName, readonly string[]> = {
-  gemini: [DEFAULT_GEMINI_MODEL, 'gemini-2.5-pro'],
-  openai: [DEFAULT_OPENAI_MODEL, 'gpt-4o-mini'],
-  anthropic: [DEFAULT_ANTHROPIC_MODEL, 'claude-opus-4-6', 'claude-haiku-4-5'],
-} as const;
-
-export const AI_MODEL_NAME_REGEX = /^[a-zA-Z0-9._:/-]{1,100}$/;
-
-/**
- * Validates AI model identifier against safe character whitelist and path-traversal/SSRF patterns.
- */
-export function isValidAiModelName(model: string): boolean {
-  const trimmed = model.trim();
-  return (
-    AI_MODEL_NAME_REGEX.test(trimmed) &&
-    !trimmed.includes('..') &&
-    !trimmed.includes('//') &&
-    !trimmed.startsWith('/') &&
-    !trimmed.startsWith(':')
-  );
-}
 
 export type AiProviderErrorCode =
-  | 'AI_PROVIDER_UNCONFIGURED'
-  | 'AI_PROVIDER_TIMEOUT'
-  | 'AI_PROVIDER_ERROR';
+  'AI_PROVIDER_UNCONFIGURED' | 'AI_PROVIDER_TIMEOUT' | 'AI_PROVIDER_ERROR';
 
 export class AiProviderError extends Error {
   readonly code: AiProviderErrorCode;
@@ -355,8 +346,7 @@ export class GeminiProvider implements AiGradingProvider {
     const rawText = Array.isArray(parts)
       ? parts
           .filter(
-            (part) =>
-              part?.thought !== true && typeof part?.text === 'string',
+            (part) => part?.thought !== true && typeof part?.text === 'string',
           )
           .map((part) => part.text as string)
           .join('')
@@ -643,4 +633,35 @@ export function createAiGradingProvider(
     );
   }
   return new AnthropicProvider({ ...options, apiKey: key });
+}
+
+export interface AiConnectionTestResult {
+  ok: true;
+  provider: AiProviderName;
+  model: string;
+  latencyMs: number;
+}
+
+/**
+ * Performs a lightweight live health check against the selected AI provider and model.
+ */
+export async function testAiProviderConnection(
+  options: CreateAiGradingProviderOptions & { timeoutMs?: number },
+): Promise<AiConnectionTestResult> {
+  const provider = createAiGradingProvider({
+    ...options,
+    timeoutMs: options.timeoutMs ?? 15_000,
+  });
+  const startedAt = Date.now();
+  await provider.generateGrade({
+    systemPrompt: 'Return strictly valid JSON: {"ok":true}',
+    userPrompt: 'Connection check. Reply with {"ok":true}.',
+    timeoutMs: options.timeoutMs ?? 15_000,
+  });
+  return {
+    ok: true,
+    provider: provider.name,
+    model: provider.model,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+  };
 }
