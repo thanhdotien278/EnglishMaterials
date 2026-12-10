@@ -161,12 +161,20 @@ export function TeacherGradingWorkspaceClient({
   if (aiOptions !== prevAiOptions) {
     setPrevAiOptions(aiOptions);
     if (aiOptions) {
-      const nextProvider = resolveInitialAiProvider(
-        aiOptions,
-        availableProviders,
-      );
-      setSelectedAiProvider(nextProvider);
-      setSelectedAiModel(aiOptions.providers[nextProvider].model);
+      const nextProvider = availableProviders.includes(selectedAiProvider)
+        ? selectedAiProvider
+        : resolveInitialAiProvider(aiOptions, availableProviders);
+      const nextProviderOption = aiOptions.providers[nextProvider];
+      const validModels = [
+        nextProviderOption.model,
+        ...nextProviderOption.recommendedModels,
+      ];
+      if (nextProvider !== selectedAiProvider) {
+        setSelectedAiProvider(nextProvider);
+        setSelectedAiModel(nextProviderOption.model);
+      } else if (!validModels.includes(selectedAiModel)) {
+        setSelectedAiModel(nextProviderOption.model);
+      }
     }
   }
 
@@ -837,8 +845,9 @@ export function TeacherGradingWorkspaceClient({
                   />
                   <span>{t('grading.workspace.aiActiveModelLabel')}:</span>
                   <code className="rounded bg-surface px-1.5 py-0.5 font-semibold text-primary">
-                    {PROVIDER_SHORT_LABEL[aiOptions.activeProvider]} ·{' '}
-                    {aiOptions.providers[aiOptions.activeProvider].model}
+                    {canPickAiModel
+                      ? `${PROVIDER_SHORT_LABEL[selectedAiProvider]} · ${selectedAiModel || aiOptions.providers[selectedAiProvider].model}`
+                      : `${PROVIDER_SHORT_LABEL[aiOptions.activeProvider]} · ${aiOptions.providers[aiOptions.activeProvider].model}`}
                   </code>
                 </span>
 

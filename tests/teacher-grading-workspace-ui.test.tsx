@@ -1104,7 +1104,7 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     });
     vi.stubGlobal('fetch', teacherFetchMock);
 
-    const { unmount } = render(
+    const { rerender, unmount } = render(
       <AppProviders>
         <TeacherGradingWorkspaceClient
           detail={detail25}
@@ -1130,6 +1130,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
     fireEvent.change(screen.getByTestId('workspace-ai-model-select'), {
       target: { value: 'gemini-2.5-pro' },
     });
+    expect(screen.getByTestId('active-ai-model-badge')).toHaveTextContent(
+      'Gemini · gemini-2.5-pro',
+    );
     fireEvent.click(screen.getByTestId('ai-pregrade-button'));
 
     await waitFor(() => {
@@ -1145,6 +1148,62 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
         }),
       );
     });
+
+    // Rerendering with a fresh aiOptions object (as happens after router.refresh) preserves selection
+    rerender(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient
+          detail={detail25}
+          aiOptions={{
+            ...aiOptions,
+            providers: {
+              ...aiOptions.providers,
+              gemini: { ...aiOptions.providers.gemini },
+              openai: { ...aiOptions.providers.openai },
+              anthropic: { ...aiOptions.providers.anthropic },
+            },
+          }}
+          actorRole="teacher"
+        />
+      </AppProviders>,
+    );
+    expect(
+      (screen.getByTestId('workspace-ai-provider-select') as HTMLSelectElement)
+        .value,
+    ).toBe('gemini');
+    expect(
+      (screen.getByTestId('workspace-ai-model-select') as HTMLSelectElement)
+        .value,
+    ).toBe('gemini-2.5-pro');
+
+    // Only falls back when the selected provider becomes unconfigured
+    rerender(
+      <AppProviders>
+        <TeacherGradingWorkspaceClient
+          detail={detail25}
+          aiOptions={{
+            ...aiOptions,
+            providers: {
+              ...aiOptions.providers,
+              gemini: {
+                ...aiOptions.providers.gemini,
+                configured: false,
+                keySource: 'none',
+              },
+            },
+          }}
+          actorRole="teacher"
+        />
+      </AppProviders>,
+    );
+    expect(
+      (screen.getByTestId('workspace-ai-provider-select') as HTMLSelectElement)
+        .value,
+    ).toBe('openai');
+    expect(
+      (screen.getByTestId('workspace-ai-model-select') as HTMLSelectElement)
+        .value,
+    ).toBe('gpt-4o');
     unmount();
 
     // 1b. When activeProvider is unconfigured, teacher picker defaults to the first configured provider
@@ -1185,6 +1244,9 @@ describe('Story 4.2: InlineAnnotator & TeacherGradingWorkspaceClient UI', () => 
       (screen.getByTestId('workspace-ai-model-select') as HTMLSelectElement)
         .value,
     ).toBe('claude-sonnet-4-6');
+    expect(screen.getByTestId('active-ai-model-badge')).toHaveTextContent(
+      'Claude · claude-sonnet-4-6',
+    );
     unmountFallback();
 
     // 1c. When no providers have API keys configured, teacher sees no picker

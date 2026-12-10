@@ -1024,7 +1024,58 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       error: 'FORBIDDEN',
       message: { vi: expect.any(String), en: expect.any(String) },
     });
+
+    // Sending model without provider when activeProvider is gemini -> 403 FORBIDDEN
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher'));
+    const teacherMismatchedActiveModelRes = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          submissionId: 'sub-1',
+          model: 'gpt-4o-mini',
+        }),
+      }),
+    );
+    expect(teacherMismatchedActiveModelRes.status).toBe(403);
+    await expect(teacherMismatchedActiveModelRes.json()).resolves.toMatchObject({
+      error: 'FORBIDDEN',
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
     expect(openaiFetch).not.toHaveBeenCalled();
+
+    // 6. Teacher can choose a custom model configured by admin in DB for that provider
+    const { resolveAiRuntimeConfigFromRows: resolveCustomRuntime } =
+      await import('@/lib/ai/runtime-config');
+    const { encryptSecret: encryptCustomKey } =
+      await import('@/lib/settings/secret-crypto');
+    const customRuntimeCfg = resolveCustomRuntime([
+      { key: 'ai.active_provider', value: { v: 'gemini' } },
+      { key: 'ai.openai_model', value: { v: 'gpt-4.1-custom-admin' } },
+      {
+        key: 'ai.openai_api_key',
+        value: { v: encryptCustomKey('sk-openai-custom-12345') },
+      },
+    ]);
+    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockIsTeacherAssigned.mockResolvedValueOnce(true);
+    const teacherCustomModelRes = await gradeSubmissionWithAi(
+      { id: 'teacher-1', role: 'teacher' },
+      {
+        submissionId: 'sub-1',
+        provider: 'openai',
+        model: 'gpt-4.1-custom-admin',
+      },
+      { getAiConfig: async () => customRuntimeCfg },
+    );
+    expect(teacherCustomModelRes.ok).toBe(true);
+    if (teacherCustomModelRes.ok) {
+      expect(teacherCustomModelRes.data.provider).toBe('openai');
+      expect(teacherCustomModelRes.data.model).toBe('gpt-4.1-custom-admin');
+    }
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
   });
 
   it('uses runtime AI config from system_settings when no explicit provider/model override is passed', async () => {
