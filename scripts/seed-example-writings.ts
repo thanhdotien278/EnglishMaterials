@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { hashPassword } from 'better-auth/crypto';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { getDb, getPool } from '@/db';
 import * as schema from '@/db/schema';
@@ -213,6 +213,12 @@ export const EXAMPLE_SUBMISSIONS: readonly ExampleSubmissionSeed[] = [
   },
 ];
 
+export interface SeedExampleWritingsOptions {
+  nodeEnv?: string;
+  safeRemote?: boolean;
+  teacherEmail?: string;
+}
+
 export interface SeedExampleWritingsResult {
   studentsCount: number;
   createdStudents: number;
@@ -222,26 +228,77 @@ export interface SeedExampleWritingsResult {
   skippedSubmissions: number;
 }
 
+export interface CleanupExampleWritingsResult {
+  deletedSubmissions: number;
+  deletedAssignments: number;
+  deletedClasses: number;
+  deletedStudents: number;
+}
+
+export interface ExampleSeedCliArgs {
+  cleanup: boolean;
+  safeRemote: boolean;
+  teacherEmail?: string;
+}
+
+export function parseExampleSeedCliArgs(
+  argv: readonly string[] = process.argv.slice(2),
+  env: Record<string, string | undefined> = process.env,
+): ExampleSeedCliArgs {
+  const cleanup = argv.includes('--cleanup');
+  const safeRemote =
+    argv.includes('--safe-remote') ||
+    env.SEED_SAFE_REMOTE?.trim().toLowerCase() === 'true';
+
+  let rawTeacherEmail: string | undefined;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith('--teacher-email=')) {
+      rawTeacherEmail = arg.slice('--teacher-email='.length);
+      break;
+    }
+    if (arg === '--teacher-email' && i + 1 < argv.length) {
+      rawTeacherEmail = argv[i + 1];
+      break;
+    }
+  }
+  if (rawTeacherEmail === undefined) {
+    rawTeacherEmail = env.SEED_TEACHER_EMAIL;
+  }
+
+  const trimmedEmail = rawTeacherEmail?.trim();
+  return {
+    cleanup,
+    safeRemote,
+    teacherEmail: trimmedEmail ? trimmedEmail : undefined,
+  };
+}
+
 /**
  * Seeds 5 student accounts and 14 real DH-HP2 paragraph submissions from Examples/
  * into an isolated test class (`DH-HP2-AI-TEST`) for AI grading evaluation.
  */
 export async function seedExampleWritings(
   db: Pick<NodePgDatabase<typeof schema>, 'transaction' | 'select'>,
-  options?: { nodeEnv?: string },
+  options?: SeedExampleWritingsOptions,
 ): Promise<SeedExampleWritingsResult> {
   const envName = options?.nodeEnv ?? process.env.NODE_ENV;
-  if (envName === 'production') {
+  const safeRemote = Boolean(options?.safeRemote);
+  if (envName === 'production' && !safeRemote) {
     throw new Error(
       'Refusing to seed example writings when NODE_ENV is production.',
     );
   }
 
   await seedDatabase(db);
-  await seedDemoUsers(db, { nodeEnv: envName ?? 'development' });
+  if (!safeRemote) {
+    await seedDemoUsers(db, { nodeEnv: envName ?? 'development' });
+  }
 
   const now = new Date();
-  const passwordHash = await hashPassword(DEMO_USER_PASSWORD);
+  const passwordHash = safeRemote
+    ? null
+    : await hashPassword(DEMO_USER_PASSWORD);
 
   let createdStudents = 0;
   let skippedStudents = 0;
@@ -265,7 +322,7 @@ export async function seedExampleWritings(
           studentCode: st.studentCode,
           preferredLang: 'vi',
           mustChangePassword: false,
-          isActive: true,
+          isActive: !safeRemote,
           createdAt: now,
           updatedAt: now,
         })
@@ -283,18 +340,20 @@ export async function seedExampleWritings(
         actualUserId = found?.id ?? st.id;
       } else {
         createdStudents += 1;
-        await tx
-          .insert(account)
-          .values({
-            id: st.accountId,
-            accountId: actualUserId,
-            providerId: 'credential',
-            userId: actualUserId,
-            password: passwordHash,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoNothing();
+        if (!safeRemote && passwordHash !== null) {
+          await tx
+            .insert(account)
+            .values({
+              id: st.accountId,
+              accountId: actualUserId,
+              providerId: 'credential',
+              userId: actualUserId,
+              password: passwordHash,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoNothing();
+        }
       }
 
       resolvedStudentIds.set(st.id, actualUserId);
@@ -324,20 +383,46 @@ export async function seedExampleWritings(
         },
       });
 
-    const [demoTeacher] = await tx
-      .select({ id: user.id })
-      .from(user)
-      .where(eq(user.email, 'teacher.demo@example.com'))
-      .limit(1);
+    if (safeRemote) {
+      const normalizedTeacherEmail = options?.teacherEmail
+        ?.trim()
+        .toLowerCase();
+      if (normalizedTeacherEmail) {
+        const [teacherRow] = await tx
+          .select({ id: user.id })
+          .from(user)
+          .where(eq(user.email, normalizedTeacherEmail))
+          .limit(1);
+        if (!teacherRow) {
+          throw new Error(
+            `Teacher user not found for email: ${normalizedTeacherEmail}`,
+          );
+        }
+        await tx
+          .insert(classTeachers)
+          .values({
+            classId: EXAMPLE_CLASS_ID,
+            teacherId: teacherRow.id,
+            assignedAt: now,
+          })
+          .onConflictDoNothing();
+      }
+    } else {
+      const [demoTeacher] = await tx
+        .select({ id: user.id })
+        .from(user)
+        .where(eq(user.email, 'teacher.demo@example.com'))
+        .limit(1);
 
-    await tx
-      .insert(classTeachers)
-      .values({
-        classId: EXAMPLE_CLASS_ID,
-        teacherId: demoTeacher?.id ?? 'demo-teacher',
-        assignedAt: now,
-      })
-      .onConflictDoNothing();
+      await tx
+        .insert(classTeachers)
+        .values({
+          classId: EXAMPLE_CLASS_ID,
+          teacherId: demoTeacher?.id ?? 'demo-teacher',
+          assignedAt: now,
+        })
+        .onConflictDoNothing();
+    }
 
     for (const st of EXAMPLE_STUDENTS) {
       const actualUserId = resolvedStudentIds.get(st.id) ?? st.id;
@@ -481,6 +566,45 @@ export async function seedExampleWritings(
   };
 }
 
+/**
+ * Removes all seeded DH-HP2 example submissions, assignments, test class, and 5 sample student accounts.
+ */
+export async function cleanupExampleWritings(
+  db: Pick<NodePgDatabase<typeof schema>, 'transaction'>,
+): Promise<CleanupExampleWritingsResult> {
+  const assignmentIds = [EXAMPLE_ASSIGNMENT_A1_ID, EXAMPLE_ASSIGNMENT_A2_ID];
+  const studentIds = EXAMPLE_STUDENTS.map((s) => s.id);
+
+  return db.transaction(async (tx) => {
+    const deletedSubs = await tx
+      .delete(submissions)
+      .where(inArray(submissions.assignmentId, assignmentIds))
+      .returning({ id: submissions.id });
+
+    const deletedAsgs = await tx
+      .delete(assignments)
+      .where(inArray(assignments.id, assignmentIds))
+      .returning({ id: assignments.id });
+
+    const deletedCls = await tx
+      .delete(classes)
+      .where(eq(classes.id, EXAMPLE_CLASS_ID))
+      .returning({ id: classes.id });
+
+    const deletedUsers = await tx
+      .delete(user)
+      .where(inArray(user.id, studentIds))
+      .returning({ id: user.id });
+
+    return {
+      deletedSubmissions: deletedSubs.length,
+      deletedAssignments: deletedAsgs.length,
+      deletedClasses: deletedCls.length,
+      deletedStudents: deletedUsers.length,
+    };
+  });
+}
+
 function isExecutedAsCli(): boolean {
   const entry = process.argv[1];
   if (!entry) {
@@ -494,9 +618,11 @@ function isExecutedAsCli(): boolean {
 }
 
 async function runCli() {
-  try {
-    process.loadEnvFile?.();
-  } catch {}
+  if (!process.env.DATABASE_URL) {
+    try {
+      process.loadEnvFile?.();
+    } catch {}
+  }
 
   const db = getDb();
   if (!db) {
@@ -505,10 +631,24 @@ async function runCli() {
     return;
   }
 
+  const args = parseExampleSeedCliArgs();
+
   try {
-    const res = await seedExampleWritings(db);
+    if (args.cleanup) {
+      const cleaned = await cleanupExampleWritings(db);
+      console.log(
+        `Cleaned up ${cleaned.deletedSubmissions} submissions, ${cleaned.deletedAssignments} assignments, ${cleaned.deletedClasses} classes, and ${cleaned.deletedStudents} example students.`,
+      );
+      return;
+    }
+
+    const res = await seedExampleWritings(db, {
+      safeRemote: args.safeRemote,
+      teacherEmail: args.teacherEmail,
+    });
+    const modeLabel = args.safeRemote ? 'safe-remote' : 'local-demo';
     console.log(
-      `Seeded ${res.studentsCount} students (${res.createdStudents} created, ${res.skippedStudents} skipped), ${res.assignmentsCount} assignments, and ${res.createdSubmissions} new submissions (${res.skippedSubmissions} skipped) in class ${EXAMPLE_CLASS_CODE}.`,
+      `[${modeLabel}] Seeded ${res.studentsCount} students (${res.createdStudents} created, ${res.skippedStudents} skipped), ${res.assignmentsCount} assignments, and ${res.createdSubmissions} new submissions (${res.skippedSubmissions} skipped) in class ${EXAMPLE_CLASS_CODE}.`,
     );
   } catch (error) {
     console.error('Failed to seed example writings:', error);
