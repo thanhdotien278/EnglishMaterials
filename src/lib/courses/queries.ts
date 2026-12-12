@@ -155,7 +155,10 @@ export async function getCourseHubData(
   } else if (viewer === null) {
     scope = { role: 'guest' };
   } else if ('user' in viewer) {
-    scope = await getCourseHubViewerScope(viewer, options?.preloadedEnrollments);
+    scope = await getCourseHubViewerScope(
+      viewer,
+      options?.preloadedEnrollments,
+    );
   } else {
     scope = viewer;
   }

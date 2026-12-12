@@ -1,11 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { systemSettings, user } from '@/db/schema';
-import {
-  CACHE_TAGS,
-  invalidateCacheTag,
-  runCachedQuery,
-} from '@/lib/cache';
+import { CACHE_TAGS, invalidateCacheTag, runCachedQuery } from '@/lib/cache';
 import {
   AI_PROVIDER_LIST,
   isValidAiModelName,

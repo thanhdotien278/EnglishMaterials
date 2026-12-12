@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import {
-  CACHE_TAGS,
-  invalidateCacheTag,
-  runCachedQuery,
-} from '@/lib/cache';
+import { CACHE_TAGS, invalidateCacheTag, runCachedQuery } from '@/lib/cache';
 import {
   classEnrollments,
   classes,

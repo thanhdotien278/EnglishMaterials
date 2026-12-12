@@ -31,10 +31,7 @@ export async function runCachedQuery<T>(
     });
     return await cached();
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('incrementalCache')
-    ) {
+    if (error instanceof Error && error.message.includes('incrementalCache')) {
       return fetcher();
     }
     throw error;
