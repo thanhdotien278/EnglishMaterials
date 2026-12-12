@@ -8,7 +8,12 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-4o';
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-4-6';
 
 export const RECOMMENDED_AI_MODELS: Record<AiProviderId, readonly string[]> = {
-  gemini: [DEFAULT_GEMINI_MODEL, 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  gemini: [
+    DEFAULT_GEMINI_MODEL,
+    'gemini-4-hydrogen',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+  ],
   openai: [DEFAULT_OPENAI_MODEL, 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini'],
   anthropic: [DEFAULT_ANTHROPIC_MODEL, 'claude-opus-4-6', 'claude-haiku-4-5'],
 } as const;
