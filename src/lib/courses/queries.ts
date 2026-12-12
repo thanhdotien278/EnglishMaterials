@@ -2,7 +2,11 @@ import { asc } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { courses } from '@/db/schema';
 import type { AppSession } from '@/lib/auth';
-import { listEnrollmentsForUser } from '@/lib/classes/enrollments';
+import { CACHE_TAGS, runCachedQuery } from '@/lib/cache';
+import {
+  listEnrollmentsForUser,
+  type StudentEnrollmentItem,
+} from '@/lib/classes/enrollments';
 import { listClassesForUser } from '@/lib/classes/queries';
 import {
   listLessonsForHub,
@@ -44,38 +48,44 @@ export async function getCourses(): Promise<CourseRecord[]> {
   }
 
   try {
-    const rows = await db
-      .select({
-        id: courses.id,
-        slug: courses.slug,
-        titleVi: courses.titleVi,
-        titleEn: courses.titleEn,
-        level: courses.level,
-        isPublic: courses.isPublic,
-        sortOrder: courses.sortOrder,
-      })
-      .from(courses)
-      .orderBy(asc(courses.sortOrder), asc(courses.slug));
+    return await runCachedQuery(
+      ['courses-catalog'],
+      { tags: [CACHE_TAGS.COURSES], revalidate: 300 },
+      async () => {
+        const rows = await db
+          .select({
+            id: courses.id,
+            slug: courses.slug,
+            titleVi: courses.titleVi,
+            titleEn: courses.titleEn,
+            level: courses.level,
+            isPublic: courses.isPublic,
+            sortOrder: courses.sortOrder,
+          })
+          .from(courses)
+          .orderBy(asc(courses.sortOrder), asc(courses.slug));
 
-    const valid = rows
-      .filter((row): row is CourseRecord => isValidCourseSlug(row.slug))
-      .map((row) => ({
-        id: row.id,
-        slug: row.slug,
-        titleVi: row.titleVi,
-        titleEn: row.titleEn,
-        level: row.level,
-        isPublic: Boolean(row.isPublic),
-        sortOrder: row.sortOrder,
-      }));
+        const valid = rows
+          .filter((row): row is CourseRecord => isValidCourseSlug(row.slug))
+          .map((row) => ({
+            id: row.id,
+            slug: row.slug,
+            titleVi: row.titleVi,
+            titleEn: row.titleEn,
+            level: row.level,
+            isPublic: Boolean(row.isPublic),
+            sortOrder: row.sortOrder,
+          }));
 
-    if (valid.length === 0) {
-      return [...CANONICAL_COURSES];
-    }
+        if (valid.length === 0) {
+          return [...CANONICAL_COURSES];
+        }
 
-    return valid.length === CANONICAL_COURSES.length
-      ? valid
-      : mergeWithCanonicalCourses(valid);
+        return valid.length === CANONICAL_COURSES.length
+          ? valid
+          : mergeWithCanonicalCourses(valid);
+      },
+    );
   } catch (error) {
     console.error('[courses] Failed to load courses from database:', error);
     return [...CANONICAL_COURSES];
@@ -95,6 +105,7 @@ export interface CourseHubData {
  */
 export async function getCourseHubViewerScope(
   session: AppSession | null,
+  preloadedEnrollments?: readonly StudentEnrollmentItem[],
 ): Promise<LessonViewerScope> {
   if (!session || session.user.isActive === false) {
     return { role: 'guest' };
@@ -122,7 +133,8 @@ export async function getCourseHubViewerScope(
     };
   }
 
-  const enrollments = await listEnrollmentsForUser(session.user.id);
+  const enrollments =
+    preloadedEnrollments ?? (await listEnrollmentsForUser(session.user.id));
   const active = enrollments.filter((item) => item.status === 'active');
 
   return {
@@ -135,6 +147,7 @@ export async function getCourseHubViewerScope(
 
 export async function getCourseHubData(
   viewer: boolean | AppSession | null | LessonViewerScope,
+  options?: { preloadedEnrollments?: readonly StudentEnrollmentItem[] },
 ): Promise<CourseHubData> {
   let scope: LessonViewerScope;
   if (typeof viewer === 'boolean') {
@@ -142,7 +155,10 @@ export async function getCourseHubData(
   } else if (viewer === null) {
     scope = { role: 'guest' };
   } else if ('user' in viewer) {
-    scope = await getCourseHubViewerScope(viewer);
+    scope = await getCourseHubViewerScope(
+      viewer,
+      options?.preloadedEnrollments,
+    );
   } else {
     scope = viewer;
   }

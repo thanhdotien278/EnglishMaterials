@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { systemSettings, user } from '@/db/schema';
+import { CACHE_TAGS, invalidateCacheTag, runCachedQuery } from '@/lib/cache';
 import {
   AI_PROVIDER_LIST,
   isValidAiModelName,
@@ -249,6 +250,8 @@ export async function upsertSystemSetting(
       return { ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' };
     }
 
+    invalidateCacheTag(CACHE_TAGS.RUNTIME_SETTINGS);
+
     return {
       ok: true,
       setting: updatedSetting,
@@ -267,14 +270,20 @@ export async function getRuntimeSystemSettings(): Promise<RuntimeSystemSettings>
   }
 
   try {
-    const rows = await db
-      .select({
-        key: systemSettings.key,
-        value: systemSettings.value,
-      })
-      .from(systemSettings);
+    return await runCachedQuery(
+      ['runtime-system-settings'],
+      { tags: [CACHE_TAGS.RUNTIME_SETTINGS], revalidate: 300 },
+      async () => {
+        const rows = await db
+          .select({
+            key: systemSettings.key,
+            value: systemSettings.value,
+          })
+          .from(systemSettings);
 
-    return buildRuntimeSystemSettings(rows);
+        return buildRuntimeSystemSettings(rows);
+      },
+    );
   } catch (error) {
     console.error(
       '[settings] Failed to load runtime settings; using defaults:',
