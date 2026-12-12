@@ -42,12 +42,22 @@ export default async function PortalHomePage() {
   const session = await getServerSession();
   const previewRole = await getAdminPreviewRole(session);
   const effectiveSession = getPreviewSession(session, previewRole);
-  const [hubData, enrolledClasses] = await Promise.all([
-    getCourseHubData(effectiveSession),
-    effectiveSession
-      ? listEnrollmentsForUser(effectiveSession.user.id)
-      : Promise.resolve([]),
-  ]);
+  let enrolledClasses: Awaited<ReturnType<typeof listEnrollmentsForUser>> = [];
+  let hubData: Awaited<ReturnType<typeof getCourseHubData>>;
+
+  if (effectiveSession?.user.role === 'student') {
+    enrolledClasses = await listEnrollmentsForUser(effectiveSession.user.id);
+    hubData = await getCourseHubData(effectiveSession, {
+      preloadedEnrollments: enrolledClasses,
+    });
+  } else {
+    [hubData, enrolledClasses] = await Promise.all([
+      getCourseHubData(effectiveSession),
+      effectiveSession
+        ? listEnrollmentsForUser(effectiveSession.user.id)
+        : Promise.resolve([]),
+    ]);
+  }
 
   const { courses, resources, viewerRole } = hubData;
   const unlockedCourseSlugs = getUnlockedCourseSlugs(resources, viewerRole);

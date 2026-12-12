@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
+  CACHE_TAGS,
+  invalidateCacheTag,
+  runCachedQuery,
+} from '@/lib/cache';
+import {
   classEnrollments,
   classes,
   courses,
@@ -355,7 +360,11 @@ export async function listLessonsForHub(): Promise<
   }
 
   try {
-    const records = await fetchLessonRows({ activeOnly: true });
+    const records = await runCachedQuery(
+      ['lessons-hub-active'],
+      { tags: [CACHE_TAGS.LESSONS_HUB], revalidate: 120 },
+      () => fetchLessonRows({ activeOnly: true }),
+    );
     return { status: 'ok', lessons: records };
   } catch (error) {
     console.error('[lessons] Failed to list lessons for hub:', error);
@@ -662,6 +671,7 @@ export async function createLessonRecord(
     if (createdRows.length === 0) {
       return { ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' };
     }
+    invalidateCacheTag(CACHE_TAGS.LESSONS_HUB);
     return { ok: true, data: createdRows[0]! };
   } catch (error) {
     const classified = classifyPgMutationError<LessonRecord>(error);
@@ -829,6 +839,7 @@ export async function updateLessonRecord(
     if (updatedRows.length === 0) {
       return { ok: false, status: 404, code: 'LESSON_NOT_FOUND' };
     }
+    invalidateCacheTag(CACHE_TAGS.LESSONS_HUB);
     return { ok: true, data: updatedRows[0]! };
   } catch (error) {
     const classified = classifyPgMutationError<LessonRecord>(error);
@@ -858,6 +869,7 @@ export async function deleteLessonRecord(
       return { ok: false, status: 404, code: 'LESSON_NOT_FOUND' };
     }
 
+    invalidateCacheTag(CACHE_TAGS.LESSONS_HUB);
     return { ok: true, data: { deletedId: deleted[0]!.id } };
   } catch (error) {
     console.error('[lessons] Failed to delete lesson:', error);
@@ -1088,6 +1100,10 @@ export async function bulkImportLessons(
       affectedLessonIds.length > 0
         ? await fetchLessonRows({ lessonIds: affectedLessonIds })
         : [];
+
+    if (createdCount > 0 || updatedCount > 0) {
+      invalidateCacheTag(CACHE_TAGS.LESSONS_HUB);
+    }
 
     return {
       ok: true,
