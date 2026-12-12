@@ -10,6 +10,7 @@ import {
   AiProviderError,
   AnthropicProvider,
   createAiGradingProvider,
+  DEFAULT_AI_TIMEOUT_MS,
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OPENAI_MODEL,
@@ -762,5 +763,69 @@ describe('Story 5.3: Pure AI grading parser, quota helpers & multi-provider adap
       expect(parsed5c.data.maxScore).toBe(25);
       expect(parsed5c.data.inlineAnnotations[0]?.errorCode).toBe('SVA');
     }
+  });
+
+  it('aligns default AI timeout with 60s routes and tailors Gemini generationConfig per model family', async () => {
+    expect(DEFAULT_AI_TIMEOUT_MS).toBe(55_000);
+    vi.stubEnv('AI_TIMEOUT_MS', '');
+    expect(resolveAiTimeoutMs()).toBe(55_000);
+    expect(RECOMMENDED_AI_MODELS.gemini).toContain('gemini-4-hydrogen');
+
+    const seenConfigs: Array<{ model: string; generationConfig: unknown }> = [];
+    const fetchSpy = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          generationConfig?: unknown;
+        };
+        seenConfigs.push({
+          model: url,
+          generationConfig: body.generationConfig,
+        });
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+          }),
+          { status: 200 },
+        );
+      },
+    );
+
+    for (const model of [
+      'gemini-4-hydrogen',
+      'models/gemini-4-hydrogen',
+      'gemini-3.1-pro-preview',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+    ]) {
+      const provider = new GeminiProvider({
+        apiKey: 'secret-gemini',
+        model,
+        fetchImpl: fetchSpy,
+      });
+      await provider.generateGrade({ systemPrompt: 'sys', userPrompt: 'usr' });
+    }
+
+    expect(seenConfigs[0]?.generationConfig).toEqual({
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    });
+    expect(seenConfigs[1]?.generationConfig).toEqual({
+      responseMimeType: 'application/json',
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    });
+    expect(seenConfigs[2]?.generationConfig).toEqual({
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    });
+    expect(seenConfigs[3]?.generationConfig).toEqual({
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    });
+    expect(seenConfigs[4]?.generationConfig).toEqual({
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    });
   });
 });

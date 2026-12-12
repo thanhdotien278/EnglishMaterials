@@ -19,7 +19,7 @@ export {
   RECOMMENDED_AI_MODELS,
 };
 
-export const DEFAULT_AI_TIMEOUT_MS = 30_000;
+export const DEFAULT_AI_TIMEOUT_MS = 55_000;
 export const MAX_AI_TIMEOUT_MS = 2_147_483_647;
 
 export type AiProviderErrorCode =
@@ -270,6 +270,23 @@ async function postJsonToProvider(params: {
   }
 }
 
+const GEMINI_THINKING_LEVEL_MODEL_REGEX =
+  /^(?:models\/)?gemini-[34](?:[.-]|$)/i;
+const GEMINI_NO_TEMPERATURE_MODEL_REGEX = /^(?:models\/)?gemini-4(?:[.-]|$)/i;
+
+function buildGeminiGenerationConfig(model: string): Record<string, unknown> {
+  const config: Record<string, unknown> = {
+    responseMimeType: 'application/json',
+  };
+  if (!GEMINI_NO_TEMPERATURE_MODEL_REGEX.test(model)) {
+    config.temperature = 0.2;
+  }
+  if (GEMINI_THINKING_LEVEL_MODEL_REGEX.test(model)) {
+    config.thinkingConfig = { thinkingLevel: 'LOW' };
+  }
+  return config;
+}
+
 export class GeminiProvider implements AiGradingProvider {
   readonly name: AiProviderName = 'gemini';
   readonly model: string;
@@ -322,10 +339,7 @@ export class GeminiProvider implements AiGradingProvider {
             parts: [{ text: input.userPrompt }],
           },
         ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
+        generationConfig: buildGeminiGenerationConfig(this.model),
       },
       timeoutMs: resolveAiTimeoutMs(input.timeoutMs, this.defaultTimeoutMs),
       fetchImpl: this.fetchImpl,
@@ -648,15 +662,16 @@ export interface AiConnectionTestResult {
 export async function testAiProviderConnection(
   options: CreateAiGradingProviderOptions & { timeoutMs?: number },
 ): Promise<AiConnectionTestResult> {
+  const timeoutMs = options.timeoutMs ?? 20_000;
   const provider = createAiGradingProvider({
     ...options,
-    timeoutMs: options.timeoutMs ?? 15_000,
+    timeoutMs,
   });
   const startedAt = Date.now();
   await provider.generateGrade({
     systemPrompt: 'Return strictly valid JSON: {"ok":true}',
     userPrompt: 'Connection check. Reply with {"ok":true}.',
-    timeoutMs: options.timeoutMs ?? 15_000,
+    timeoutMs,
   });
   return {
     ok: true,
