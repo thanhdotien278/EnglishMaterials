@@ -8,6 +8,11 @@ import {
   isAllowedRequestOrigin,
 } from '@/lib/auth-helpers';
 import {
+  checkRateLimit,
+  createRateLimitErrorResponse,
+  RATE_LIMIT_RULES,
+} from '@/lib/rate-limit';
+import {
   isAuthError,
   NO_STORE_HEADERS,
   requireSession,
@@ -46,6 +51,14 @@ export async function POST(request: Request) {
       return toAuthErrorResponse(error);
     }
     throw error;
+  }
+
+  const rateLimitResult = await checkRateLimit(
+    RATE_LIMIT_RULES.passwordChangeUser,
+    `user:${sessionResult.user.id}`,
+  );
+  if (!rateLimitResult.ok) {
+    return createRateLimitErrorResponse(rateLimitResult);
   }
 
   let rawBody: unknown;

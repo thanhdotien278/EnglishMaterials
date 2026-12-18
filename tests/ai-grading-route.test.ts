@@ -21,6 +21,7 @@ const mockIsStudentEnrolled =
 const mockIsTeacherAssigned =
   vi.fn<(userId: string, classId: string) => Promise<boolean>>();
 const mockRevalidatePath = vi.fn();
+const mockEnforceRateLimits = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -29,6 +30,14 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
+
+vi.mock('@/lib/rate-limit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rate-limit')>();
+  return {
+    ...actual,
+    enforceRateLimits: (...args: unknown[]) => mockEnforceRateLimits(...args),
+  };
+});
 
 vi.mock('@/lib/classes/enrollments', () => ({
   isStudentEnrolledInClassInDb: (userId: string, classId: string) =>
@@ -291,6 +300,12 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     vi.clearAllMocks();
     mockIsStudentEnrolled.mockResolvedValue(true);
     mockIsTeacherAssigned.mockResolvedValue(true);
+    mockEnforceRateLimits.mockResolvedValue({
+      ok: true,
+      count: 1,
+      remaining: 5,
+      resetAtMs: Date.now() + 60_000,
+    });
   });
 
   afterEach(() => {
@@ -1387,5 +1402,41 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     expect(integrationInit.headers).toMatchObject({
       Authorization: 'Bearer sk-openai-db-integration',
     });
+  });
+
+  it('rate limits POST /api/ai/grade for staff roles too and returns 429 with Retry-After and bilingual message', async () => {
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    mockEnforceRateLimits.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 9,
+    });
+
+    const res = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('9');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    await expect(res.json()).resolves.toMatchObject({
+      error: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 9,
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+    expect(mockEnforceRateLimits).toHaveBeenCalledWith([
+      expect.objectContaining({
+        rule: expect.objectContaining({ name: 'ai-grade-burst-staff' }),
+        identifier: 'user:t-1',
+      }),
+      expect.objectContaining({
+        rule: expect.objectContaining({ name: 'ai-grade-minute-staff' }),
+        identifier: 'user:t-1',
+      }),
+    ]);
   });
 });

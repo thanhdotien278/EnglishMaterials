@@ -4,6 +4,11 @@ import { getAiGradingErrorMessages } from '@/lib/ai/grading';
 import { gradeSubmissionWithAi } from '@/lib/ai/grading-service';
 import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import { normalizeRole } from '@/lib/navigation';
+import {
+  createRateLimitErrorResponse,
+  enforceRateLimits,
+  RATE_LIMIT_RULES,
+} from '@/lib/rate-limit';
 import { isAuthError, NO_STORE_HEADERS, requireSession } from '@/lib/rbac';
 import type { AuthenticatedRole } from '@/lib/rbac-policy';
 
@@ -57,6 +62,27 @@ export async function POST(request: Request) {
       },
       { status: 401, headers: NO_STORE_HEADERS },
     );
+  }
+
+  const isStaff = role === 'teacher' || role === 'admin';
+  const rateLimitResult = await enforceRateLimits([
+    {
+      rule: isStaff
+        ? RATE_LIMIT_RULES.aiGradeBurstStaff
+        : RATE_LIMIT_RULES.aiGradeBurstStudent,
+      identifier: `user:${session.user.id}`,
+    },
+    {
+      rule: isStaff
+        ? RATE_LIMIT_RULES.aiGradeMinuteStaff
+        : RATE_LIMIT_RULES.aiGradeMinuteStudent,
+      identifier: `user:${session.user.id}`,
+    },
+  ]);
+  if (!rateLimitResult.ok) {
+    return createRateLimitErrorResponse(rateLimitResult, {
+      message: getAiGradingErrorMessages(rateLimitResult.code),
+    });
   }
 
   let rawBody: unknown;

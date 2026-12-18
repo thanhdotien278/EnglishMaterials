@@ -624,6 +624,11 @@ export function getAiGradingErrorMessages(
   switch (code) {
     case 'AI_QUOTA_EXCEEDED':
       return getAiQuotaExceededMessages(quota ?? DEFAULT_AI_DAILY_QUOTA);
+    case 'RATE_LIMIT_EXCEEDED':
+      return {
+        vi: 'Bạn đã gửi quá nhiều yêu cầu chấm AI trong thời gian ngắn. Vui lòng chờ một chút rồi thử lại.',
+        en: 'Too many AI grading requests in a short period. Please wait briefly and try again.',
+      };
     case 'ALREADY_GRADED_BY_TEACHER':
       return {
         vi: 'Bài nộp đã được giảng viên chấm điểm nên học viên không thể chấm lại bằng AI.',

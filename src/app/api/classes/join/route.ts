@@ -3,6 +3,12 @@ import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import { joinClassByJoinCode } from '@/lib/classes/enrollments';
 import { joinClassSchema } from '@/lib/classes/validation';
 import {
+  createRateLimitErrorResponse,
+  enforceRateLimits,
+  extractClientIp,
+  RATE_LIMIT_RULES,
+} from '@/lib/rate-limit';
+import {
   isAuthError,
   NO_STORE_HEADERS,
   requireSession,
@@ -25,6 +31,25 @@ export async function POST(request: Request) {
       return toAuthErrorResponse(error);
     }
     throw error;
+  }
+
+  const clientIp = extractClientIp(request);
+  const rateLimitResult = await enforceRateLimits([
+    {
+      rule: RATE_LIMIT_RULES.classesJoinUser,
+      identifier: `user:${session.user.id}`,
+    },
+    ...(clientIp
+      ? [
+          {
+            rule: RATE_LIMIT_RULES.classesJoinIp,
+            identifier: `ip:${clientIp}`,
+          },
+        ]
+      : []),
+  ]);
+  if (!rateLimitResult.ok) {
+    return createRateLimitErrorResponse(rateLimitResult);
   }
 
   let rawBody: unknown;

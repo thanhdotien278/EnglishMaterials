@@ -103,9 +103,25 @@ describe('@/lib/auth server configuration and session helpers', () => {
 
     const passedOpts = mockBetterAuth.mock.calls[0][0] as {
       disabledPaths?: string[];
+      rateLimit?: {
+        enabled?: boolean;
+        window?: number;
+        max?: number;
+        storage?: string;
+      };
       socialProviders?: { google?: { clientId: string; clientSecret: string } };
       user?: { additionalFields?: Record<string, { input?: boolean }> };
     };
+    const passedAdapterConfig = mockDrizzleAdapter.mock.calls[0][1] as {
+      schema?: Record<string, unknown>;
+    };
+    expect(passedOpts.rateLimit).toEqual({
+      enabled: true,
+      window: 60,
+      max: 100,
+      storage: 'database',
+    });
+    expect(passedAdapterConfig.schema).toHaveProperty('rateLimit');
     expect(passedOpts.disabledPaths).toEqual(['/is-username-available']);
     expect(passedOpts.socialProviders?.google).toEqual({
       clientId: 'cid-1',

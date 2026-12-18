@@ -4,6 +4,7 @@ const mockGetServerSession = vi.fn();
 const mockGetCurrentUserProfileResult = vi.fn();
 const mockGetAuth = vi.fn();
 const mockGetDb = vi.fn();
+const mockCheckRateLimit = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -15,9 +16,23 @@ vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
 
+vi.mock('@/lib/rate-limit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rate-limit')>();
+  return {
+    ...actual,
+    checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+  };
+});
+
 describe('/api/profile and /api/profile/password routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCheckRateLimit.mockResolvedValue({
+      ok: true,
+      count: 1,
+      remaining: 4,
+      resetAtMs: Date.now() + 60_000,
+    });
   });
 
   it('GET /api/profile handles unauthenticated (401), DB error (503), and ok (200) with Cache-Control: no-store', async () => {
@@ -353,5 +368,40 @@ describe('/api/profile and /api/profile/password routes', () => {
       }),
     );
     expect(res503.status).toBe(503);
+  });
+
+  it('POST /api/profile/password returns 429 with Retry-After and no-store when rate limited', async () => {
+    mockGetServerSession.mockResolvedValueOnce({
+      user: { id: 'user-1', role: 'student' },
+    });
+    mockCheckRateLimit.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 30,
+    });
+
+    const { POST } = await import('@/app/api/profile/password/route');
+    const res = await POST(
+      new Request('http://localhost:3500/api/profile/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: 'old',
+          newPassword: 'NewPassword123',
+          confirmPassword: 'NewPassword123',
+        }),
+      }),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('30');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({
+      error: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 30,
+    });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'password-change-user' }),
+      'user:user-1',
+    );
   });
 });
