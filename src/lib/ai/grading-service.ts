@@ -34,6 +34,7 @@ import {
   createAiGradingProvider,
   isAiProviderError,
   RECOMMENDED_AI_MODELS,
+  type AiGenerateGradeOutput,
   type AiGradingProvider,
   type CreateAiGradingProviderOptions,
 } from '@/lib/ai/provider';
@@ -182,7 +183,56 @@ function fail(
   };
 }
 
-type DbExecutor = Pick<NonNullable<ReturnType<typeof getDb>>, 'select'>;
+type DbInstance = NonNullable<ReturnType<typeof getDb>>;
+type DbExecutor = Pick<DbInstance, 'select'>;
+
+interface ReservedAiUsage {
+  logId: string;
+  usedAfterInsert: number;
+  dailyQuota: number;
+}
+
+function resolveLoggedTokensUsed(aiResponse: AiGenerateGradeOutput): number {
+  return typeof aiResponse.tokensUsed === 'number' &&
+    Number.isFinite(aiResponse.tokensUsed) &&
+    aiResponse.tokensUsed >= 0
+    ? Math.trunc(aiResponse.tokensUsed)
+    : Math.max(
+        0,
+        (aiResponse.promptTokens ?? 0) + (aiResponse.completionTokens ?? 0),
+      );
+}
+
+async function updateReservedUsage(
+  executor: Pick<DbInstance, 'update'>,
+  logId: string,
+  aiResponse: AiGenerateGradeOutput,
+): Promise<void> {
+  await executor
+    .update(aiUsageLogs)
+    .set({
+      provider: aiResponse.provider,
+      model: aiResponse.model,
+      tokensUsed: resolveLoggedTokensUsed(aiResponse),
+      promptTokens: aiResponse.promptTokens,
+      completionTokens: aiResponse.completionTokens,
+    })
+    .where(eq(aiUsageLogs.id, logId));
+}
+
+async function refundReservedUsage(
+  db: Pick<DbInstance, 'delete'>,
+  logId: string,
+): Promise<void> {
+  try {
+    await db.delete(aiUsageLogs).where(eq(aiUsageLogs.id, logId));
+  } catch (refundError) {
+    console.error(
+      '[ai-grading] Failed to refund reserved AI usage log:',
+      refundError,
+    );
+  }
+}
 
 async function countUsageInWindow(
   executor: DbExecutor,
@@ -209,8 +259,8 @@ async function countUsageInWindow(
 
 /**
  * Runs server-side AI pre-grading or instant-release grading for a submission.
- * External AI network calls happen outside `db.transaction`, while quota locking,
- * usage logging, grade upsert, and submission status updates execute atomically.
+ * External AI network calls happen outside `db.transaction`; student quota is
+ * reserved atomically before calling the provider and finalized/refunded afterward.
  */
 export async function gradeSubmissionWithAi(
   actor: { id: string; role: AuthenticatedRole },
@@ -470,10 +520,152 @@ export async function gradeSubmissionWithAi(
       essayTitle,
     });
 
-    let aiResponse;
+    // Reserve student quota atomically before calling the external provider to prevent concurrent bypass.
+    let reservation: ReservedAiUsage | null = null;
+    if (actor.role === 'student') {
+      const reserveResult = await db.transaction<
+        | { ok: true; reservation: ReservedAiUsage }
+        | { ok: false; result: GradeSubmissionWithAiResult }
+      >(async (tx) => {
+        await tx.execute(
+          sql`SELECT 1 FROM submissions WHERE id = ${submissionId} FOR UPDATE`,
+        );
+
+        const reserveRows = (await tx
+          .select({
+            submissionId: submissions.id,
+            submissionStatus: submissions.status,
+            submissionClassId: submissions.classId,
+            assignmentClassId: assignments.classId,
+            rubricId: assignments.rubricId,
+            classAiDailyQuota: classes.aiDailyQuota,
+          })
+          .from(submissions)
+          .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
+          .leftJoin(
+            classes,
+            sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
+          )
+          .where(eq(submissions.id, submissionId))
+          .limit(1)) as Array<{
+          submissionId: string;
+          submissionStatus: SubmissionStatus;
+          submissionClassId: string | null;
+          assignmentClassId: string | null;
+          rubricId: string;
+          classAiDailyQuota: number | null;
+        }>;
+
+        const reserveTarget = reserveRows[0];
+        if (!reserveTarget) {
+          return { ok: false, result: fail(404, 'SUBMISSION_NOT_FOUND') };
+        }
+        if (reserveTarget.submissionStatus === 'draft') {
+          return { ok: false, result: fail(400, 'SUBMISSION_DRAFT') };
+        }
+        if (
+          reserveTarget.rubricId &&
+          reserveTarget.rubricId !== expectedRubricId
+        ) {
+          return { ok: false, result: fail(409, 'STALE_SUBMISSION_STATE') };
+        }
+
+        const reserveTeacherGrades = await tx
+          .select({ id: grades.id })
+          .from(grades)
+          .where(
+            and(
+              eq(grades.submissionId, reserveTarget.submissionId),
+              eq(grades.graderType, 'teacher'),
+            ),
+          );
+
+        if (
+          reserveTeacherGrades.length > 0 ||
+          reserveTarget.submissionStatus === 'teacher_reviewed'
+        ) {
+          return {
+            ok: false,
+            result: fail(409, 'ALREADY_GRADED_BY_TEACHER'),
+          };
+        }
+
+        const reserveEffectiveClassId =
+          reserveTarget.submissionClassId ??
+          reserveTarget.assignmentClassId ??
+          null;
+        const reserveDailyQuota =
+          typeof reserveTarget.classAiDailyQuota === 'number'
+            ? reserveTarget.classAiDailyQuota
+            : DEFAULT_AI_DAILY_QUOTA;
+
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${`ai_quota:${actor.id}`}), hashtext(${reserveEffectiveClassId ?? '__no_class__'}))`,
+        );
+
+        const reserveNow = getNow();
+        const reserveWindow = getDailyQuotaWindow(reserveNow);
+        const usedToday = await countUsageInWindow(
+          tx,
+          actor.id,
+          reserveEffectiveClassId,
+          reserveWindow,
+        );
+        const quotaDecision = evaluateDailyQuota({
+          role: actor.role,
+          usedToday,
+          dailyQuota: reserveDailyQuota,
+          now: reserveNow,
+        });
+        if (!quotaDecision.allowed) {
+          return {
+            ok: false,
+            result: fail(429, 'AI_QUOTA_EXCEEDED', {
+              quota: quotaDecision.quota,
+              used: quotaDecision.used,
+              remaining: quotaDecision.remaining,
+              retryAfterSec: quotaDecision.retryAfterSec,
+            }),
+          };
+        }
+
+        const logId = randomUUID();
+        await tx.insert(aiUsageLogs).values({
+          id: logId,
+          userId: actor.id,
+          classId: reserveEffectiveClassId,
+          submissionId: reserveTarget.submissionId,
+          provider: provider.name,
+          model: provider.model,
+          tokensUsed: 0,
+          promptTokens: null,
+          completionTokens: null,
+          createdAt: reserveNow,
+        });
+
+        return {
+          ok: true,
+          reservation: {
+            logId,
+            usedAfterInsert: usedToday + 1,
+            dailyQuota: reserveDailyQuota,
+          },
+        };
+      });
+
+      if (!reserveResult.ok) {
+        return reserveResult.result;
+      }
+      reservation = reserveResult.reservation;
+    }
+
+    let aiResponse: AiGenerateGradeOutput;
     try {
       aiResponse = await provider.generateGrade(messages);
     } catch (error) {
+      if (reservation) {
+        await refundReservedUsage(db, reservation.logId);
+      }
       if (isAiProviderError(error)) {
         return fail(error.status, error.code);
       }
@@ -486,16 +678,30 @@ export async function gradeSubmissionWithAi(
       essayText,
     );
     if (!parsedOutput.ok) {
+      // Keep the student's reservation row on malformed LLM output to prevent free-call amplification.
+      if (reservation) {
+        try {
+          await updateReservedUsage(db, reservation.logId, aiResponse);
+        } catch (updateError) {
+          console.error(
+            '[ai-grading] Failed to finalize reserved AI usage log after invalid output:',
+            updateError,
+          );
+        }
+      }
       return fail(502, 'AI_INVALID_OUTPUT', {
         issues: parsedOutput.issues,
       });
     }
 
-    // Commit quota log, grade upsert, and submission status atomically inside transaction.
+    // Commit usage log finalization, grade upsert, and submission status atomically inside transaction.
     return await db.transaction(async (tx) => {
       await tx.execute(
         sql`SELECT 1 FROM submissions WHERE id = ${submissionId} FOR UPDATE`,
       );
+      if (reservation) {
+        await updateReservedUsage(tx, reservation.logId, aiResponse);
+      }
 
       const txRows = (await tx
         .select({
@@ -505,14 +711,9 @@ export async function gradeSubmissionWithAi(
           assignmentClassId: assignments.classId,
           rubricId: assignments.rubricId,
           promptConfig: assignments.promptConfig,
-          classAiDailyQuota: classes.aiDailyQuota,
         })
         .from(submissions)
         .innerJoin(assignments, eq(submissions.assignmentId, assignments.id))
-        .leftJoin(
-          classes,
-          sql`${classes.id} = COALESCE(${submissions.classId}, ${assignments.classId})`,
-        )
         .where(eq(submissions.id, submissionId))
         .limit(1)) as Array<{
         submissionId: string;
@@ -521,7 +722,6 @@ export async function gradeSubmissionWithAi(
         assignmentClassId: string | null;
         rubricId: string;
         promptConfig: AssignmentPromptConfig | null;
-        classAiDailyQuota: number | null;
       }>;
 
       const txTarget = txRows[0];
@@ -537,10 +737,6 @@ export async function gradeSubmissionWithAi(
 
       const txEffectiveClassId =
         txTarget.submissionClassId ?? txTarget.assignmentClassId ?? null;
-      const txDailyQuota =
-        typeof txTarget.classAiDailyQuota === 'number'
-          ? txTarget.classAiDailyQuota
-          : DEFAULT_AI_DAILY_QUOTA;
 
       const txTeacherGrades = await tx
         .select({ id: grades.id, isReleased: grades.isReleased })
@@ -561,60 +757,21 @@ export async function gradeSubmissionWithAi(
       }
 
       const txNow = getNow();
-      const txWindow = getDailyQuotaWindow(txNow);
-      let usedAfterInsert = 0;
 
-      if (actor.role === 'student') {
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtext(${`ai_quota:${actor.id}`}), hashtext(${txEffectiveClassId ?? '__no_class__'}))`,
-        );
-
-        const txUsedToday = await countUsageInWindow(
-          tx,
-          actor.id,
-          txEffectiveClassId,
-          txWindow,
-        );
-        const txQuota = evaluateDailyQuota({
-          role: actor.role,
-          usedToday: txUsedToday,
-          dailyQuota: txDailyQuota,
-          now: txNow,
+      if (!reservation) {
+        await tx.insert(aiUsageLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          classId: txEffectiveClassId,
+          submissionId: txTarget.submissionId,
+          provider: aiResponse.provider,
+          model: aiResponse.model,
+          tokensUsed: resolveLoggedTokensUsed(aiResponse),
+          promptTokens: aiResponse.promptTokens,
+          completionTokens: aiResponse.completionTokens,
+          createdAt: txNow,
         });
-        if (!txQuota.allowed) {
-          return fail(429, 'AI_QUOTA_EXCEEDED', {
-            quota: txQuota.quota,
-            used: txQuota.used,
-            remaining: txQuota.remaining,
-            retryAfterSec: txQuota.retryAfterSec,
-          });
-        }
-        usedAfterInsert = txUsedToday + 1;
       }
-
-      const tokensUsed =
-        typeof aiResponse.tokensUsed === 'number' &&
-        Number.isFinite(aiResponse.tokensUsed) &&
-        aiResponse.tokensUsed >= 0
-          ? Math.trunc(aiResponse.tokensUsed)
-          : Math.max(
-              0,
-              (aiResponse.promptTokens ?? 0) +
-                (aiResponse.completionTokens ?? 0),
-            );
-
-      await tx.insert(aiUsageLogs).values({
-        id: randomUUID(),
-        userId: actor.id,
-        classId: txEffectiveClassId,
-        submissionId: txTarget.submissionId,
-        provider: aiResponse.provider,
-        model: aiResponse.model,
-        tokensUsed,
-        promptTokens: aiResponse.promptTokens,
-        completionTokens: aiResponse.completionTokens,
-        createdAt: txNow,
-      });
 
       const promptCfg = sanitizePromptConfig(txTarget.promptConfig);
       const hasTeacherGrade = txTeacherGrades.length > 0;
@@ -694,20 +851,22 @@ export async function gradeSubmissionWithAi(
         .where(eq(submissions.id, txTarget.submissionId));
 
       const savedRow = upsertedRows[0];
-      const quotaSummary =
-        actor.role === 'student'
-          ? {
-              unlimited: false,
-              used: usedAfterInsert,
-              quota: txDailyQuota,
-              remaining: Math.max(0, txDailyQuota - usedAfterInsert),
-            }
-          : {
-              unlimited: true,
-              used: 0,
-              quota: null,
-              remaining: null,
-            };
+      const quotaSummary = reservation
+        ? {
+            unlimited: false,
+            used: reservation.usedAfterInsert,
+            quota: reservation.dailyQuota,
+            remaining: Math.max(
+              0,
+              reservation.dailyQuota - reservation.usedAfterInsert,
+            ),
+          }
+        : {
+            unlimited: true,
+            used: 0,
+            quota: null,
+            remaining: null,
+          };
 
       return {
         ok: true,
