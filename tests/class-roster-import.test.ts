@@ -1,11 +1,6 @@
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  account,
-  classes,
-  classEnrollments,
-  user,
-} from '@/db/schema';
+import { account, classes, classEnrollments, user } from '@/db/schema';
 import type { AppSession } from '@/lib/auth';
 import * as classQueries from '@/lib/classes/queries';
 import {
@@ -24,6 +19,7 @@ import {
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockGetDb = vi.fn();
+const mockCheckRateLimit = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -32,6 +28,14 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
+
+vi.mock('@/lib/rate-limit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rate-limit')>();
+  return {
+    ...actual,
+    checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
+  };
+});
 
 function makeSession(
   role: 'student' | 'teacher' | 'admin',
@@ -270,7 +274,8 @@ function createFakeRosterDb(initial?: {
                 if (typeof usernameVal === 'string') {
                   return txState.users.filter(
                     (item) =>
-                      item.username?.toLowerCase() === usernameVal.toLowerCase(),
+                      item.username?.toLowerCase() ===
+                      usernameVal.toLowerCase(),
                   );
                 }
                 const emailVal = extractConditionValue(whereExpr, 'email');
@@ -469,9 +474,9 @@ describe('Roster CSV parser, validator, and exporter', () => {
         .headerError,
     ).toBe('DUPLICATE_HEADER');
 
-    expect(parseRosterCsv('full_name,student_code,username\n').headerError).toBe(
-      'NO_DATA_ROWS',
-    );
+    expect(
+      parseRosterCsv('full_name,student_code,username\n').headerError,
+    ).toBe('NO_DATA_ROWS');
 
     const tooManyLines = [
       'full_name,student_code,username',
@@ -543,7 +548,9 @@ describe('Roster CSV parser, validator, and exporter', () => {
     const lines = csv.slice(1).split('\r\n');
     expect(lines[0]).toBe('full_name,student_code,username,temp_password');
     expect(lines[1]).toBe('"\'=Nguyễn, ""An""",HV01,ck1_51_hv01,Abc23456XyZ9');
-    expect(lines[2]).toBe("'\t=1+1".length > 0 ? "' \t=1+1,HV02,ck1_51_hv02," : '');
+    expect(lines[2]).toBe(
+      "'\t=1+1".length > 0 ? "' \t=1+1,HV02,ck1_51_hv02," : '',
+    );
 
     const filename = buildCredentialsCsvFilename(
       'CK1-51',
@@ -558,7 +565,9 @@ describe('Roster CSV parser, validator, and exporter', () => {
 
   it('generates temporary passwords safely even on NaN/Infinity lengths and matches Better Auth scrypt verification', async () => {
     expect(generateTemporaryPassword(Number.NaN)).toHaveLength(12);
-    expect(generateTemporaryPassword(Number.POSITIVE_INFINITY)).toHaveLength(12);
+    expect(generateTemporaryPassword(Number.POSITIVE_INFINITY)).toHaveLength(
+      12,
+    );
 
     const pw = generateTemporaryPassword(12);
     expect(pw).toHaveLength(12);
@@ -704,12 +713,12 @@ describe('importClassRoster transactional service', () => {
       },
     ]);
 
-    expect(
-      state.enrollments.find((e) => e.id === 'enr-dropped'),
-    ).toMatchObject({
-      status: 'active',
-      studentCodeInClass: 'HV03',
-    });
+    expect(state.enrollments.find((e) => e.id === 'enr-dropped')).toMatchObject(
+      {
+        status: 'active',
+        studentCodeInClass: 'HV03',
+      },
+    );
 
     const createdUser = state.users.find((u) => u.username === 'ck1_51_hoa');
     expect(createdUser).toMatchObject({
@@ -1072,7 +1081,11 @@ describe('importClassRoster transactional service', () => {
         db: makeThrowingDb(new Error('Connection lost')),
         hashPasswordFn: async (pw) => `hashed:${pw}`,
       }),
-    ).resolves.toEqual({ ok: false, status: 503, code: 'DATABASE_UNAVAILABLE' });
+    ).resolves.toEqual({
+      ok: false,
+      status: 503,
+      code: 'DATABASE_UNAVAILABLE',
+    });
     errorSpy.mockRestore();
   });
 });
@@ -1082,22 +1095,31 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     vi.restoreAllMocks();
     mockGetServerSession.mockReset();
     mockGetDb.mockReset();
+    mockCheckRateLimit.mockReset();
+    mockCheckRateLimit.mockResolvedValue({
+      ok: true,
+      count: 1,
+      remaining: 2,
+      resetAtMs: Date.now() + 60_000,
+    });
   });
 
   it('enforces origin check, 401/403 RBAC, 400 validation & Content-Length limit, 409/503 error mapping, and 200 idempotent success', async () => {
-    const { POST } = await import(
-      '@/app/api/teacher/classes/[classId]/roster-import/route'
-    );
+    const { POST } =
+      await import('@/app/api/teacher/classes/[classId]/roster-import/route');
 
     const badOriginRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: {
-          origin: 'https://evil.example',
-          'content-type': 'application/json',
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: {
+            origin: 'https://evil.example',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ csvText: '' }),
         },
-        body: JSON.stringify({ csvText: '' }),
-      }),
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(badOriginRes.status).toBe(403);
@@ -1105,54 +1127,68 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
 
     mockGetServerSession.mockResolvedValueOnce(null);
     const guestRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csvText: '' }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csvText: '' }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(guestRes.status).toBe(401);
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
     const studentRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csvText: '' }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csvText: '' }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(studentRes.status).toBe(403);
 
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-2'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      false,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(false);
     const unassignedRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csvText: '' }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csvText: '' }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(unassignedRes.status).toBe(403);
 
     // Content-Length pre-check rejects before parsing JSON body
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const contentLengthRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'content-length': String(MAX_ROSTER_CSV_BYTES * 3),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(MAX_ROSTER_CSV_BYTES * 3),
+          },
+          body: 'not-even-read',
         },
-        body: 'not-even-read',
-      }),
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(contentLengthRes.status).toBe(400);
@@ -1160,15 +1196,19 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
 
     // Invalid JSON -> 400 INVALID_JSON
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const invalidJsonRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{invalid-json',
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{invalid-json',
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(invalidJsonRes.status).toBe(400);
@@ -1176,15 +1216,19 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
 
     // Missing columns -> 400 MISSING_COLUMNS
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const invalidCsvRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csvText: 'full_name\nOnly One Column' }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csvText: 'full_name\nOnly One Column' }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(invalidCsvRes.status).toBe(400);
@@ -1195,15 +1239,21 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
 
     // Oversized CSV string -> 400 CSV_TOO_LARGE
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const oversizedRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ csvText: 'a'.repeat(MAX_ROSTER_CSV_BYTES + 1) }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            csvText: 'a'.repeat(MAX_ROSTER_CSV_BYTES + 1),
+          }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(oversizedRes.status).toBe(400);
@@ -1212,17 +1262,22 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     // Service error (!result.ok): 503 DATABASE_UNAVAILABLE when DB is null
     mockGetDb.mockReturnValue(null);
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const dbDownRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          csvText: 'full_name,student_code,username\nNguyễn An,HV01,ck1_51_hv01',
-        }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            csvText:
+              'full_name,student_code,username\nNguyễn An,HV01,ck1_51_hv01',
+          }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(dbDownRes.status).toBe(503);
@@ -1252,17 +1307,21 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     });
     mockGetDb.mockReturnValue(db);
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const conflictRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          csvText: 'full_name,student_code,username\nTeacher,HV01,teacher_1',
-        }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            csvText: 'full_name,student_code,username\nTeacher,HV01,teacher_1',
+          }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(conflictRes.status).toBe(409);
@@ -1275,18 +1334,22 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
 
     // Assigned teacher with valid CSV -> 200 + Cache-Control: no-store
     mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
-    vi.spyOn(classQueries, 'isTeacherAssignedToClassInDb').mockResolvedValueOnce(
-      true,
-    );
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
     const validRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          csvText:
-            'full_name,student_code,username,email\nNguyễn An,HV01,ck1_51_hv01,an@example.com',
-        }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            csvText:
+              'full_name,student_code,username,email\nNguyễn An,HV01,ck1_51_hv01,an@example.com',
+          }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(validRes.status).toBe(200);
@@ -1304,14 +1367,17 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
     // Admin re-running same CSV -> 200 idempotent (alreadyEnrolledCount = 1)
     mockGetServerSession.mockResolvedValueOnce(makeSession('admin'));
     const adminRes = await POST(
-      new Request('http://localhost/api/teacher/classes/class-1/roster-import', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          csvText:
-            'full_name,student_code,username,email\nNguyễn An,HV01,ck1_51_hv01,an@example.com',
-        }),
-      }),
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            csvText:
+              'full_name,student_code,username,email\nNguyễn An,HV01,ck1_51_hv01,an@example.com',
+          }),
+        },
+      ),
       { params: Promise.resolve({ classId: 'class-1' }) },
     );
     expect(adminRes.status).toBe(200);
@@ -1319,5 +1385,44 @@ describe('POST /api/teacher/classes/[classId]/roster-import RBAC and HTTP contra
       import: { alreadyEnrolledCount: number };
     };
     expect(adminBody.import.alreadyEnrolledCount).toBe(1);
+  });
+
+  it('returns 429 with Retry-After and no-store when roster import rate limit is exceeded', async () => {
+    const { POST } =
+      await import('@/app/api/teacher/classes/[classId]/roster-import/route');
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    vi.spyOn(
+      classQueries,
+      'isTeacherAssignedToClassInDb',
+    ).mockResolvedValueOnce(true);
+    mockCheckRateLimit.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 60,
+    });
+
+    const res = await POST(
+      new Request(
+        'http://localhost/api/teacher/classes/class-1/roster-import',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csvText: '' }),
+        },
+      ),
+      { params: Promise.resolve({ classId: 'class-1' }) },
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('60');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({
+      error: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 60,
+    });
+    expect(mockCheckRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'roster-import-user' }),
+      'user:t-1',
+    );
   });
 });

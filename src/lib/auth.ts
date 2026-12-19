@@ -7,7 +7,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { headers } from 'next/headers';
 import { cache } from 'react';
 import { getDb } from '@/db';
-import { account, session, user, verification } from '@/db/schema';
+import { account, rateLimit, session, user, verification } from '@/db/schema';
 import { deliverPasswordResetEmail } from '@/lib/auth/password-reset-delivery';
 import {
   isPublicRegistrationEnabled,
@@ -62,8 +62,23 @@ function createAuthInstance(db: NonNullable<ReturnType<typeof getDb>>) {
         session,
         account,
         verification,
+        rateLimit,
       },
     }),
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 100,
+      storage: 'database',
+    },
+    advanced: {
+      ipAddress: {
+        ipAddressHeaders:
+          process.env.VERCEL === '1'
+            ? ['x-vercel-forwarded-for', 'x-real-ip', 'x-forwarded-for']
+            : ['x-real-ip', 'x-forwarded-for'],
+      },
+    },
     secret: process.env.BETTER_AUTH_SECRET?.trim() || undefined,
     baseURL: process.env.BETTER_AUTH_URL?.trim() || undefined,
     disabledPaths: ['/is-username-available'],

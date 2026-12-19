@@ -6,10 +6,15 @@ import {
   mapJoinApiErrorToMessageKey,
   normalizeStudentCodeInClass,
 } from '@/lib/classes/validation';
-import { ForbiddenError, requireClassAccess, UnauthorizedError } from '@/lib/rbac';
+import {
+  ForbiddenError,
+  requireClassAccess,
+  UnauthorizedError,
+} from '@/lib/rbac';
 
 const mockGetServerSession = vi.fn<() => Promise<AppSession | null>>();
 const mockGetDb = vi.fn();
+const mockEnforceRateLimits = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -18,6 +23,14 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
+
+vi.mock('@/lib/rate-limit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rate-limit')>();
+  return {
+    ...actual,
+    enforceRateLimits: (...args: unknown[]) => mockEnforceRateLimits(...args),
+  };
+});
 
 function makeSession(
   role: 'student' | 'teacher' | 'admin',
@@ -334,10 +347,49 @@ describe('requireClassAccess with DB enrollment lookup', () => {
 describe('POST /api/classes/join route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEnforceRateLimits.mockResolvedValue({
+      ok: true,
+      count: 1,
+      remaining: 9,
+      resetAtMs: Date.now() + 60_000,
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('returns 429 with Retry-After and no-store when rate limit is exceeded', async () => {
+    const { POST } = await import('@/app/api/classes/join/route');
+    mockGetServerSession.mockResolvedValueOnce(makeSession('student', 'stu-1'));
+    mockEnforceRateLimits.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 45,
+    });
+
+    const res = await POST(
+      new Request('http://localhost:3500/api/classes/join', {
+        method: 'POST',
+        headers: { 'x-real-ip': '198.51.100.10' },
+        body: JSON.stringify({
+          joinCode: 'ABCD-2345',
+          studentCodeInClass: 'HV07',
+        }),
+      }),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('45');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({
+      error: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 45,
+    });
+    expect(mockEnforceRateLimits).toHaveBeenCalledWith([
+      expect.objectContaining({ identifier: 'user:stu-1' }),
+      expect.objectContaining({ identifier: 'ip:198.51.100.10' }),
+    ]);
   });
 
   it('enforces origin, session, validation, conflict errors, and returns 201 no-store on enrollment', async () => {
@@ -357,7 +409,10 @@ describe('POST /api/classes/join route', () => {
     const guestRes = await POST(
       new Request('http://localhost:3500/api/classes/join', {
         method: 'POST',
-        body: JSON.stringify({ joinCode: 'ABCD-2345', studentCodeInClass: 'HV07' }),
+        body: JSON.stringify({
+          joinCode: 'ABCD-2345',
+          studentCodeInClass: 'HV07',
+        }),
       }),
     );
     expect(guestRes.status).toBe(401);
@@ -413,7 +468,10 @@ describe('POST /api/classes/join route', () => {
     const notFoundRes = await POST(
       new Request('http://localhost:3500/api/classes/join', {
         method: 'POST',
-        body: JSON.stringify({ joinCode: 'XXXX-9999', studentCodeInClass: 'HV07' }),
+        body: JSON.stringify({
+          joinCode: 'XXXX-9999',
+          studentCodeInClass: 'HV07',
+        }),
       }),
     );
     expect(notFoundRes.status).toBe(404);
@@ -422,7 +480,10 @@ describe('POST /api/classes/join route', () => {
     const inactiveRes = await POST(
       new Request('http://localhost:3500/api/classes/join', {
         method: 'POST',
-        body: JSON.stringify({ joinCode: 'ABCD-2345', studentCodeInClass: 'HV07' }),
+        body: JSON.stringify({
+          joinCode: 'ABCD-2345',
+          studentCodeInClass: 'HV07',
+        }),
       }),
     );
     expect(inactiveRes.status).toBe(409);
@@ -431,7 +492,10 @@ describe('POST /api/classes/join route', () => {
     const duplicateRes = await POST(
       new Request('http://localhost:3500/api/classes/join', {
         method: 'POST',
-        body: JSON.stringify({ joinCode: 'ABCD-2345', studentCodeInClass: 'HV07' }),
+        body: JSON.stringify({
+          joinCode: 'ABCD-2345',
+          studentCodeInClass: 'HV07',
+        }),
       }),
     );
     expect(duplicateRes.status).toBe(409);
@@ -440,7 +504,10 @@ describe('POST /api/classes/join route', () => {
     const createdRes = await POST(
       new Request('http://localhost:3500/api/classes/join', {
         method: 'POST',
-        body: JSON.stringify({ joinCode: ' abcd-2345 ', studentCodeInClass: ' hv07 ' }),
+        body: JSON.stringify({
+          joinCode: ' abcd-2345 ',
+          studentCodeInClass: ' hv07 ',
+        }),
       }),
     );
     expect(createdRes.status).toBe(201);

@@ -2,8 +2,9 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/ai/grade/route';
-import type { SubmissionStatus } from '@/db/schema';
+import { aiUsageLogs, type SubmissionStatus } from '@/db/schema';
 import { gradeSubmissionWithAi } from '@/lib/ai/grading-service';
+import { AiProviderError } from '@/lib/ai/provider';
 import type { AppSession } from '@/lib/auth';
 import { getCanonicalRubricByCode } from '@/lib/grading/rubrics-catalog';
 
@@ -20,6 +21,7 @@ const mockIsStudentEnrolled =
 const mockIsTeacherAssigned =
   vi.fn<(userId: string, classId: string) => Promise<boolean>>();
 const mockRevalidatePath = vi.fn();
+const mockEnforceRateLimits = vi.fn();
 
 vi.mock('@/lib/auth', () => ({
   getServerSession: () => mockGetServerSession(),
@@ -28,6 +30,14 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/db', () => ({
   getDb: () => mockGetDb(),
 }));
+
+vi.mock('@/lib/rate-limit', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/rate-limit')>();
+  return {
+    ...actual,
+    enforceRateLimits: (...args: unknown[]) => mockEnforceRateLimits(...args),
+  };
+});
 
 vi.mock('@/lib/classes/enrollments', () => ({
   isStudentEnrolledInClassInDb: (userId: string, classId: string) =>
@@ -138,12 +148,15 @@ function makeMockDb(opts: MockDbOptions = {}) {
   const txCount = opts.txCount ?? preCount;
   const txRubricId = opts.txRubricId ?? PARAGRAPH_RUBRIC.id;
 
-  const insertedLogs: unknown[] = [];
+  const insertedLogs: Array<Record<string, unknown>> = [];
+  const updatedLogs: Array<{ set: unknown; where: unknown }> = [];
+  const deletedLogWheres: unknown[] = [];
   const upsertedGrades: unknown[] = [];
   const updatedSubmissions: unknown[] = [];
   const executedLocks: unknown[] = [];
   const outerWheres: unknown[] = [];
   const txWheres: unknown[] = [];
+  const events: string[] = [];
 
   const targetRow = {
     submissionId: 'sub-1',
@@ -169,6 +182,20 @@ function makeMockDb(opts: MockDbOptions = {}) {
   let outerSelectIndex = 0;
   let txSelectIndex = 0;
 
+  const mockUpdate = vi.fn((table: unknown) => ({
+    set: (val: unknown) => ({
+      where: async (expr: unknown) => {
+        if (table === aiUsageLogs) {
+          updatedLogs.push({ set: val, where: expr });
+          events.push('log_update');
+        } else {
+          updatedSubmissions.push(val);
+        }
+        return [];
+      },
+    }),
+  }));
+
   const db = {
     select: vi.fn(() => {
       outerSelectIndex += 1;
@@ -184,6 +211,16 @@ function makeMockDb(opts: MockDbOptions = {}) {
       }
       return makeQueryChain([{ total: preCount }], onWhere);
     }),
+    update: mockUpdate,
+    delete: vi.fn((table: unknown) => ({
+      where: async (expr: unknown) => {
+        if (table === aiUsageLogs) {
+          deletedLogWheres.push(expr);
+          events.push('log_delete');
+        }
+        return [];
+      },
+    })),
     transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
       txSelectIndex = 0;
       const tx = {
@@ -221,7 +258,8 @@ function makeMockDb(opts: MockDbOptions = {}) {
         insert: vi.fn(() => ({
           values: (val: unknown) => {
             if (val && typeof val === 'object' && 'provider' in val) {
-              insertedLogs.push(val);
+              insertedLogs.push(val as Record<string, unknown>);
+              events.push('log_insert');
               return Promise.resolve();
             }
             upsertedGrades.push(val);
@@ -237,14 +275,7 @@ function makeMockDb(opts: MockDbOptions = {}) {
             };
           },
         })),
-        update: vi.fn(() => ({
-          set: (val: unknown) => {
-            updatedSubmissions.push(val);
-            return {
-              where: async () => [],
-            };
-          },
-        })),
+        update: mockUpdate,
       };
       return cb(tx);
     }),
@@ -253,11 +284,14 @@ function makeMockDb(opts: MockDbOptions = {}) {
   return {
     db,
     insertedLogs,
+    updatedLogs,
+    deletedLogWheres,
     upsertedGrades,
     updatedSubmissions,
     executedLocks,
     outerWheres,
     txWheres,
+    events,
   };
 }
 
@@ -266,6 +300,12 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     vi.clearAllMocks();
     mockIsStudentEnrolled.mockResolvedValue(true);
     mockIsTeacherAssigned.mockResolvedValue(true);
+    mockEnforceRateLimits.mockResolvedValue({
+      ok: true,
+      count: 1,
+      remaining: 5,
+      resetAtMs: Date.now() + 60_000,
+    });
   });
 
   afterEach(() => {
@@ -437,12 +477,20 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
 
-    // Concurrent race: preCount=4 (passes before AI call), txCount=5 after pg_advisory_xact_lock
+    // Concurrent race: preCount=4 (passes pre-check), txCount=5 after pg_advisory_xact_lock blocks BEFORE AI call
     const raceMock = makeMockDb({
       classAiDailyQuota: 5,
       preCount: 4,
       txCount: 5,
     });
+    const raceGenerateSpy = vi.fn(async () => ({
+      provider: 'gemini' as const,
+      model: 'gemini-2.5-flash',
+      rawText: makeValidAiResponseJson(),
+      promptTokens: 50,
+      completionTokens: 20,
+      tokensUsed: 70,
+    }));
     mockGetDb.mockReturnValueOnce(raceMock.db);
     const raceRes = await gradeSubmissionWithAi(
       { id: 'student-1', role: 'student' },
@@ -452,14 +500,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
         provider: {
           name: 'gemini',
           model: 'gemini-2.5-flash',
-          generateGrade: async () => ({
-            provider: 'gemini',
-            model: 'gemini-2.5-flash',
-            rawText: makeValidAiResponseJson(),
-            promptTokens: 50,
-            completionTokens: 20,
-            tokensUsed: 70,
-          }),
+          generateGrade: raceGenerateSpy,
         },
       },
     );
@@ -468,6 +509,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       status: 429,
       code: 'AI_QUOTA_EXCEEDED',
     });
+    expect(raceGenerateSpy).not.toHaveBeenCalled();
     expect(raceMock.executedLocks).toHaveLength(2);
     const forUpdateCompiled = compileSql(raceMock.executedLocks[0]);
     expect(forUpdateCompiled.sql).toContain('FOR UPDATE');
@@ -487,6 +529,17 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."created_at" >=');
     expect(compiledCountWhere.sql).toContain('"ai_usage_logs"."created_at" <');
     expect(compiledCountWhere.params).toEqual([
+      'student-1',
+      'class-1',
+      '2026-12-03T17:00:00.000Z',
+      '2026-12-04T17:00:00.000Z',
+    ]);
+
+    const txQuotaWhere = raceMock.txWheres.find(
+      (entry) => (entry as { idx: number }).idx === 3,
+    ) as { expr: unknown } | undefined;
+    expect(txQuotaWhere).toBeDefined();
+    expect(compileSql(txQuotaWhere!.expr).params).toEqual([
       'student-1',
       'class-1',
       '2026-12-03T17:00:00.000Z',
@@ -579,15 +632,27 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       quota: 5,
       remaining: 3,
     });
+    expect(instantMock.insertedLogs).toHaveLength(1);
     expect(instantMock.insertedLogs[0]).toMatchObject({
       userId: 'student-1',
       classId: null,
       submissionId: 'sub-1',
       provider: 'gemini',
+      tokensUsed: 0,
+      promptTokens: null,
+      completionTokens: null,
+    });
+    expect(instantMock.updatedLogs).toHaveLength(1);
+    expect(instantMock.updatedLogs[0]?.set).toMatchObject({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
       tokensUsed: 310,
       promptTokens: 200,
       completionTokens: 80,
     });
+    expect(compileSql(instantMock.updatedLogs[0]?.where).params).toEqual([
+      instantMock.insertedLogs[0]?.id,
+    ]);
     expect(instantMock.upsertedGrades[0]).toMatchObject({
       graderType: 'ai',
       graderId: null,
@@ -734,24 +799,25 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     expect(staleMock.upsertedGrades).toHaveLength(0);
   });
 
-  it('preserves submissions and skips ai_usage_logs on AI provider errors or invalid output', async () => {
+  it('reserves student quota before provider calls, keeps & finalizes log on AI_INVALID_OUTPUT, and refunds on provider failures', async () => {
     vi.stubEnv('AI_PROVIDER', 'anthropic');
     vi.stubEnv('ANTHROPIC_API_KEY', 'secret-anthropic');
 
-    // Invalid JSON output from AI
+    // (a) Invalid JSON output keeps the reserved row and updates actual token counts
     const invalidMock = makeMockDb();
     mockGetDb.mockReturnValueOnce(invalidMock.db);
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () =>
-          new Response(
-            JSON.stringify({
-              content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
-            }),
-            { status: 200 },
-          ),
-      ),
+      vi.fn(async () => {
+        invalidMock.events.push('provider_called');
+        return new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: '{"criteria_scores":[]}' }],
+            usage: { input_tokens: 150, output_tokens: 40 },
+          }),
+          { status: 200 },
+        );
+      }),
     );
     const invalidRes = await gradeSubmissionWithAi(
       { id: 'student-1', role: 'student' },
@@ -762,14 +828,44 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       status: 502,
       code: 'AI_INVALID_OUTPUT',
     });
-    expect(invalidMock.db.transaction).not.toHaveBeenCalled();
+    expect(invalidMock.db.transaction).toHaveBeenCalledTimes(1);
+    expect(invalidMock.events).toEqual([
+      'log_insert',
+      'provider_called',
+      'log_update',
+    ]);
+    expect(invalidMock.insertedLogs).toHaveLength(1);
+    expect(invalidMock.insertedLogs[0]).toMatchObject({
+      userId: 'student-1',
+      classId: 'class-1',
+      submissionId: 'sub-1',
+      tokensUsed: 0,
+      promptTokens: null,
+      completionTokens: null,
+    });
+    expect(invalidMock.deletedLogWheres).toHaveLength(0);
+    expect(invalidMock.updatedLogs).toHaveLength(1);
+    expect(invalidMock.updatedLogs[0]?.set).toMatchObject({
+      provider: 'anthropic',
+      tokensUsed: 190,
+      promptTokens: 150,
+      completionTokens: 40,
+    });
+    expect(compileSql(invalidMock.updatedLogs[0]?.where).params).toEqual([
+      invalidMock.insertedLogs[0]?.id,
+    ]);
+    expect(invalidMock.upsertedGrades).toHaveLength(0);
+    expect(invalidMock.updatedSubmissions).toHaveLength(0);
 
-    // Upstream 500 error
+    // (b) Upstream HTTP 500 error refunds the reserved row
     const errMock = makeMockDb();
     mockGetDb.mockReturnValueOnce(errMock.db);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('upstream failure', { status: 500 })),
+      vi.fn(async () => {
+        errMock.events.push('provider_called');
+        return new Response('upstream failure', { status: 500 });
+      }),
     );
     const errRes = await gradeSubmissionWithAi(
       { id: 'student-1', role: 'student' },
@@ -780,7 +876,125 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       status: 502,
       code: 'AI_PROVIDER_ERROR',
     });
-    expect(errMock.db.transaction).not.toHaveBeenCalled();
+    expect(errMock.db.transaction).toHaveBeenCalledTimes(1);
+    expect(errMock.events).toEqual([
+      'log_insert',
+      'provider_called',
+      'log_delete',
+    ]);
+    expect(errMock.insertedLogs).toHaveLength(1);
+    expect(errMock.deletedLogWheres).toHaveLength(1);
+    expect(compileSql(errMock.deletedLogWheres[0]).params).toEqual([
+      errMock.insertedLogs[0]?.id,
+    ]);
+    expect(errMock.upsertedGrades).toHaveLength(0);
+
+    // (b) Provider timeout and call-time unconfigured error refund the reserved row
+    const timeoutMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(timeoutMock.db);
+    const timeoutRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          generateGrade: async () => {
+            timeoutMock.events.push('provider_called');
+            throw new AiProviderError(
+              'AI_PROVIDER_TIMEOUT',
+              504,
+              'Timed out',
+              'anthropic',
+            );
+          },
+        },
+      },
+    );
+    expect(timeoutRes).toMatchObject({
+      ok: false,
+      status: 504,
+      code: 'AI_PROVIDER_TIMEOUT',
+    });
+    expect(timeoutMock.events).toEqual([
+      'log_insert',
+      'provider_called',
+      'log_delete',
+    ]);
+    expect(compileSql(timeoutMock.deletedLogWheres[0]).params).toEqual([
+      timeoutMock.insertedLogs[0]?.id,
+    ]);
+
+    const uncfgCallMock = makeMockDb();
+    mockGetDb.mockReturnValueOnce(uncfgCallMock.db);
+    const uncfgCallRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          generateGrade: async () => {
+            uncfgCallMock.events.push('provider_called');
+            throw new AiProviderError(
+              'AI_PROVIDER_UNCONFIGURED',
+              503,
+              'Missing key',
+              'anthropic',
+            );
+          },
+        },
+      },
+    );
+    expect(uncfgCallRes).toMatchObject({
+      ok: false,
+      status: 503,
+      code: 'AI_PROVIDER_UNCONFIGURED',
+    });
+    expect(uncfgCallMock.events).toEqual([
+      'log_insert',
+      'provider_called',
+      'log_delete',
+    ]);
+    expect(compileSql(uncfgCallMock.deletedLogWheres[0]).params).toEqual([
+      uncfgCallMock.insertedLogs[0]?.id,
+    ]);
+
+    // (c) Successful student call reserves quota before invoking provider and updates the same row once
+    const orderedMock = makeMockDb({ preCount: 2, txCount: 2 });
+    mockGetDb.mockReturnValueOnce(orderedMock.db);
+    const orderedRes = await gradeSubmissionWithAi(
+      { id: 'student-1', role: 'student' },
+      { submissionId: 'sub-1' },
+      {
+        provider: {
+          name: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          generateGrade: async () => {
+            orderedMock.events.push('provider_called');
+            return {
+              provider: 'anthropic',
+              model: 'claude-sonnet-4-6',
+              rawText: makeValidAiResponseJson(),
+              promptTokens: 100,
+              completionTokens: 50,
+              tokensUsed: 150,
+            };
+          },
+        },
+      },
+    );
+    expect(orderedRes.ok).toBe(true);
+    expect(orderedMock.events).toEqual([
+      'log_insert',
+      'provider_called',
+      'log_update',
+    ]);
+    expect(orderedMock.insertedLogs).toHaveLength(1);
+    expect(orderedMock.updatedLogs).toHaveLength(1);
+    expect(compileSql(orderedMock.updatedLogs[0]?.where).params).toEqual([
+      orderedMock.insertedLogs[0]?.id,
+    ]);
   });
 
   it('returns structured HTTP 404, 503, and 504 errors via POST /api/ai/grade', async () => {
@@ -823,8 +1037,9 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     // 503 AI_PROVIDER_UNCONFIGURED
     vi.stubEnv('AI_PROVIDER', 'gemini');
     vi.stubEnv('GEMINI_API_KEY', '');
+    const unconfiguredMock = makeMockDb();
     mockGetServerSession.mockResolvedValueOnce(makeSession('student'));
-    mockGetDb.mockReturnValueOnce(makeMockDb().db);
+    mockGetDb.mockReturnValueOnce(unconfiguredMock.db);
     const res503Provider = await POST(
       new Request('http://localhost:3500/api/ai/grade', {
         method: 'POST',
@@ -833,6 +1048,7 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
       }),
     );
     expect(res503Provider.status).toBe(503);
+    expect(unconfiguredMock.db.transaction).not.toHaveBeenCalled();
     await expect(res503Provider.json()).resolves.toMatchObject({
       error: 'AI_PROVIDER_UNCONFIGURED',
       message: { vi: expect.any(String), en: expect.any(String) },
@@ -1186,5 +1402,41 @@ describe('Story 5.3: POST /api/ai/grade & gradeSubmissionWithAi', () => {
     expect(integrationInit.headers).toMatchObject({
       Authorization: 'Bearer sk-openai-db-integration',
     });
+  });
+
+  it('rate limits POST /api/ai/grade for staff roles too and returns 429 with Retry-After and bilingual message', async () => {
+    mockGetServerSession.mockResolvedValueOnce(makeSession('teacher', 't-1'));
+    mockEnforceRateLimits.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 9,
+    });
+
+    const res = await POST(
+      new Request('http://localhost:3500/api/ai/grade', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submissionId: 'sub-1' }),
+      }),
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('9');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    await expect(res.json()).resolves.toMatchObject({
+      error: 'RATE_LIMIT_EXCEEDED',
+      retryAfterSec: 9,
+      message: { vi: expect.any(String), en: expect.any(String) },
+    });
+    expect(mockEnforceRateLimits).toHaveBeenCalledWith([
+      expect.objectContaining({
+        rule: expect.objectContaining({ name: 'ai-grade-burst-staff' }),
+        identifier: 'user:t-1',
+      }),
+      expect.objectContaining({
+        rule: expect.objectContaining({ name: 'ai-grade-minute-staff' }),
+        identifier: 'user:t-1',
+      }),
+    ]);
   });
 });

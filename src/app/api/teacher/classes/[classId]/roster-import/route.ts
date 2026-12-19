@@ -3,6 +3,11 @@ import { isAllowedRequestOrigin } from '@/lib/auth-helpers';
 import { MAX_ROSTER_CSV_BYTES, parseRosterCsv } from '@/lib/classes/roster-csv';
 import { importClassRoster } from '@/lib/classes/roster-import';
 import {
+  checkRateLimit,
+  createRateLimitErrorResponse,
+  RATE_LIMIT_RULES,
+} from '@/lib/rate-limit';
+import {
   isAuthError,
   NO_STORE_HEADERS,
   requireTeacherForClass,
@@ -35,13 +40,22 @@ export async function POST(
     );
   }
 
+  let session;
   try {
-    await requireTeacherForClass(trimmedClassId);
+    session = await requireTeacherForClass(trimmedClassId);
   } catch (error) {
     if (isAuthError(error)) {
       return toAuthErrorResponse(error);
     }
     throw error;
+  }
+
+  const rateLimitResult = await checkRateLimit(
+    RATE_LIMIT_RULES.rosterImportUser,
+    `user:${session.user.id}`,
+  );
+  if (!rateLimitResult.ok) {
+    return createRateLimitErrorResponse(rateLimitResult);
   }
 
   const contentLengthRaw = request.headers.get('content-length');
